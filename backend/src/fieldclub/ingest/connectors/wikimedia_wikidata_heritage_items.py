@@ -56,6 +56,7 @@ from typing import ClassVar
 from shapely.geometry.base import BaseGeometry
 
 from fieldclub.ingest.adapters.common import Feature, Polite, Tally, UpstreamFormatError, cache_dir
+from fieldclub.ingest.adapters.download import SAME_DAY
 from fieldclub.ingest.adapters.sparql import SparqlQuery, wkt_literal
 from fieldclub.ingest.base import BBox, Connector, RecordIn, SourceInfo, in_britain_and_ireland
 from fieldclub.ingest.registry import register
@@ -112,7 +113,6 @@ class WikidataHeritageItems(Connector):
         # A cross-walk, not a map record (Decision 0011).
         enabled=False,
     )
-    max_age: ClassVar[timedelta] = timedelta(hours=20)
 
     def is_configured(self) -> bool:
         """Wikimedia asks for a contact in the `User-Agent` and answers a client without one with 429."""
@@ -143,7 +143,7 @@ class WikidataHeritageItems(Connector):
                 merge(items, prop, feature)
             return
         path = cache_dir(self.settings, self.source.key) / f"{prop}.json"
-        cached = read_cached_rows(path, self.max_age)
+        cached = read_cached_rows(path, SAME_DAY)
         if cached is not None:
             rows, obtained = cached
             logger.info("Wikidata %s: %d rows from the copy on disk", prop, len(rows))

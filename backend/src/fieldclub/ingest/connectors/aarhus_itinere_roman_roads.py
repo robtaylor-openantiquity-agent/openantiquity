@@ -19,14 +19,13 @@ from __future__ import annotations
 
 import logging
 from collections.abc import Iterator
-from datetime import timedelta
 from typing import Any, ClassVar
 
 from shapely.geometry.base import BaseGeometry
 
 from fieldclub.ingest.adapters import UpstreamFormatError, cache_dir
 from fieldclub.ingest.adapters.common import Feature, Polite, json_ready
-from fieldclub.ingest.adapters.download import download
+from fieldclub.ingest.adapters.download import SAME_DAY, download
 from fieldclub.ingest.adapters.files import read_ndjson
 from fieldclub.ingest.base import BBox, Connector, RecordIn, SourceInfo, geometry_in_britain_and_ireland
 from fieldclub.ingest.registry import register
@@ -70,12 +69,11 @@ class ItinerERoads(Connector):
         homepage="https://itiner-e.org/",
         coverage="Roman Empire; only Britain and Ireland are stored",
     )
-    max_age: ClassVar[timedelta] = timedelta(hours=20)
 
     def fetch(self, *, bbox: BBox | None = None, limit: int | None = None) -> Iterator[RecordIn]:
         path = cache_dir(self.settings, self.source.key) / "route-segments.ndjson"
         fetched = download(
-            EXPORT_URL, path, client=self.http, polite=Polite(delay_s=DELAY_S), max_age=self.max_age
+            EXPORT_URL, path, client=self.http, polite=Polite(delay_s=DELAY_S), max_age=SAME_DAY
         )
         self.obtained_at = fetched.fetched_at
         seen: set[str] = set()

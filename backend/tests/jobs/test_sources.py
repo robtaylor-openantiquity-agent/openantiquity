@@ -16,7 +16,7 @@ from fieldclub.ingest.base import SourceInfo
 from fieldclub.ingest.reference.base import Loader
 from fieldclub.jobs.sources import refresh
 from fieldclub.models import IngestRun, Place, Record, RefreshRun
-from fieldclub.services.refresh import DEFAULT_MAX_AGE, everything
+from fieldclub.services.refresh import DEFAULT_MAX_AGE, everything, max_age
 from tests.helpers import add_source
 from tests.ingest.fakes import SOURCE, record
 from tests.jobs.support import NOW, connector, finished_run
@@ -31,24 +31,30 @@ def test_a_source_never_run_is_run(db: Session) -> None:
 
 
 def test_a_source_runs_only_once_its_data_is_older_than_max_age(db: Session) -> None:
-    cls = connector("daily-source", max_age=timedelta(hours=20))
-    finished_run(db, "daily-source", NOW - timedelta(hours=19))
-    assert refresh([cls], now=NOW).current == ["daily-source"]
+    cls = connector("monthly-source", max_age=timedelta(days=30))
+    finished_run(db, "monthly-source", NOW - timedelta(days=29))
+    assert refresh([cls], now=NOW).current == ["monthly-source"]
     assert cls.runs == 0
-    assert refresh([cls], now=NOW + timedelta(hours=2)).ran == ["daily-source"]
+    assert refresh([cls], now=NOW + timedelta(days=2)).ran == ["monthly-source"]
     assert cls.runs == 1
 
 
-def test_without_max_age_a_source_is_refreshed_weekly(db: Session) -> None:
+def test_a_source_that_sets_no_max_age_waits_a_week(db: Session) -> None:
     cls = connector("weekly-source")
     finished_run(db, "weekly-source", NOW - DEFAULT_MAX_AGE + timedelta(minutes=1))
     assert refresh([cls], now=NOW).current == ["weekly-source"]
     assert refresh([cls], now=NOW + timedelta(minutes=1)).ran == ["weekly-source"]
 
 
+def test_no_source_is_refreshed_more_often_than_weekly() -> None:
+    """The owner's rule of 2026-11-28: the sources change slowly, so none waits less than a week."""
+    ages = {cls.source.key: max_age(cls) for cls in everything()}
+    assert {key: age for key, age in ages.items() if age < DEFAULT_MAX_AGE} == {}
+
+
 @pytest.mark.parametrize(("full", "status"), [(False, "completed"), (True, "failed")])
 def test_only_a_completed_full_run_counts(db: Session, full: bool, status: str) -> None:
-    cls = connector("partial-source", max_age=timedelta(days=1))
+    cls = connector("partial-source")
     finished_run(db, "partial-source", NOW - timedelta(hours=1), full=full, status=status)
     assert refresh([cls], now=NOW).ran == ["partial-source"]
 

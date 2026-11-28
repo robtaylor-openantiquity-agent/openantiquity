@@ -30,7 +30,6 @@ import logging
 import math
 import zipfile
 from collections.abc import Iterator
-from datetime import timedelta
 from pathlib import Path
 from typing import ClassVar
 
@@ -40,7 +39,7 @@ from shapely.errors import ShapelyError
 
 from fieldclub.ingest.adapters import UpstreamFormatError, cache_dir
 from fieldclub.ingest.adapters.common import Feature, Polite
-from fieldclub.ingest.adapters.download import download
+from fieldclub.ingest.adapters.download import SAME_DAY, download
 from fieldclub.ingest.adapters.files import read_csv
 from fieldclub.ingest.base import (
     BBox,
@@ -120,7 +119,6 @@ class PleiadesPlaces(Connector):
         homepage="https://pleiades.stoa.org/",
         coverage="Ancient world; only Britain and Ireland are stored",
     )
-    max_age: ClassVar[timedelta] = timedelta(hours=20)
 
     def fetch(self, *, bbox: BBox | None = None, limit: int | None = None) -> Iterator[RecordIn]:
         directory = cache_dir(self.settings, self.source.key)
@@ -129,7 +127,7 @@ class PleiadesPlaces(Connector):
             directory / "pleiades_gis_data.zip",
             client=self.http,
             polite=Polite(delay_s=DELAY_S),
-            max_age=self.max_age,
+            max_age=SAME_DAY,
         )
         self.obtained_at = fetched.fetched_at
         files = unpack(fetched.path, directory / "gis")

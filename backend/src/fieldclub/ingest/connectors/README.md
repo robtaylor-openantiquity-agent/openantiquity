@@ -51,11 +51,10 @@ class ScheduledMonuments(Connector):
         homepage="https://opendata-historicengland.hub.arcgis.com/",
         coverage="England",
     )
-    max_age: ClassVar[timedelta] = timedelta(hours=20)
 
     def fetch(self, *, bbox=None, limit=None):
         path = cache_dir(self.settings, self.source.key) / "scheduled-monuments.gpkg"
-        fetched = download(HUB_EXPORT, path, client=self.http, max_age=self.max_age)
+        fetched = download(HUB_EXPORT, path, client=self.http, max_age=SAME_DAY)
         self.obtained_at = fetched.fetched_at  # dates the attribution
         info = vector_info(path)
         ...  # check the fields and CRS you rely on
@@ -68,7 +67,8 @@ Rules for the class:
 - The file name is the key with hyphens as underscores. `registry.discover()` imports every module in this package, so the file is all it takes.
 - `SourceInfo` refuses a blank licence or attribution and an unknown reuse class, and the `sources` table has a check that does the same. Copy licence, attribution and reuse from the work-list word for word, and test them for equality with the entry. Leave `[year]` and `[date]` in the attribution as the work-list writes them: the runner fills both in when it stores the `sources` row, from `self.obtained_at` if `fetch()` set it and from the day of the run if not. Set `self.obtained_at` to the download's `fetched_at`, so a copy reused from the cache keeps the date it was really obtained. Add any statement the work-list's `gotchas` say the publisher asks for, such as Historic England's currency statement.
 - Use `self.http`, the shared client with the project `User-Agent`. Don't build your own.
-- Keep downloads under `cache_dir(self.settings, key)`, which is `var/ingest/<key>/`. Set `max_age` to how often the source changes, so a second run the same day costs the publisher nothing.
+- Keep downloads under `cache_dir(self.settings, key)`, which is `var/ingest/<key>/`. Give the download a `max_age`, which is how long the kept copy stands in for the publisher's file: `SAME_DAY` from `adapters.download` unless the file is too costly to fetch twice in a week, so a second run the same day costs the publisher nothing and a run that failed on what it fetched reads a new file the next night.
+- How often the refresh fetches the source is something else: a week for every source (`services.refresh.DEFAULT_MAX_AGE`), however often the publisher rebuilds it. Set `max_age` on the class only for a source that should wait longer, as the gazetteers do. A test refuses a shorter one.
 - Check the shape you rely on before reading: the field names, the CRS, the layer. Raise `UpstreamFormatError` when it changed. A wrong assumption must stop the run, not write bad rows.
 
 ## 4. Map the fields

@@ -15,13 +15,13 @@ from __future__ import annotations
 
 import re
 from collections.abc import Iterator
-from datetime import datetime, timedelta
+from datetime import datetime
 from pathlib import Path
 from typing import Any, ClassVar
 
 from fieldclub.ingest.adapters import UpstreamFormatError, cache_dir
 from fieldclub.ingest.adapters.common import Feature, json_ready
-from fieldclub.ingest.adapters.download import download
+from fieldclub.ingest.adapters.download import SAME_DAY, download
 from fieldclub.ingest.adapters.files import read_vector, vector_info
 from fieldclub.ingest.base import BBox, Connector, RecordIn, SourceInfo
 from fieldclub.vocab import RecordCategory, SourceAccess, SourceReuse
@@ -98,8 +98,6 @@ class NhleLayer(Connector):
     extra_fields: ClassVar[tuple[str, ...]] = ()
     # An OGR SQL filter, for a layer where only some rows are wanted.
     where: ClassVar[str | None] = None
-    # The export is rebuilt daily, so a copy younger than this is current.
-    max_age: ClassVar[timedelta] = timedelta(hours=20)
 
     @property
     def required_fields(self) -> tuple[str, ...]:
@@ -107,7 +105,8 @@ class NhleLayer(Connector):
 
     def fetch(self, *, bbox: BBox | None = None, limit: int | None = None) -> Iterator[RecordIn]:
         path = cache_dir(self.settings, self.source.key) / f"{self.file_name}.gpkg"
-        fetched = download(self.export_url, path, client=self.http, max_age=self.max_age)
+        # The export is rebuilt daily, so the copy kept from one night isn't read on the next.
+        fetched = download(self.export_url, path, client=self.http, max_age=SAME_DAY)
         self.obtained_at = fetched.fetched_at  # dates the attribution
         info = vector_info(path)
         fields = {str(name) for name in info["fields"]}

@@ -113,11 +113,11 @@ def test_the_job_writes_what_the_report_reads(db: Session) -> None:
 
 
 def test_a_source_refreshed_within_its_max_age_is_current(db: Session) -> None:
-    cls = connector("daily-source", max_age=timedelta(hours=20))
-    finished_run(db, "daily-source", NOW - timedelta(hours=19))
+    cls = connector("monthly-source", max_age=timedelta(days=30))
+    finished_run(db, "monthly-source", NOW - timedelta(days=29))
     [state] = source_states(db, [cls], now=NOW)
-    assert (state.source_key, state.state) == ("daily-source", RefreshState.CURRENT)
-    assert state.last_success_at == state.last_run_at == NOW - timedelta(hours=19)
+    assert (state.source_key, state.state) == ("monthly-source", RefreshState.CURRENT)
+    assert state.last_success_at == state.last_run_at == NOW - timedelta(days=29)
     assert state.error is None
 
 
@@ -205,10 +205,10 @@ def test_a_run_by_hand_that_is_still_going_does_not_hide_a_failure(db: Session) 
 
 def test_a_source_is_overdue_once_its_data_is_older_than_its_max_age_and_the_wait(db: Session) -> None:
     """No run failed: the refresh passed the source over, or didn't run."""
-    cls = connector("daily-source", max_age=timedelta(hours=20))
-    finished_run(db, "daily-source", NOW - timedelta(hours=20) - OVERDUE_AFTER + timedelta(minutes=1))
-    assert states(db, cls) == {"daily-source": RefreshState.CURRENT}
-    assert states(db, cls, now=NOW + timedelta(minutes=1)) == {"daily-source": RefreshState.OVERDUE}
+    cls = connector("monthly-source", max_age=timedelta(days=30))
+    finished_run(db, "monthly-source", NOW - timedelta(days=30) - OVERDUE_AFTER + timedelta(minutes=1))
+    assert states(db, cls) == {"monthly-source": RefreshState.CURRENT}
+    assert states(db, cls, now=NOW + timedelta(minutes=1)) == {"monthly-source": RefreshState.OVERDUE}
 
 
 def test_a_source_with_no_completed_full_run_is_not_loaded(db: Session) -> None:

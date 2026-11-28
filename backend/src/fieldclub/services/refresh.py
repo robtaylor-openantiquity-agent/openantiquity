@@ -38,6 +38,10 @@ from fieldclub.ingest.runner import error_kind
 from fieldclub.models import IngestRun, RefreshRun, Source
 from fieldclub.vocab import IngestStatus, RefreshState, SourceAccess
 
+# How old a source's data may get before it is fetched again, unless its class sets a longer `max_age`.
+# None sets a shorter one, however often its publisher rebuilds it: what the sources hold changes slowly,
+# and the owner chose a week for all of them on 2026-11-28. It is not how long a kept download is reused,
+# which each connector gives `download` and is a day for most (`adapters.download.SAME_DAY`).
 DEFAULT_MAX_AGE = timedelta(days=7)
 # 03:00 to 03:59 UTC: 03:00 in winter and 04:00 in summer in London, when the site is quietest.
 REFRESH_HOUR_UTC = 3

@@ -10,7 +10,7 @@ from __future__ import annotations
 import json
 from collections.abc import Callable
 from dataclasses import dataclass
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
@@ -232,6 +232,25 @@ def test_an_export_that_changed_shape_fails_the_run(layer: Layer, db: Session, t
     with pytest.raises(IngestFailedError, match="changed shape"):
         run_connector(connector(layer))
     assert db.scalars(select(Record)).all() == []
+
+
+@respx.mock
+def test_a_run_that_failed_on_what_it_fetched_reads_a_new_export_the_next_night(
+    layer: Layer, db: Session, tmp_path: Path
+) -> None:
+    """The refresh waits a week between good runs, and a kept copy lasts a day all the same.
+
+    One odd entry failed the World Heritage layer on 2026-11-18 and 19, and the export of the 20th was sound.
+    """
+    sql = f"ALTER TABLE {{table}} RENAME COLUMN {layer.column} TO Renamed"
+    serve(layer, changed_copy(layer.fixture, tmp_path / "changed.gpkg", sql))
+    with pytest.raises(IngestFailedError, match="changed shape"):
+        run_connector(connector(layer))
+    hub = serve(layer)
+    with time_machine.travel(datetime.now(UTC) + timedelta(days=1), tick=False):
+        run_connector(connector(layer))
+    assert hub.call_count == 2
+    assert len(rows(db)) == layer.stored
 
 
 # The same fields in a points layer and its polygons layer, so only the geometry type tells them apart.

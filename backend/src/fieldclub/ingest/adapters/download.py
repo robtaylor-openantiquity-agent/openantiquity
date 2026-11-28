@@ -1,7 +1,7 @@
 """Published files: download once, cache under `var/`, resume after a dropped connection.
 
     result = download(url, cache_dir(settings, key) / "monuments.gpkg", client=connector.http,
-                      max_age=timedelta(hours=20))
+                      max_age=SAME_DAY)
     for feature in read_vector(result.path): ...
 
 The file is written to `<name>.part` and renamed into place only when it is
@@ -37,6 +37,12 @@ import httpx
 
 from fieldclub.ingest.adapters.common import RETRY_STATUSES, AdapterError, Polite, short_url
 from fieldclub.ingest.errors import DiskFullError
+
+# The `max_age` for a copy that a second run the same day reuses and the next night's run doesn't. It is
+# how long a kept copy stands in for the publisher's file, and not how often the refresh fetches a source,
+# which is a week (`services.refresh.DEFAULT_MAX_AGE`): a run that failed on what it fetched is tried
+# again the next night, and must not read the same file again.
+SAME_DAY = timedelta(hours=20)
 
 logger = logging.getLogger(__name__)
 

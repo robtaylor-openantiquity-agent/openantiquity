@@ -20,11 +20,11 @@ from __future__ import annotations
 
 import logging
 from collections.abc import Iterator
-from datetime import timedelta
 from typing import Any, ClassVar
 
 from fieldclub.ingest.adapters import UpstreamFormatError, cache_dir
 from fieldclub.ingest.adapters.common import Feature, Polite
+from fieldclub.ingest.adapters.download import SAME_DAY
 from fieldclub.ingest.adapters.files import geojson_geometry
 from fieldclub.ingest.adapters.rest import RestJson
 from fieldclub.ingest.base import BBox, Connector, RecordIn, SourceInfo
@@ -68,12 +68,11 @@ class RibSites(Connector):
         homepage="https://romaninscriptionsofbritain.org/",
         coverage="Britain",
     )
-    max_age: ClassVar[timedelta] = timedelta(hours=20)
 
     def fetch(self, *, bbox: BBox | None = None, limit: int | None = None) -> Iterator[RecordIn]:
         pages = RestJson(self.http, polite=Polite(delay_s=DELAY_S), where="RIB Online")
         path = cache_dir(self.settings, self.source.key) / "sites.json"
-        body, self.obtained_at = pages.document(FEED_URL, dest=path, params=FEED_PARAMS, max_age=self.max_age)
+        body, self.obtained_at = pages.document(FEED_URL, dest=path, params=FEED_PARAMS, max_age=SAME_DAY)
         features = body.get("features") if isinstance(body, dict) else None
         if not isinstance(features, list) or body.get("type") != "FeatureCollection":
             raise UpstreamFormatError("The RIB sites feed is not a GeoJSON FeatureCollection.")

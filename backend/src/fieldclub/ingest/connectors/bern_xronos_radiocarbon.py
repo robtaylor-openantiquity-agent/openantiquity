@@ -39,13 +39,13 @@ import hashlib
 import logging
 import re
 from collections.abc import Iterator
-from datetime import timedelta
 from typing import Any, ClassVar
 
 from shapely.geometry import Point
 
 from fieldclub.ingest.adapters import UpstreamFormatError, cache_dir
 from fieldclub.ingest.adapters.common import Polite
+from fieldclub.ingest.adapters.download import SAME_DAY
 from fieldclub.ingest.adapters.rest import RestJson
 from fieldclub.ingest.base import BBox, Connector, RecordIn, SourceInfo, in_britain_and_ireland
 from fieldclub.ingest.registry import register
@@ -95,7 +95,6 @@ class XronosRadiocarbon(Connector):
         homepage="https://xronos.ch/",
         coverage="World; only Britain and Ireland are stored",
     )
-    max_age: ClassVar[timedelta] = timedelta(hours=20)
 
     def fetch(self, *, bbox: BBox | None = None, limit: int | None = None) -> Iterator[RecordIn]:
         pages = RestJson(self.http, polite=Polite(delay_s=DELAY_S), where="XRONOS")
@@ -106,7 +105,7 @@ class XronosRadiocarbon(Connector):
         for country in COUNTRIES:
             dest = directory / f"{country.replace('/', '-').lower()}.json"
             body, obtained = pages.document(
-                DATA_URL, dest=dest, params={"query_country": country}, max_age=self.max_age
+                DATA_URL, dest=dest, params={"query_country": country}, max_age=SAME_DAY
             )
             self.obtained_at = obtained if self.obtained_at is None else min(self.obtained_at, obtained)
             if not isinstance(body, list):
