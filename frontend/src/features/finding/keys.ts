@@ -24,5 +24,4 @@ export const findingPageKeys = {
     ["findings", "list"],
   ] as const,
   recordSearch: (q: string) => ["records", "search", q] as const,
-  record: (id: number) => ["records", "detail", id] as const,
 };

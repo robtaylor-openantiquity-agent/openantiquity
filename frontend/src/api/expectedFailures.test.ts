@@ -1,5 +1,4 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { fetchLiveSources as fetchCreditSources } from "../features/about/api.js";
 import { fetchMe } from "../features/account/api.js";
 import { fetchFindingsInBox, fetchFindingsPage } from "../features/findings/api.js";
 import { NO_FILTERS } from "../features/findings/filters.js";
@@ -42,7 +41,6 @@ describe("an expected answer", () => {
     ["the findings in a box", () => fetchFindingsInBox([...BOX])],
     ["a page of findings", () => fetchFindingsPage([...BOX], NO_FILTERS, null)],
     ["the live sources", () => fetchLiveSources()],
-    ["the live sources for the credits", () => fetchCreditSources()],
     ["what is at a point", () => fetchGeoPoint(-1.85, 51.43)],
   ])("is kept when the server answers as though it had no endpoint for %s", async (_name, probe) => {
     answerAll(404);

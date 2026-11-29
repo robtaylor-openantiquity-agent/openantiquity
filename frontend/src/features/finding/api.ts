@@ -15,7 +15,6 @@ import type {
   ObservationDetailIn,
   ObservationIn,
   ObservationPage,
-  RecordOut,
   RecordPage,
   Reveal,
   ShapeSuggestion,
@@ -179,10 +178,6 @@ export function fetchSuggestedRecords(publicId: string, signal?: AbortSignal): P
 
 export function searchRecords(q: string, signal?: AbortSignal): Promise<RecordPage> {
   return apiFetch<RecordPage>("/records/search", { query: { q, limit: 10 }, signal });
-}
-
-export function fetchRecord(recordId: number, signal?: AbortSignal): Promise<RecordOut> {
-  return apiFetch<RecordOut>(`/records/${recordId}`, { signal });
 }
 
 /** Suggest a change to someone else's marking: the whole path, and the revision it was made on. */

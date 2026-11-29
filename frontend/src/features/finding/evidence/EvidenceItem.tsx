@@ -7,14 +7,13 @@ import { Button } from "../../../ui/Button.js";
 import { HideButton } from "../../moderation/HideButton.js";
 import { photoAddress } from "../../photos/api.js";
 import { Photo, PhotoPlaceholder } from "../../photos/Photo.js";
+import { fetchRecord, recordKeys } from "../../records/api.js";
 import { CategoryMark } from "../../records/CategoryMark.js";
 import { OriginalLink } from "../../records/OriginalLink.js";
 import { recordPath } from "../../records/paths.js";
 import { SourceCredit } from "../../records/SourceCredit.js";
 import { decodeEntities } from "../../records/text.js";
-import { fetchRecord } from "../api.js";
 import { formatDate, labelOf, needsVerifying, outcomeWords, stanceWords } from "../describe.js";
-import { findingPageKeys } from "../keys.js";
 import { ReportSlot } from "../Slots.js";
 import type { Evidence } from "../types.js";
 import { RELATION_WORDS } from "./RecordLinkForm.js";
@@ -27,7 +26,7 @@ import { RELATION_WORDS } from "./RecordLinkForm.js";
  */
 function RecordName({ meta, recordId }: { meta: Meta; recordId: number }) {
   const record = useQuery({
-    queryKey: findingPageKeys.record(recordId),
+    queryKey: recordKeys.detail(recordId),
     queryFn: ({ signal }) => fetchRecord(recordId, signal),
     staleTime: Number.POSITIVE_INFINITY,
   });

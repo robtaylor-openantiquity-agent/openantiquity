@@ -7,7 +7,7 @@ import { Attribution, safeHref } from "../../map/attribution.js";
 import { Button } from "../../ui/Button.js";
 import { Field } from "../../ui/Field.js";
 import { Skeleton } from "../../ui/Skeleton.js";
-import { aboutKeys, fetchLiveSources } from "./api.js";
+import { fetchLiveSources, recordKeys } from "../records/api.js";
 import { type Credit, creditCount, creditGroups, searchCredits } from "./creditList.js";
 
 /** A link to another site, or just its words when the address isn't a web address. */
@@ -53,7 +53,7 @@ export function Credits({ meta }: { meta: Meta }) {
   const [search, setSearch] = useState("");
   const deferred = useDeferredValue(search);
   const live = useQuery({
-    queryKey: aboutKeys.liveSources,
+    queryKey: recordKeys.liveSources,
     queryFn: ({ signal }) => fetchLiveSources(signal),
     staleTime: Number.POSITIVE_INFINITY,
     retry: (failureCount, error) => failureCount < 1 && isTransient(error),
