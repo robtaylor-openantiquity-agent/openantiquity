@@ -1,5 +1,5 @@
 import type { Locator, Page } from "@playwright/test";
-import { openMap } from "../e2e/support/app.js";
+import { openMap, tierBadge } from "../e2e/support/app.js";
 import { expect, test } from "./support/fixtures.js";
 import { helper, join } from "./support/people.js";
 
@@ -31,10 +31,17 @@ async function secondLook(page: Page, publicId: string, title: string): Promise<
   return look;
 }
 
-/** The finder's page, read afresh, shows this step. */
-async function finderSees(page: Page, title: string, tier: string): Promise<void> {
+/**
+ * The finder's page, read afresh, shows the step the finding is on, and in its
+ * timeline each step it took to get there, oldest first. An empty list isn't
+ * waited for, so by itself it proves little: a step taken too early shows in
+ * the list at the next check.
+ */
+async function finderSees(page: Page, title: string, tier: string, steps: string[]): Promise<void> {
   await page.reload();
-  await expect(panelFor(page, title).locator(".fc-tier-badge")).toHaveText(tier);
+  const panel = panelFor(page, title);
+  await expect(panel.getByRole("region", { name: "Timeline" }).locator(".fc-tier-badge")).toHaveText(steps);
+  await expect(tierBadge(panel)).toHaveText(tier);
 }
 
 test("three people take a finding from spotted to seen by others to corroborated", async ({
@@ -61,7 +68,7 @@ test("three people take a finding from spotted to seen by others to corroborated
   const { public_id: publicId } = (await created.json()) as { public_id: string };
   await openMap(page, `/f/${publicId}${VIEW}`);
   const finderPanel = panelFor(page, title);
-  await expect(finderPanel.locator(".fc-tier-badge")).toHaveText("Spotted");
+  await expect(tierBadge(finderPanel)).toHaveText("Spotted");
   await expect(finderPanel.getByRole("button", { name: "Copy a link to ask others" })).toBeVisible();
 
   const ann = await helper(browser, viewport, `Ann${tag}`);
@@ -69,12 +76,12 @@ test("three people take a finding from spotted to seen by others to corroborated
   try {
     // One other person can see it: not yet enough.
     await secondLook(ann.page, publicId, title);
-    await finderSees(page, title, "Spotted");
+    await finderSees(page, title, "Spotted", []);
 
     // A second: it is seen by others, and the one who tipped it is told.
     const look = await secondLook(bob.page, publicId, title);
     await expect(look.getByText(/It has moved up to Seen by others\./)).toBeVisible();
-    await finderSees(page, title, "Seen by others");
+    await finderSees(page, title, "Seen by others", ["Seen by others"]);
     const answers = finderPanel.getByRole("region", { name: "Second looks" });
     await expect(answers.getByRole("listitem").filter({ hasText: `Ann${tag}` })).toContainText("Can see it");
 
@@ -88,7 +95,7 @@ test("three people take a finding from spotted to seen by others to corroborated
     await expect(annPanel.locator(".fc-evidence").filter({ hasText: "Historic England, 1976" })).not.toContainText(
       "Saving…",
     );
-    await finderSees(page, title, "Seen by others");
+    await finderSees(page, title, "Seen by others", ["Seen by others"]);
 
     const bobPanel = panelFor(bob.page, title);
     await bob.page.reload();
@@ -98,7 +105,7 @@ test("three people take a finding from spotted to seen by others to corroborated
     await expect(bobPanel.locator(".fc-finding__change")).toContainText("It has moved up to Corroborated.");
 
     // The finder's page shows it, with who helped.
-    await finderSees(page, title, "Corroborated");
+    await finderSees(page, title, "Corroborated", ["Seen by others", "Corroborated"]);
     await expect(finderPanel.getByRole("meter", { name: "Confidence" })).toHaveAttribute(
       "aria-valuetext",
       /^Corroborated\./,

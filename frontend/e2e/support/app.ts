@@ -32,6 +32,15 @@ export function panelTitled(page: Page, title: string | RegExp): Locator {
   return page.locator(".fc-panel").filter({ has: page.getByRole("heading", { name: title, level: 2 }) });
 }
 
+/**
+ * The badge of the step a finding is on, at the head of its page. The class
+ * alone won't do: the timeline further down draws a small badge for each
+ * step the finding took.
+ */
+export function tierBadge(panel: Locator): Locator {
+  return panel.getByRole("region", { name: "About this finding" }).locator(".fc-tier-badge");
+}
+
 /** True at phone width, where the panel is a sheet and the map takes taps. */
 export function isPhone(page: Page): boolean {
   return (page.viewportSize()?.width ?? 0) < 720;

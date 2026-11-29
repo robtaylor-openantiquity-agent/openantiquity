@@ -13,7 +13,7 @@ import {
 } from "../src/test/fixtures/findingPage.js";
 import { metaFixture } from "../src/test/fixtures/meta.js";
 import { fakeSession, meWith } from "./support/account.js";
-import { openMap } from "./support/app.js";
+import { openMap, tierBadge } from "./support/app.js";
 import { fakeFindingPage } from "./support/findingPage.js";
 import { expect, test } from "./support/fixtures.js";
 import { apiRoute } from "./support/network.js";
@@ -51,7 +51,7 @@ test("a member sees the step, what would move it up, and the map goes to the fin
   const finding = seenFixture();
   await fakeFindingPage(page, finding);
   const panel = await openFinding(page, finding);
-  await expect(panel.locator(".fc-tier-badge")).toHaveText("Seen by others");
+  await expect(tierBadge(panel)).toHaveText("Seen by others");
   await expect(panel.getByRole("meter", { name: "Confidence" })).toHaveAttribute("aria-valuenow", "36");
   await expect(panel.getByText("Found by Ada Lovelace on 1 November 2026")).toBeVisible();
   await expect(
@@ -83,7 +83,7 @@ test("shows each tier with its label and meter", async ({ page }) => {
     fake.set(finding);
     await page.reload();
     const panel = panelOf(page, finding);
-    await expect(panel.locator(".fc-tier-badge")).toHaveText(tier.label);
+    await expect(tierBadge(panel)).toHaveText(tier.label);
     await expect(panel.getByRole("meter", { name: "Confidence" })).toHaveAttribute(
       "aria-valuetext",
       new RegExp(`^${tier.label}\\.`),
