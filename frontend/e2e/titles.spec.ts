@@ -2,7 +2,7 @@ import type { Locator, Page } from "@playwright/test";
 import type { FindingDetail } from "../src/features/finding/types.js";
 import { FINDER, finderView } from "../src/test/fixtures/findingPage.js";
 import { fakeSession, meWith } from "./support/account.js";
-import { boxOf, openMap } from "./support/app.js";
+import { boxOf, isPhone, openMap, tapMap } from "./support/app.js";
 import { fakeFindingPage } from "./support/findingPage.js";
 import { fakeFindings } from "./support/findings.js";
 import { expect, test } from "./support/fixtures.js";
@@ -20,18 +20,8 @@ import { apiRoute } from "./support/network.js";
 const VIEW = "#m=16/51.4286/-1.8542/0/0&v=composite";
 const THE_FINDER = meWith({ handle: FINDER.handle, display_name: FINDER.display_name });
 
-function isPhone(page: Page): boolean {
-  return (page.viewportSize()?.width ?? 0) < 720;
-}
-
 function panelOf(page: Page, name: string | RegExp): Locator {
   return page.getByRole("complementary", { name });
-}
-
-/** A tap on a phone, a click on a desktop. */
-async function tapMap(page: Page, x: number, y: number): Promise<void> {
-  if (isPhone(page)) await page.touchscreen.tap(x, y);
-  else await page.mouse.click(x, y);
 }
 
 test("a spot its finder moves takes the title the server renamed it to", async ({ page }) => {

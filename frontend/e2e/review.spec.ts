@@ -2,7 +2,7 @@ import type { Locator, Page } from "@playwright/test";
 import { DRAFTS_STORAGE_KEY } from "../src/features/drafts/store.js";
 import { findingCollection } from "../src/test/fixtures/findings.js";
 import { fakeSession, meWith } from "./support/account.js";
-import { boxOf, openMap, overlaps } from "./support/app.js";
+import { boxOf, isPhone, openMap, overlaps } from "./support/app.js";
 import { expect, test } from "./support/fixtures.js";
 import { serveFindings } from "./support/markerTiles.js";
 import { apiRoute, FINDING_PAGE_ROUTE } from "./support/network.js";
@@ -27,10 +27,6 @@ const NEXT = queuedFinding("f-bank", "Bank along the parish edge", 0.01, "SU 109
 const CLAIM = [CLAIMED.title, "Round barrow or mound", "round_barrow", "bronze_age", "Ada Lovelace", "faint ring"];
 /** The claim's words that the detail's choices can't hold: they offer every class, by name and id. */
 const CLAIM_BEYOND_THE_CHOICES = CLAIM.filter((words) => words !== "Round barrow or mound" && words !== "round_barrow");
-
-function isPhone(page: Page): boolean {
-  return (page.viewportSize()?.width ?? 0) < 720;
-}
 
 function panel(page: Page): Locator {
   return page.getByRole("complementary", { name: "Second look" });

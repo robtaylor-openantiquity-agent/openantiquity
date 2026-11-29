@@ -17,7 +17,7 @@ import {
   youngProfileFixture,
 } from "../../src/test/fixtures/people.js";
 import { fakeSession, meWith } from "../support/account.js";
-import { openMap } from "../support/app.js";
+import { isPhone, openMap } from "../support/app.js";
 import { fakeFindingPage } from "../support/findingPage.js";
 import { fakeModeration } from "../support/moderation.js";
 import { apiRoute, stubNetwork } from "../support/network.js";
@@ -38,7 +38,6 @@ async function shoot(page: Page, name: string): Promise<void> {
   await page.screenshot({ path: join(OUT, `people-${name}-${size?.width}x${size?.height}.png`) });
 }
 
-const isPhone = (page: Page) => (page.viewportSize()?.width ?? 1440) < 720;
 const MORAG = meWith({ handle: "ModMorag", display_name: "Morag Kerr", role: "moderator" });
 const FOUND = findingsData.features.slice(0, 3).map((feature) => findingSummary(feature));
 

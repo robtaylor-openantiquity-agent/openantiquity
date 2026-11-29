@@ -1,11 +1,10 @@
 import type { Page } from "@playwright/test";
-import { openMap, tabTo } from "./support/app.js";
+import { isPhone, openMap, tabTo } from "./support/app.js";
 import { fakeFindings } from "./support/findings.js";
 import { expect, test } from "./support/fixtures.js";
 import {
   at,
   finding,
-  isPhone,
   line,
   type Metres,
   markersDrawn,

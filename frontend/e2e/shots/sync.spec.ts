@@ -8,7 +8,7 @@ import {
   OUT_OF_REACH_ACTIONS,
 } from "../../src/test/fixtures/people.js";
 import { fakeSession, meWith } from "../support/account.js";
-import { openMap } from "../support/app.js";
+import { isPhone, openMap } from "../support/app.js";
 import { withMetaApp } from "../support/meta.js";
 import { fakeModeration } from "../support/moderation.js";
 import { stubNetwork } from "../support/network.js";
@@ -31,8 +31,6 @@ async function shoot(page: Page, name: string): Promise<void> {
   const size = page.viewportSize();
   await page.screenshot({ path: join(OUT, `sync-${name}-${size?.width}x${size?.height}.png`) });
 }
-
-const isPhone = (page: Page) => (page.viewportSize()?.width ?? 1440) < 720;
 
 /** On a phone, raise the sheet to its full stop. */
 async function fullSheet(page: Page): Promise<void> {

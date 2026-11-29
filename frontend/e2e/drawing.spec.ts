@@ -1,6 +1,6 @@
 import type { Locator, Page } from "@playwright/test";
 import { DRAFTS_STORAGE_KEY, DRAFTS_VERSION } from "../src/features/drafts/store.js";
-import { boxOf, drag, openMap, overlaps } from "./support/app.js";
+import { boxOf, drag, isPhone, openMap, overlaps } from "./support/app.js";
 import { expect, test } from "./support/fixtures.js";
 
 /**
@@ -10,10 +10,6 @@ import { expect, test } from "./support/fixtures.js";
  */
 
 const VIEW = "#m=15/51.4286/-1.8542/0/0&v=composite";
-
-function isPhone(page: Page): boolean {
-  return (page.viewportSize()?.width ?? 0) < 720;
-}
 
 /** A tap on a phone, a click on a desktop. */
 async function tapAt(page: Page, at: { x: number; y: number }): Promise<void> {

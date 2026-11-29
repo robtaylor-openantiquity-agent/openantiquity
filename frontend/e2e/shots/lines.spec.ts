@@ -5,7 +5,7 @@ import type { FindingDetail } from "../../src/features/finding/types.js";
 import type { FindingFeature } from "../../src/features/findings/types.js";
 import { finderView, pageFixture } from "../../src/test/fixtures/findingPage.js";
 import { fakeSession, meWith } from "../support/account.js";
-import { openMap } from "../support/app.js";
+import { isPhone, openMap } from "../support/app.js";
 import { fakeFindingPage } from "../support/findingPage.js";
 import { fakeFindings } from "../support/findings.js";
 import { apiRoute, stubNetwork } from "../support/network.js";
@@ -28,10 +28,6 @@ async function shoot(page: Page, name: string): Promise<void> {
   await page.waitForTimeout(500);
   const size = page.viewportSize();
   await page.screenshot({ path: join(OUT, `lines-${name}-${size?.width}x${size?.height}.png`) });
-}
-
-function isPhone(page: Page): boolean {
-  return (page.viewportSize()?.width ?? 0) < 720;
 }
 
 test.beforeEach(async ({ page }) => {

@@ -1,7 +1,7 @@
 import type { Locator, Page } from "@playwright/test";
 import { DRAFTS_STORAGE_KEY } from "../src/features/drafts/store.js";
 import { fakeSession, meWith } from "./support/account.js";
-import { boxOf, drag, openMap, overlaps, sendDraftsFromBeforeSignIn } from "./support/app.js";
+import { boxOf, drag, isPhone, openMap, overlaps, sendDraftsFromBeforeSignIn, tapMap } from "./support/app.js";
 import { fakeFindings } from "./support/findings.js";
 import { expect, test } from "./support/fixtures.js";
 import { apiRoute } from "./support/network.js";
@@ -13,10 +13,6 @@ import { apiRoute } from "./support/network.js";
  */
 
 const VIEW = "#m=15/51.4286/-1.8542/0/0&v=composite";
-
-function isPhone(page: Page): boolean {
-  return (page.viewportSize()?.width ?? 0) < 720;
-}
 
 function markPanel(page: Page): Locator {
   return page.getByRole("complementary", { name: "Mark a finding" });
@@ -39,12 +35,6 @@ async function finish(page: Page): Promise<void> {
 async function markCentre(page: Page): Promise<{ x: number; y: number }> {
   const box = await boxOf(handle(page));
   return { x: box.x + box.width / 2, y: box.y + box.height / 2 };
-}
-
-/** A tap on a phone, a click on a desktop. */
-async function tapMap(page: Page, x: number, y: number): Promise<void> {
-  if (isPhone(page)) await page.touchscreen.tap(x, y);
-  else await page.mouse.click(x, y);
 }
 
 /** The part of the map nobody's panel or sheet covers. */

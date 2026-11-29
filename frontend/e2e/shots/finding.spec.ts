@@ -16,7 +16,7 @@ import {
   squareFixture,
 } from "../../src/test/fixtures/findingPage.js";
 import { fakeSession, meWith } from "../support/account.js";
-import { openMap } from "../support/app.js";
+import { isPhone, openMap, scrollTo, sheetTo } from "../support/app.js";
 import { fakeFindingPage } from "../support/findingPage.js";
 import { apiRoute, stubNetwork } from "../support/network.js";
 import { solidPng } from "../support/png.js";
@@ -39,28 +39,11 @@ async function shoot(page: Page, name: string): Promise<void> {
   await page.screenshot({ path: join(OUT, `finding-${name}-${size?.width}x${size?.height}.png`) });
 }
 
-function isPhone(page: Page): boolean {
-  return (page.viewportSize()?.width ?? 0) < 720;
-}
-
-async function sheetTo(page: Page, stop: "peek" | "half" | "full"): Promise<void> {
-  if (!isPhone(page)) return;
-  const handle = page.getByRole("button", { name: /Press to resize/ });
-  for (let i = 0; i < 3; i++) {
-    if ((await page.locator(".fc-shell").getAttribute("data-sheet")) === stop) return;
-    await handle.click();
-  }
-}
-
 async function open(page: Page, finding: FindingDetail): Promise<Locator> {
   await openMap(page, `/f/${finding.public_id}${VIEW}`);
   const panel = page.getByRole("complementary", { name: finding.title });
   await panel.waitFor();
   return panel;
-}
-
-async function scrollTo(locator: Locator): Promise<void> {
-  await locator.evaluate((element) => element.scrollIntoView({ block: "start" }));
 }
 
 /** What the server lets someone do with evidence they added themselves: nothing. */

@@ -20,6 +20,39 @@ export async function openMap(page: Page, path = BARE_MAP, wait?: { timeout: num
   await expect(page.locator(".fc-map__pane--main canvas")).toBeVisible(wait);
 }
 
+/** True at phone width, where the panel is a sheet and the map takes taps. */
+export function isPhone(page: Page): boolean {
+  return (page.viewportSize()?.width ?? 0) < 720;
+}
+
+/** A tap where the project has a finger, a click where it has a mouse, at a point on the page. */
+export async function tapMap(page: Page, x: number, y: number): Promise<void> {
+  if (isPhone(page)) await page.touchscreen.tap(x, y);
+  else await page.mouse.click(x, y);
+}
+
+/** The same, at a point on the main map's canvas. */
+export async function pressMap(page: Page, position: { x: number; y: number }): Promise<void> {
+  const canvas = page.locator(".fc-map__pane--main canvas");
+  if (isPhone(page)) await canvas.tap({ position });
+  else await canvas.click({ position });
+}
+
+/** On a phone, press the sheet's grip until the sheet is at `stop`. Nothing on a desktop. */
+export async function sheetTo(page: Page, stop: "peek" | "half" | "full"): Promise<void> {
+  if (!isPhone(page)) return;
+  const handle = page.getByRole("button", { name: /Press to resize/ });
+  for (let i = 0; i < 3; i++) {
+    if ((await page.locator(".fc-shell").getAttribute("data-sheet")) === stop) return;
+    await handle.click();
+  }
+}
+
+/** Scroll the panel so `locator` is at its top. */
+export async function scrollTo(locator: Locator): Promise<void> {
+  await locator.evaluate((element) => element.scrollIntoView({ block: "start" }));
+}
+
 export interface Box {
   x: number;
   y: number;

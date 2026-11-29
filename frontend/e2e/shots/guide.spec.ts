@@ -3,7 +3,7 @@ import { join } from "node:path";
 import { type Page, test } from "@playwright/test";
 import { DRAFTS_STORAGE_KEY, DRAFTS_VERSION } from "../../src/features/drafts/store.js";
 import { fakeSession, meWith } from "../support/account.js";
-import { openMap } from "../support/app.js";
+import { isPhone, openMap } from "../support/app.js";
 import { fakeFindings } from "../support/findings.js";
 import { stubNetwork } from "../support/network.js";
 
@@ -23,10 +23,6 @@ async function shoot(page: Page, name: string): Promise<void> {
   await page.waitForTimeout(500);
   const size = page.viewportSize();
   await page.screenshot({ path: join(OUT, `guide-${name}-${size?.width}x${size?.height}.png`) });
-}
-
-function isPhone(page: Page): boolean {
-  return (page.viewportSize()?.width ?? 0) < 720;
 }
 
 async function tapAt(page: Page, x: number, y: number): Promise<void> {

@@ -1,7 +1,7 @@
 import type { Page } from "@playwright/test";
 import type { FindingFeature, FindingShape } from "../../src/features/findings/types.js";
 import { offset } from "../../src/test/fixtures/findings.js";
-import { openMap } from "./app.js";
+import { openMap, tapMap } from "./app.js";
 import { fakeFindings } from "./findings.js";
 import { expect } from "./fixtures.js";
 
@@ -66,15 +66,10 @@ export function onScreen(page: Page, metres: Metres): { x: number; y: number } {
   return { x: size.width / 2 + point.x - centre.x, y: size.height / 2 + point.y - centre.y };
 }
 
-export function isPhone(page: Page): boolean {
-  return (page.viewportSize()?.width ?? 0) < 720;
-}
-
 /** A tap where the project has a finger, a click where it has a mouse. */
 export async function press(page: Page, metres: Metres): Promise<void> {
   const { x, y } = onScreen(page, metres);
-  if (isPhone(page)) await page.touchscreen.tap(x, y);
-  else await page.mouse.click(x, y);
+  await tapMap(page, x, y);
 }
 
 export async function openWithFindings(page: Page, features: FindingFeature[]): Promise<void> {

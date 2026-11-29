@@ -1,7 +1,7 @@
 import type { Page } from "@playwright/test";
 import { liveSourceFixture } from "../src/test/fixtures/about.js";
 import { answerJson, fakeSession, newcomerFixture } from "./support/account.js";
-import { openMap, tabTo } from "./support/app.js";
+import { isPhone, openMap, tabTo } from "./support/app.js";
 import { expect, test } from "./support/fixtures.js";
 
 /**
@@ -9,8 +9,6 @@ import { expect, test } from "./support/fixtures.js";
  * phone width: reached from the foot of the mode rail (or "More" on a phone)
  * and from the welcome sheet, and used by keyboard.
  */
-
-const isPhone = (page: Page) => (page.viewportSize()?.width ?? 1440) < 720;
 
 /** Go to a reference page from the foot of the rail on a desktop, or through "More" on a phone. */
 async function goTo(page: Page, name: "Guide" | "About"): Promise<void> {

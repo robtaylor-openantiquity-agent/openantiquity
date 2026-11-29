@@ -5,7 +5,7 @@ import type { FindingDetail } from "../../src/features/finding/types.js";
 import { EXPERT, evidenceFixture, seenFixture, squareFixture } from "../../src/test/fixtures/findingPage.js";
 import { mentionFixture, paperMentionFixture } from "../../src/test/fixtures/mentions.js";
 import { fakeSession, meWith } from "../support/account.js";
-import { openMap } from "../support/app.js";
+import { openMap, scrollTo, sheetTo } from "../support/app.js";
 import { fakeFindingPage } from "../support/findingPage.js";
 import { fakeMentions } from "../support/mentions.js";
 import { apiRoute, stubNetwork } from "../support/network.js";
@@ -28,19 +28,6 @@ async function shoot(page: Page, name: string): Promise<void> {
   await page.waitForTimeout(450);
   const size = page.viewportSize();
   await page.screenshot({ path: join(OUT, `mentions-${name}-${size?.width}x${size?.height}.png`) });
-}
-
-async function sheetTo(page: Page, stop: "peek" | "half" | "full"): Promise<void> {
-  if ((page.viewportSize()?.width ?? 0) >= 720) return;
-  const handle = page.getByRole("button", { name: /Press to resize/ });
-  for (let i = 0; i < 3; i++) {
-    if ((await page.locator(".fc-shell").getAttribute("data-sheet")) === stop) return;
-    await handle.click();
-  }
-}
-
-async function scrollTo(locator: Locator): Promise<void> {
-  await locator.evaluate((element) => element.scrollIntoView({ block: "start" }));
 }
 
 async function open(page: Page, finding: FindingDetail): Promise<Locator> {

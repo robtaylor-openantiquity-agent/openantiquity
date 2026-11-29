@@ -4,7 +4,7 @@ import { type Page, test } from "@playwright/test";
 import type { TaskGroup } from "../../src/features/help/api.js";
 import { seenFixture } from "../../src/test/fixtures/findingPage.js";
 import { fakeSession, meWith } from "../support/account.js";
-import { openMap } from "../support/app.js";
+import { openMap, sheetTo } from "../support/app.js";
 import { fakeFindingPage } from "../support/findingPage.js";
 import { apiRoute, stubNetwork } from "../support/network.js";
 import { fakeQueue, fakeTasks, queuedFinding } from "../support/review.js";
@@ -27,19 +27,6 @@ async function shoot(page: Page, name: string): Promise<void> {
   await page.waitForTimeout(500);
   const size = page.viewportSize();
   await page.screenshot({ path: join(OUT, `${name}-${size?.width}x${size?.height}.png`) });
-}
-
-function isPhone(page: Page): boolean {
-  return (page.viewportSize()?.width ?? 0) < 720;
-}
-
-async function sheetTo(page: Page, stop: "peek" | "half" | "full"): Promise<void> {
-  if (!isPhone(page)) return;
-  const handle = page.getByRole("button", { name: /Press to resize/ });
-  for (let i = 0; i < 3; i++) {
-    if ((await page.locator(".fc-shell").getAttribute("data-sheet")) === stop) return;
-    await handle.click();
-  }
 }
 
 test.beforeEach(async ({ page }) => {

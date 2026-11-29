@@ -1,5 +1,5 @@
 import type { Locator, Page } from "@playwright/test";
-import { openMap, tabTo } from "./support/app.js";
+import { isPhone, openMap, pressMap, tabTo } from "./support/app.js";
 import { expect, test } from "./support/fixtures.js";
 import { serveBorderCoverage, serveProfile } from "./support/terrain.js";
 
@@ -10,17 +10,6 @@ import { serveBorderCoverage, serveProfile } from "./support/terrain.js";
  */
 
 const AVEBURY = "#m=16/51.4286/-1.851/0/0&v=composite&o=osm:80:h,records:100:h,findings:100:h";
-
-function isPhone(page: Page): boolean {
-  return (page.viewportSize()?.width ?? 0) < 720;
-}
-
-/** Click, or on a phone tap, the main map at a screen position. */
-async function pressMap(page: Page, position: { x: number; y: number }): Promise<void> {
-  const canvas = page.locator(".fc-map__pane--main canvas");
-  if (isPhone(page)) await canvas.tap({ position });
-  else await canvas.click({ position });
-}
 
 /** The panel, or on a phone the sheet, with this title. */
 function panel(page: Page, title: string): Locator {

@@ -5,7 +5,7 @@ import type { ActivityItem } from "../../src/features/activity/api.js";
 import type { Notification } from "../../src/features/notifications/api.js";
 import { pageFixture } from "../../src/test/fixtures/findingPage.js";
 import { answerJson, fakeSession, meWith } from "../support/account.js";
-import { openMap } from "../support/app.js";
+import { isPhone, openMap } from "../support/app.js";
 import { apiRoute, stubNetwork } from "../support/network.js";
 
 /**
@@ -24,7 +24,6 @@ async function shoot(page: Page, name: string): Promise<void> {
   await page.screenshot({ path: join(OUT, `activity-${name}-${size?.width}x${size?.height}.png`) });
 }
 
-const isPhone = (page: Page) => (page.viewportSize()?.width ?? 1440) < 720;
 const ago = (minutes: number) => new Date(Date.now() - minutes * 60_000).toISOString();
 const RING = pageFixture();
 const ring = {

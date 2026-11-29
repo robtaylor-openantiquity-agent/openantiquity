@@ -3,10 +3,9 @@ import type { FindingDetail } from "../src/features/finding/types.js";
 import { GUIDE_FOLDED_KEY } from "../src/features/mark/guideRows.js";
 import { finderView } from "../src/test/fixtures/findingPage.js";
 import { fakeSession, meWith } from "./support/account.js";
-import { type Box, openMap, overlaps } from "./support/app.js";
+import { type Box, isPhone, openMap, overlaps } from "./support/app.js";
 import { fakeFindingPage } from "./support/findingPage.js";
 import { stubNetwork } from "./support/network.js";
-import { isPhone } from "./support/shapes.js";
 
 /**
  * Lines and shapes in fixture mode: where "Change the shape" puts a saved

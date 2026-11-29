@@ -1,6 +1,6 @@
 import type { Page } from "@playwright/test";
 import { answerJson, fakeSession, meWith, newcomerFixture } from "./support/account.js";
-import { boxOf, describeFocus, openMap, tabTo } from "./support/app.js";
+import { boxOf, describeFocus, isPhone, openMap, tabTo } from "./support/app.js";
 import { expect, test } from "./support/fixtures.js";
 import { apiRoute } from "./support/network.js";
 
@@ -12,10 +12,6 @@ import { apiRoute } from "./support/network.js";
  */
 
 const TOKEN = "e2e-token-that-must-not-leak";
-
-function isPhone(page: Page): boolean {
-  return (page.viewportSize()?.width ?? 0) < 720;
-}
 
 async function focusIsInside(page: Page, selector: string): Promise<boolean> {
   return page.evaluate((query) => document.activeElement?.closest(query) !== null, selector);

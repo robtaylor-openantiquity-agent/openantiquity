@@ -1,10 +1,10 @@
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
-import { type Locator, type Page, test } from "@playwright/test";
+import { type Page, test } from "@playwright/test";
 import { liveSourceFixture } from "../../src/test/fixtures/about.js";
 import { seenFixture } from "../../src/test/fixtures/findingPage.js";
 import { answerJson, fakeSession, meWith, newcomerFixture } from "../support/account.js";
-import { openMap } from "../support/app.js";
+import { isPhone, openMap, scrollTo, sheetTo } from "../support/app.js";
 import { fakeFindingPage } from "../support/findingPage.js";
 import { apiRoute, stubNetwork } from "../support/network.js";
 
@@ -25,21 +25,6 @@ async function shoot(page: Page, name: string): Promise<void> {
   await page.waitForTimeout(400);
   const size = page.viewportSize();
   await page.screenshot({ path: join(OUT, `reference-${name}-${size?.width}x${size?.height}.png`) });
-}
-
-const isPhone = (page: Page) => (page.viewportSize()?.width ?? 1440) < 720;
-
-async function sheetTo(page: Page, stop: "peek" | "half" | "full"): Promise<void> {
-  if (!isPhone(page)) return;
-  const handle = page.getByRole("button", { name: /Press to resize/ });
-  for (let i = 0; i < 3; i++) {
-    if ((await page.locator(".fc-shell").getAttribute("data-sheet")) === stop) return;
-    await handle.click();
-  }
-}
-
-async function scrollTo(locator: Locator): Promise<void> {
-  await locator.evaluate((element) => element.scrollIntoView({ block: "start" }));
 }
 
 test.beforeEach(async ({ page }) => {

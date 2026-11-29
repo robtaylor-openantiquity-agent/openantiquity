@@ -2,7 +2,7 @@ import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { type Page, test } from "@playwright/test";
 import { fakeSession, meWith } from "../support/account.js";
-import { openMap } from "../support/app.js";
+import { isPhone, openMap } from "../support/app.js";
 import { fakeFindings } from "../support/findings.js";
 import { apiRoute, stubNetwork } from "../support/network.js";
 
@@ -22,10 +22,6 @@ async function shoot(page: Page, name: string): Promise<void> {
   await page.waitForTimeout(500);
   const size = page.viewportSize();
   await page.screenshot({ path: join(OUT, `findings-${name}-${size?.width}x${size?.height}.png`) });
-}
-
-function isPhone(page: Page): boolean {
-  return (page.viewportSize()?.width ?? 0) < 720;
 }
 
 /** A finding of one point, at the cross, and the form brought up. */

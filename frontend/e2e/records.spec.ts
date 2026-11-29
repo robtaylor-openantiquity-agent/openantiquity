@@ -10,7 +10,7 @@ import {
   WILTSHIRE_LIVE,
   WOLVERHAMPTON_LIVE,
 } from "../src/test/fixtures/records.js";
-import { openMap } from "./support/app.js";
+import { isPhone, openMap, pressMap } from "./support/app.js";
 import { expect, test } from "./support/fixtures.js";
 import { CENTRE, type MarkerPoint, offset, serveRecordTiles } from "./support/markerTiles.js";
 import { blend, colourDistance, decodePng, hexToRgb, pixelAt, type Rgb } from "./support/png.js";
@@ -33,10 +33,6 @@ const RECORDS: MarkerPoint[] = [
   { ...RECORD_AT, properties: { id: AVENUE_RECORD.id, category: "designation", source: "nhle-scheduled", name: "x" } },
 ];
 
-function isPhone(page: Page): boolean {
-  return (page.viewportSize()?.width ?? 0) < 720;
-}
-
 /** Where a longitude and latitude fall on screen, with the map centred on `CENTRE`, north up, at `ZOOM`. */
 function project(page: Page, at: { lon: number; lat: number }): { x: number; y: number } {
   const size = page.viewportSize() ?? { width: 1440, height: 900 };
@@ -48,13 +44,6 @@ function project(page: Page, at: { lon: number; lat: number }): { x: number; y: 
   const centre = mercator(CENTRE.lon, CENTRE.lat);
   const point = mercator(at.lon, at.lat);
   return { x: size.width / 2 + point.x - centre.x, y: size.height / 2 + point.y - centre.y };
-}
-
-/** Click, or on a phone tap, the map at a screen position. */
-async function pressMap(page: Page, position: { x: number; y: number }): Promise<void> {
-  const canvas = page.locator(".fc-map__pane--main canvas");
-  if (isPhone(page)) await canvas.tap({ position });
-  else await canvas.click({ position });
 }
 
 async function colourAt(page: Page, at: { x: number; y: number }) {

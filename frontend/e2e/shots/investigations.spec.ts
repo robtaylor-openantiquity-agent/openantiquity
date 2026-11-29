@@ -3,6 +3,7 @@ import { join } from "node:path";
 import { expect, type Page, test } from "@playwright/test";
 import { AVEBURY_AREA, itemFinding, itemRecord } from "../../src/test/fixtures/investigations.js";
 import { fakeSession, meFixture } from "../support/account.js";
+import { isPhone } from "../support/app.js";
 import { ADA, GUS, MARY, serveInvestigations } from "../support/investigations.js";
 import { apiRoute, stubNetwork } from "../support/network.js";
 
@@ -24,10 +25,6 @@ async function shoot(page: Page, name: string): Promise<void> {
   await page.waitForTimeout(450);
   const size = page.viewportSize();
   await page.screenshot({ path: join(OUT, `investigations-${name}-${size?.width}x${size?.height}.png`) });
-}
-
-function isPhone(page: Page): boolean {
-  return (page.viewportSize()?.width ?? 0) < 720;
 }
 
 /** Put the phone sheet at a stop. Does nothing on a desktop. */
