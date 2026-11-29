@@ -11,6 +11,9 @@ import { useProfileLine } from "./profile/useProfile.js";
 import { type TerrainRefusal, useTerrainLoading } from "./terrainLoading.js";
 import "./layers.css";
 
+/** The lead said while the terrain here is still being drawn, whether a tile was put off for it or is slow. */
+const PREPARING = "Preparing the terrain here…";
+
 /**
  * What each refusal of a terrain tile means, by its code. The live site
  * sends the first three; the rest are met only in development, where the
@@ -21,7 +24,7 @@ const REFUSAL_LEADS: Readonly<Record<string, string>> = {
   tiles_busy: "The terrain server is busy.",
   rate_limited: "The map has asked for a lot of terrain at once.",
   elevation_unavailable: "Some of the terrain here can't be read just now.",
-  elevation_preparing: "Preparing the terrain here…",
+  elevation_preparing: PREPARING,
   elevation_fetch_failed: "Some of the terrain here couldn't be fetched.",
 };
 
@@ -95,7 +98,7 @@ function terrainWords(
   if (preparing) {
     return (
       <>
-        <strong>Preparing the terrain here…</strong> The first look at a place can take a few seconds.
+        <strong>{PREPARING}</strong> The first look at a place can take a few seconds.
       </>
     );
   }

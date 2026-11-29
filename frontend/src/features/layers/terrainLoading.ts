@@ -9,6 +9,7 @@ import { isMapLive } from "../../map/MapPane.js";
 import { onTileRefused, type TileRefusal } from "../../map/patientTiles.js";
 import { useMapStore } from "../../map/store.js";
 import { absoluteUrl, DEM_SOURCE, viewSourceId } from "../../map/style.js";
+import { tileAddresses } from "../../map/tileRefresh.js";
 
 /**
  * How long a terrain view may go on loading before the map says it is
@@ -71,9 +72,8 @@ export function terrainSourceOf(meta: Meta, viewId: string): string | null {
  * terrain. A tile token that changes (`?v=`) comes after it.
  */
 export function terrainTilePrefix(meta: Meta, viewId: string, origin: string): string | null {
-  const view = findView(meta, viewId);
-  if (view?.group !== "lidar") return null;
-  const template = view.type === "raking" ? meta.layers.dem.tiles[0] : view.tiles[0];
+  const source = terrainSourceOf(meta, viewId);
+  const template = source === null ? undefined : tileAddresses(meta).get(source)?.[0];
   if (template === undefined) return null;
   const absolute = absoluteUrl(template, origin);
   const placeholder = absolute.indexOf("{");
