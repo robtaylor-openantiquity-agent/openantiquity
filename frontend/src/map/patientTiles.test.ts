@@ -1,4 +1,5 @@
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { apiError } from "../test/apiRoutes.js";
 import {
   isSupplyNotSetUp,
   loadPatiently,
@@ -14,9 +15,9 @@ import {
 const ORIGIN = "https://openantiquity.org";
 const TILE = `${ORIGIN}/tiles/lidar/composite/15/16198/10594.png?v=abc`;
 
-function answer(status: number, headers: Record<string, string> = {}, body = "png", code = "tiles_busy"): Response {
-  const envelope = JSON.stringify({ error: { code, message: "Not now." } });
-  return new Response(status === 200 ? body : envelope, { status, headers });
+/** A tile drawn, with the headers given. */
+function drawn(headers: Record<string, string> = {}): Response {
+  return new Response("png", { status: 200, headers });
 }
 
 /** Every refusal the loader reports while `run` runs. */
@@ -94,7 +95,10 @@ describe("which tiles are asked for patiently", () => {
 
 describe("a tile the server is too busy to draw", () => {
   it("is asked for again after the wait the server named, and then drawn", async () => {
-    const { load, waits, asked } = harness([answer(503, { "Retry-After": "1" }), answer(200)]);
+    const { load, waits, asked } = harness([
+      apiError(503, "tiles_busy", "Not now.", { headers: { "Retry-After": "1" } }),
+      drawn(),
+    ]);
 
     const loaded = await load();
 
@@ -104,8 +108,8 @@ describe("a tile the server is too busy to draw", () => {
   });
 
   it("waits a little longer each time it is put off", async () => {
-    const busy = () => answer(503, { "Retry-After": "1" });
-    const { load, waits } = harness([busy(), busy(), busy(), answer(200)]);
+    const busy = () => apiError(503, "tiles_busy", "Not now.", { headers: { "Retry-After": "1" } });
+    const { load, waits } = harness([busy(), busy(), busy(), drawn()]);
 
     await load();
 
@@ -116,7 +120,9 @@ describe("a tile the server is too busy to draw", () => {
 
   it("is given up as failed once it has been put off too often, with the status the server gave", async () => {
     const { load, fetch, waits } = harness(
-      Array.from({ length: MAX_TRIES }, () => answer(503, { "Retry-After": "1" })),
+      Array.from({ length: MAX_TRIES }, () =>
+        apiError(503, "tiles_busy", "Not now.", { headers: { "Retry-After": "1" } }),
+      ),
     );
 
     await expect(load()).rejects.toMatchObject({ status: 503, url: TILE });
@@ -125,7 +131,9 @@ describe("a tile the server is too busy to draw", () => {
   });
 
   it("isn't asked for again sooner than the server says, so a wait past the limit fails it at once", async () => {
-    const { load, waits, fetch } = harness([answer(503, { "Retry-After": "600" })]);
+    const { load, waits, fetch } = harness([
+      apiError(503, "tiles_busy", "Not now.", { headers: { "Retry-After": "600" } }),
+    ]);
 
     await expect(load()).rejects.toMatchObject({ status: 503 });
     expect(fetch).toHaveBeenCalledTimes(1);
@@ -133,7 +141,7 @@ describe("a tile the server is too busy to draw", () => {
   });
 
   it("is asked for again once its wait has run out the limit, and no more", async () => {
-    const unavailable = () => answer(503, { "Retry-After": "20" }, "", "elevation_unavailable");
+    const unavailable = () => apiError(503, "elevation_unavailable", "Not now.", { headers: { "Retry-After": "20" } });
     const { load, waits, fetch } = harness([unavailable(), unavailable()]);
 
     await expect(load()).rejects.toMatchObject({ status: 503, code: "elevation_unavailable" });
@@ -144,7 +152,7 @@ describe("a tile the server is too busy to draw", () => {
 
   it("stops waiting when the map no longer wants the tile", async () => {
     const controller = new AbortController();
-    const fetch = vi.fn(async () => answer(503, { "Retry-After": "1" }));
+    const fetch = vi.fn(async () => apiError(503, "tiles_busy", "Not now.", { headers: { "Retry-After": "1" } }));
     const wait = vi.fn(async (_ms: number, signal: AbortSignal) => {
       controller.abort();
       signal.throwIfAborted();
@@ -159,7 +167,10 @@ describe("a tile the server is too busy to draw", () => {
 
 describe("a tile the server is limiting", () => {
   it("is asked for again after the wait a rate limit names, as a busy one is", async () => {
-    const { load, waits } = harness([answer(429, { "Retry-After": "2" }, "", "rate_limited"), answer(200)]);
+    const { load, waits } = harness([
+      apiError(429, "rate_limited", "Not now.", { headers: { "Retry-After": "2" } }),
+      drawn(),
+    ]);
 
     const loaded = await load();
 
@@ -168,7 +179,7 @@ describe("a tile the server is limiting", () => {
   });
 
   it("fails at once when a rate limit names no wait", async () => {
-    const { load, fetch } = harness([answer(429, {}, "", "rate_limited")]);
+    const { load, fetch } = harness([apiError(429, "rate_limited")]);
 
     await expect(load()).rejects.toMatchObject({ status: 429, code: "rate_limited" });
     expect(fetch).toHaveBeenCalledTimes(1);
@@ -179,7 +190,7 @@ describe("a tile asking again won't help", () => {
   it.each(["elevation_supply_refused", "elevation_credentials_missing"])(
     "is answered as a tile with nothing in it when it is refused as %s, whatever wait it names",
     async (code) => {
-      const { load, fetch, waits } = harness([answer(503, { "Retry-After": "1" }, "", code)]);
+      const { load, fetch, waits } = harness([apiError(503, code, "Not now.", { headers: { "Retry-After": "1" } })]);
 
       const loaded = await load();
 
@@ -192,7 +203,9 @@ describe("a tile asking again won't help", () => {
   );
 
   it("still says why, as a tile given up", async () => {
-    const { load } = harness([answer(503, { "Retry-After": "20" }, "", "elevation_credentials_missing")]);
+    const { load } = harness([
+      apiError(503, "elevation_credentials_missing", "Not now.", { headers: { "Retry-After": "20" } }),
+    ]);
 
     const heard = await refusalsDuring(load);
 
@@ -200,8 +213,8 @@ describe("a tile asking again won't help", () => {
   });
 
   it("is asked for once each time the map asks for it", async () => {
-    const refused = () => answer(503, {}, "", "elevation_supply_refused");
-    const { load, fetch } = harness([refused(), refused()]);
+    const refusal = () => apiError(503, "elevation_supply_refused");
+    const { load, fetch } = harness([refusal(), refusal()]);
 
     await load();
     await load();
@@ -231,7 +244,9 @@ describe("a tile waiting while the page is hidden", () => {
     const asked: string[] = [];
     const fetch = vi.fn(async (url: RequestInfo | URL) => {
       asked.push(String(url));
-      return asked.length === 1 ? answer(503, { "Retry-After": "1" }) : answer(200);
+      return asked.length === 1
+        ? apiError(503, "tiles_busy", "Not now.", { headers: { "Retry-After": "1" } })
+        : drawn();
     });
     const loading = loadPatiently({ url: patientUrl(TILE, ORIGIN) }, new AbortController(), {
       fetch,
@@ -251,7 +266,9 @@ describe("a tile waiting while the page is hidden", () => {
   it("waits a moment at random once the page is seen, so the tiles it held don't all go at once", async () => {
     const waits: number[] = [];
     const fetch = vi.fn(async () =>
-      fetch.mock.calls.length === 1 ? answer(503, { "Retry-After": "1" }) : answer(200),
+      fetch.mock.calls.length === 1
+        ? apiError(503, "tiles_busy", "Not now.", { headers: { "Retry-After": "1" } })
+        : drawn(),
     );
     const loading = loadPatiently({ url: patientUrl(TILE, ORIGIN) }, new AbortController(), {
       fetch,
@@ -271,7 +288,7 @@ describe("a tile waiting while the page is hidden", () => {
 
   it("stops waiting when the map no longer wants the tile", async () => {
     const controller = new AbortController();
-    const fetch = vi.fn(async () => answer(503, { "Retry-After": "1" }));
+    const fetch = vi.fn(async () => apiError(503, "tiles_busy", "Not now.", { headers: { "Retry-After": "1" } }));
     const loading = loadPatiently({ url: patientUrl(TILE, ORIGIN) }, controller, {
       fetch,
       wait: async () => undefined,
@@ -288,9 +305,9 @@ describe("a tile waiting while the page is hidden", () => {
 describe("what is said about a refusal", () => {
   it("names each refusal's code and whether it is being asked for again", async () => {
     const { load } = harness([
-      answer(503, { "Retry-After": "20" }, "", "elevation_preparing"),
-      answer(503, { "Retry-After": "1" }),
-      answer(200),
+      apiError(503, "elevation_preparing", "Not now.", { headers: { "Retry-After": "20" } }),
+      apiError(503, "tiles_busy", "Not now.", { headers: { "Retry-After": "1" } }),
+      drawn(),
     ]);
 
     const heard = await refusalsDuring(load);
@@ -302,7 +319,7 @@ describe("what is said about a refusal", () => {
   });
 
   it("says when a refused tile is given up", async () => {
-    const { load } = harness([answer(502, {}, "", "elevation_fetch_failed")]);
+    const { load } = harness([apiError(502, "elevation_fetch_failed")]);
 
     const heard = await refusalsDuring(load);
 
@@ -321,7 +338,7 @@ describe("what is said about a refusal", () => {
     const heard: TileRefusal[] = [];
     const stop = onTileRefused((refusal) => heard.push(refusal));
     stop();
-    const { load } = harness([answer(404, {}, "", "not_found")]);
+    const { load } = harness([apiError(404, "not_found")]);
 
     await expect(load()).rejects.toMatchObject({ status: 404 });
     expect(heard).toEqual([]);
@@ -330,7 +347,7 @@ describe("what is said about a refusal", () => {
 
 describe("a tile that fails for another reason", () => {
   it("fails at once when the server is unavailable and names no wait", async () => {
-    const { load, fetch, waits } = harness([answer(503)]);
+    const { load, fetch, waits } = harness([apiError(503, "tiles_busy")]);
 
     await expect(load()).rejects.toMatchObject({ status: 503 });
     expect(fetch).toHaveBeenCalledTimes(1);
@@ -338,7 +355,7 @@ describe("a tile that fails for another reason", () => {
   });
 
   it("fails at once on any other refusal", async () => {
-    const { load, fetch } = harness([answer(404, {}, "", "not_found")]);
+    const { load, fetch } = harness([apiError(404, "not_found")]);
 
     await expect(load()).rejects.toMatchObject({ status: 404, url: TILE, code: "not_found" });
     expect(fetch).toHaveBeenCalledTimes(1);
@@ -353,7 +370,7 @@ describe("a tile that fails for another reason", () => {
 
 describe("a tile that is drawn", () => {
   it("carries the server's word on how long it may be kept", async () => {
-    const { load } = harness([answer(200, { "Cache-Control": "public, max-age=31536000, immutable" })]);
+    const { load } = harness([drawn({ "Cache-Control": "public, max-age=31536000, immutable" })]);
 
     const loaded = await load();
 
@@ -364,7 +381,7 @@ describe("a tile that is drawn", () => {
     const controller = new AbortController();
     const fetch = vi.fn(async (_url: RequestInfo | URL, init?: RequestInit) => {
       expect(init?.signal).toBe(controller.signal);
-      return answer(200);
+      return drawn();
     });
 
     await loadPatiently({ url: patientUrl(TILE, ORIGIN) }, controller, { fetch });

@@ -9,6 +9,7 @@ import {
   seenFixture,
   squareFixture,
   suggestionsFixture,
+  tierChangedFixture,
 } from "../../../test/fixtures/findingPage.js";
 import { meFixture } from "../../../test/fixtures/me.js";
 import { json, mapReady, renderShell, setUpShellTests, signedOutResponse } from "../../../test/shellHarness.js";
@@ -64,38 +65,15 @@ function withFollowUps(overrides: Partial<FindingDetail> = {}): FindingDetail {
   });
 }
 
-function tierChanged(
-  id: number,
-  createdAt: string,
-  from: string,
-  to: string,
-  evidenceId: number | null,
-  actor: ActivityEvent["actor"] = null,
-): ActivityEvent {
-  return {
-    id,
-    kind: "tier_changed",
-    created_at: createdAt,
-    actor,
-    finding: null,
-    investigation: null,
-    details: {
-      tier_from: from as ActivityEvent["details"]["tier_from"],
-      tier_to: to as ActivityEvent["details"]["tier_to"],
-      ...(evidenceId === null ? {} : { evidence_id: evidenceId }),
-    },
-  };
-}
-
 /**
  * Newest first, as the feed sends them: the dig moved it up, a second look
  * moved it before that and names no item, and an item since deleted took it
  * back once.
  */
 const EVENTS: ActivityEvent[] = [
-  tierChanged(43, "2026-11-01T00:00:01Z", "probable", "ground_checked", 2, EXPERT),
-  tierChanged(42, "2026-10-20T09:00:00Z", "ground_checked", "probable", 99, OTHER),
-  tierChanged(41, "2026-10-10T09:00:00Z", "spotted", "seen", null),
+  tierChangedFixture(43, "probable", "ground_checked", { evidenceId: 2, at: "2026-11-01T00:00:01Z", actor: EXPERT }),
+  tierChangedFixture(42, "ground_checked", "probable", { evidenceId: 99, at: "2026-10-20T09:00:00Z", actor: OTHER }),
+  tierChangedFixture(41, "spotted", "seen", { at: "2026-10-10T09:00:00Z" }),
 ];
 
 function serve(finding: FindingDetail, me: Me | null = MEMBER): ApiRoutes {
@@ -166,7 +144,12 @@ describe("the follow-up timeline", () => {
     const finding = withFollowUps();
     const routes = serve(finding);
     routes.on("GET /activity", () =>
-      json({ items: [tierChanged(50, "2026-11-04T09:00:00Z", "seen", "corroborated", 1, OTHER)], next_cursor: null }),
+      json({
+        items: [
+          tierChangedFixture(50, "seen", "corroborated", { evidenceId: 1, at: "2026-11-04T09:00:00Z", actor: OTHER }),
+        ],
+        next_cursor: null,
+      }),
     );
     const { section } = await open(routes, finding);
     const step = await section.findByText(/^It moved up to/);

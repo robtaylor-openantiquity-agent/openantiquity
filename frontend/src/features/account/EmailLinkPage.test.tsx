@@ -142,7 +142,9 @@ describe("the emailed link page", () => {
       "POST /auth/email/verify": (call) => {
         const { email } = call.body as { email?: string };
         if (email === undefined)
-          return apiError(409, "confirmation_required", "Confirm the address.", { email: "a***@example.org" });
+          return apiError(409, "confirmation_required", "Confirm the address.", {
+            details: { email: "a***@example.org" },
+          });
         return email === "ada@example.org"
           ? json({ ...meFixture(), asked_here: false })
           : apiError(409, "email_mismatch", "That isn't the address this link was sent to.");
@@ -181,7 +183,7 @@ describe("the emailed link page", () => {
   it("sends nothing more when the person says the link isn't theirs", async () => {
     const routes = routeApi(harness.fetchMock(), {
       "POST /auth/email/verify": () =>
-        apiError(409, "confirmation_required", "Confirm the address.", { email: "a***@example.org" }),
+        apiError(409, "confirmation_required", "Confirm the address.", { details: { email: "a***@example.org" } }),
     });
     openLink();
     const panel = await screen.findByRole("complementary", { name: "Signing in" });
@@ -207,7 +209,7 @@ describe("the emailed link page", () => {
       "POST /auth/email/verify": (call) =>
         (call.body as { email?: string }).email
           ? json({ ...meFixture(), asked_here: false })
-          : apiError(409, "confirmation_required", "Confirm the address.", { email: "a***@example.org" }),
+          : apiError(409, "confirmation_required", "Confirm the address.", { details: { email: "a***@example.org" } }),
     });
     openLink();
     const panel = await screen.findByRole("complementary", { name: "Signing in" });

@@ -309,18 +309,12 @@ describe("the height profile", () => {
   });
 
   describe("a profile the server puts off", () => {
-    function putOff(status: number, code: string, retryAfter?: number): Response {
-      const answer = apiError(status, code, "Not now.");
-      if (retryAfter !== undefined) answer.headers.set("Retry-After", String(retryAfter));
-      return answer;
-    }
-
     it.each([
       [429, "rate_limited", "Too many height profiles have been asked for just now."],
       [503, "elevation_unavailable", "The heights along this line can't be read just now."],
       [503, "elevation_preparing", "The heights along this line are being added now."],
     ])("says so when it is refused with %s %s, and asks again once after the wait", async (status, code, words) => {
-      const answers = [putOff(status, code, 1), json(profileAnswer(2))];
+      const answers = [apiError(status, code, "Not now.", { headers: { "Retry-After": "1" } }), json(profileAnswer(2))];
       api.on("POST /terrain/profile", () => answers.shift() ?? json(profileAnswer(2)));
       open("/profile?line=-1.9,51.4,-1.8,51.45");
       await mapReady();
@@ -335,7 +329,9 @@ describe("the height profile", () => {
       const user = userEvent.setup();
       let failing = true;
       api.on("POST /terrain/profile", () =>
-        failing ? putOff(503, "elevation_unavailable", 1) : json(profileAnswer(2)),
+        failing
+          ? apiError(503, "elevation_unavailable", "Not now.", { headers: { "Retry-After": "1" } })
+          : json(profileAnswer(2)),
       );
       open("/profile?line=-1.9,51.4,-1.8,51.45");
       await mapReady();
@@ -355,7 +351,7 @@ describe("the height profile", () => {
     });
 
     it("isn't asked again when the refusal names no wait", async () => {
-      api.on("POST /terrain/profile", () => putOff(503, "elevation_unavailable"));
+      api.on("POST /terrain/profile", () => apiError(503, "elevation_unavailable", "Not now."));
       open("/profile?line=-1.9,51.4,-1.8,51.45");
       await mapReady();
       expect(await screen.findByRole("heading", { name: "The heights couldn't be loaded" })).toBeInTheDocument();
@@ -510,11 +506,6 @@ describe("coverage", () => {
       return { release, done };
     }
 
-    function refusal(status: number, code: string, retryAfter?: number): Response {
-      const headers: Record<string, string> = retryAfter === undefined ? {} : { "Retry-After": String(retryAfter) };
-      return new Response(JSON.stringify({ error: { code, message: "Not now." } }), { status, headers });
-    }
-
     beforeEach(() => {
       api.on("GET /meta", () => json(ownTerrain));
     });
@@ -528,7 +519,7 @@ describe("coverage", () => {
       open("/#m=15/51.4286/-1.8542/0/0&v=composite");
       const map = await mapReady();
       act(() => map.fire("dataloading", { dataType: "source", sourceId: "view-composite" }));
-      const asked = ask(tile(), refusal(status, code, wait));
+      const asked = ask(tile(), apiError(status, code, "Not now.", { headers: { "Retry-After": String(wait) } }));
       const notice = await screen.findByTestId("coverage-notice");
       expect(notice).toHaveTextContent(words);
       expect(notice).toHaveTextContent("Asking again in a moment.");
@@ -542,7 +533,7 @@ describe("coverage", () => {
     it("says a tile that was given up is blank, until the map has moved and its terrain is in", async () => {
       open("/#m=15/51.4286/-1.8542/0/0&v=composite");
       const map = await mapReady();
-      await ask(tile(), refusal(503, "elevation_unavailable", 600)).done;
+      await ask(tile(), apiError(503, "elevation_unavailable", "Not now.", { headers: { "Retry-After": "600" } })).done;
       const notice = await screen.findByTestId("coverage-notice");
       // Moving the map doesn't ask again for a failed tile still in view, so the words don't offer it.
       expect(notice).toHaveTextContent(
@@ -558,8 +549,10 @@ describe("coverage", () => {
       // A move whose tiles are refused again keeps saying so.
       act(() => map.fire("movestart"));
       act(() => map.fire("sourcedata", { dataType: "source", sourceId: "view-composite", tile: {} }));
-      await ask(tile("/tiles/lidar/composite/15/16199/10594.png?v=t1"), refusal(503, "elevation_unavailable", 600))
-        .done;
+      await ask(
+        tile("/tiles/lidar/composite/15/16199/10594.png?v=t1"),
+        apiError(503, "elevation_unavailable", "Not now.", { headers: { "Retry-After": "600" } }),
+      ).done;
       act(() => map.fire("idle"));
       expect(screen.getByText(/Those parts are blank for now/)).toBeInTheDocument();
       // A move whose terrain is drawn with nothing refused has nothing left to say.
@@ -572,10 +565,13 @@ describe("coverage", () => {
     it("keeps saying a tile was given up while another is asked for again, and after that one is drawn", async () => {
       open("/#m=15/51.4286/-1.8542/0/0&v=composite");
       const map = await mapReady();
-      await ask(tile(), refusal(503, "elevation_unavailable", 600)).done;
+      await ask(tile(), apiError(503, "elevation_unavailable", "Not now.", { headers: { "Retry-After": "600" } })).done;
       const notice = await screen.findByTestId("coverage-notice");
       expect(notice).toHaveTextContent("Those parts are blank for now.");
-      const other = ask(tile("/tiles/lidar/composite/15/16199/10594.png?v=t1"), refusal(503, "tiles_busy", 1));
+      const other = ask(
+        tile("/tiles/lidar/composite/15/16199/10594.png?v=t1"),
+        apiError(503, "tiles_busy", "Not now.", { headers: { "Retry-After": "1" } }),
+      );
       await new Promise((resolve) => setTimeout(resolve, 20));
       expect(screen.getByTestId("coverage-notice")).toHaveTextContent("Those parts are blank for now.");
       expect(screen.queryByText(/Asking again in a moment/)).toBeNull();
@@ -593,7 +589,7 @@ describe("coverage", () => {
       async (code) => {
         open("/#m=15/51.4286/-1.8542/0/0&v=composite");
         const map = await mapReady();
-        await ask(tile(), refusal(503, code, 1)).done;
+        await ask(tile(), apiError(503, code, "Not now.", { headers: { "Retry-After": "1" } })).done;
         const notice = await screen.findByTestId("coverage-notice");
         expect(notice).toHaveTextContent(
           "No terrain here yet. This copy of the site can't fetch more, so these parts stay blank.",
@@ -610,9 +606,10 @@ describe("coverage", () => {
     it("says nothing about a refused tile of another layer, or a refusal with no code it knows", async () => {
       open("/#m=15/51.4286/-1.8542/0/0&v=composite");
       await mapReady();
-      await ask(tile("/tiles/lidar/slope/15/16198/10594.png?v=t1"), refusal(503, "elevation_unavailable")).done;
+      await ask(tile("/tiles/lidar/slope/15/16198/10594.png?v=t1"), apiError(503, "elevation_unavailable", "Not now."))
+        .done;
       await ask(tile(), new Response("Bad gateway", { status: 502 })).done;
-      await ask(tile(), refusal(503, "a_code_from_a_later_server")).done;
+      await ask(tile(), apiError(503, "a_code_from_a_later_server", "Not now.")).done;
       await new Promise((resolve) => setTimeout(resolve, 50));
       expect(screen.queryByText(/can't be read|Asking again|Those parts|can't fetch/)).toBeNull();
     });
@@ -625,7 +622,7 @@ describe("coverage", () => {
         .getAllByRole("status")
         .filter((region) => region.classList.contains("fc-map-notice__live"));
       expect(regions).toHaveLength(2);
-      await ask(tile(), refusal(503, "elevation_unavailable", 600)).done;
+      await ask(tile(), apiError(503, "elevation_unavailable", "Not now.", { headers: { "Retry-After": "600" } })).done;
       const notice = await screen.findByTestId("coverage-notice");
       expect(regions.some((region) => region.contains(notice))).toBe(true);
       expect(regions.every((region) => region.isConnected)).toBe(true);
@@ -634,7 +631,7 @@ describe("coverage", () => {
     it("forgets a refusal when another view is chosen", async () => {
       open("/#m=15/51.4286/-1.8542/0/0&v=composite");
       await mapReady();
-      await ask(tile(), refusal(503, "elevation_unavailable")).done;
+      await ask(tile(), apiError(503, "elevation_unavailable", "Not now.")).done;
       expect(await screen.findByText(/can't be read just now/)).toBeInTheDocument();
       act(() => useMapStore.getState().setMainView("slope"));
       expect(screen.queryByText(/can't be read just now/)).toBeNull();

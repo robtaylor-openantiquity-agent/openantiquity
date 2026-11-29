@@ -61,7 +61,14 @@ export function routeApi(fetchMock: Mock, routes: Record<string, ApiHandler> = {
   };
 }
 
-/** An error in the API's envelope. */
-export function apiError(status: number, code: string, message = code, details?: Record<string, unknown>): Response {
-  return json({ error: { code, message, ...(details ? { details } : {}) } }, status);
+/** An error in the API's envelope, with its `details` and any headers given, such as a `Retry-After`. */
+export function apiError(
+  status: number,
+  code: string,
+  message = code,
+  { details, headers = {} }: { details?: Record<string, unknown>; headers?: Record<string, string> } = {},
+): Response {
+  const response = json({ error: { code, message, ...(details ? { details } : {}) } }, status);
+  for (const [name, value] of Object.entries(headers)) response.headers.set(name, value);
+  return response;
 }

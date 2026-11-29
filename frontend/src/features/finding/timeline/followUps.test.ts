@@ -1,29 +1,7 @@
 import { describe, expect, it } from "vitest";
-import { evidenceFixture, OTHER } from "../../../test/fixtures/findingPage.js";
+import { evidenceFixture, OTHER, tierChangedFixture } from "../../../test/fixtures/findingPage.js";
 import { metaFixture } from "../../../test/fixtures/meta.js";
 import { type ActivityEvent, followUpKinds, ladderSteps, placeSteps, timelineEntries } from "./followUps.js";
-
-function step(
-  id: number,
-  from: string,
-  to: string,
-  evidenceId: number | null = null,
-  at = "2026-11-05T10:00:00Z",
-): ActivityEvent {
-  return {
-    id,
-    kind: "tier_changed",
-    created_at: at,
-    actor: OTHER,
-    finding: null,
-    investigation: null,
-    details: {
-      tier_from: from as ActivityEvent["details"]["tier_from"],
-      tier_to: to as ActivityEvent["details"]["tier_to"],
-      ...(evidenceId === null ? {} : { evidence_id: evidenceId }),
-    },
-  };
-}
 
 describe("which evidence is a follow-up", () => {
   it("is every kind /meta says is a field or official follow-up, in its order", () => {
@@ -69,7 +47,11 @@ describe("which evidence is a follow-up", () => {
 
 describe("the steps the finding took", () => {
   it("are its tier changes, oldest first, each naming the item that caused it or none", () => {
-    const events = [step(12, "probable", "ground_checked", 7), step(3, "spotted", "seen"), step(4, "seen", "spotted")];
+    const events = [
+      tierChangedFixture(12, "probable", "ground_checked", { evidenceId: 7, actor: OTHER }),
+      tierChangedFixture(3, "spotted", "seen", { actor: OTHER }),
+      tierChangedFixture(4, "seen", "spotted", { actor: OTHER }),
+    ];
     expect(ladderSteps(metaFixture, events)).toEqual([
       { id: 3, at: "2026-11-05T10:00:00Z", to: "seen", direction: "up", evidenceId: null },
       { id: 4, at: "2026-11-05T10:00:00Z", to: "spotted", direction: "down", evidenceId: null },
@@ -78,13 +60,16 @@ describe("the steps the finding took", () => {
   });
 
   it("leaves out other kinds of event, and a step whose tier isn't given", () => {
-    const logged: ActivityEvent = { ...step(1, "seen", "probable", 7), kind: "followup_logged" };
-    const blank: ActivityEvent = { ...step(2, "seen", "probable"), details: {} };
+    const logged: ActivityEvent = {
+      ...tierChangedFixture(1, "seen", "probable", { evidenceId: 7, actor: OTHER }),
+      kind: "followup_logged",
+    };
+    const blank: ActivityEvent = { ...tierChangedFixture(2, "seen", "probable", { actor: OTHER }), details: {} };
     expect(ladderSteps(metaFixture, [logged, blank])).toEqual([]);
   });
 
   it("says a step to or from a tier this build has no entry for moved, neither up nor down", () => {
-    expect(ladderSteps(metaFixture, [step(1, "seen", "celebrated")])[0]).toMatchObject({
+    expect(ladderSteps(metaFixture, [tierChangedFixture(1, "seen", "celebrated", { actor: OTHER })])[0]).toMatchObject({
       to: "celebrated",
       direction: "to",
     });
@@ -92,10 +77,10 @@ describe("the steps the finding took", () => {
 
   it("puts a step on the entry it names, and lists any other on its own, a missing item as no item", () => {
     const steps = ladderSteps(metaFixture, [
-      step(1, "spotted", "seen"),
-      step(2, "probable", "ground_checked", 7),
-      step(3, "ground_checked", "probable", 99),
-      step(4, "ground_checked", "confirmed", 7, "2026-11-09T10:00:00Z"),
+      tierChangedFixture(1, "spotted", "seen", { actor: OTHER }),
+      tierChangedFixture(2, "probable", "ground_checked", { evidenceId: 7, actor: OTHER }),
+      tierChangedFixture(3, "ground_checked", "probable", { evidenceId: 99, actor: OTHER }),
+      tierChangedFixture(4, "ground_checked", "confirmed", { evidenceId: 7, at: "2026-11-09T10:00:00Z", actor: OTHER }),
     ]);
     const { onEntries, alone } = placeSteps(steps, new Set([7, 8]));
     expect(onEntries.get(7)?.map((each) => each.id)).toEqual([2, 4]);

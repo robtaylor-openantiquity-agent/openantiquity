@@ -1,3 +1,4 @@
+import type { ActivityEvent } from "../../features/finding/timeline/followUps.js";
 import type {
   Comment,
   Evidence,
@@ -363,5 +364,35 @@ export function shapeSuggestionFixture(overrides: Partial<ShapeSuggestion> = {})
     state: "pending",
     decided_at: null,
     ...overrides,
+  };
+}
+
+/**
+ * A `tier_changed` event, as the activity feed sends it: the finding went
+ * from one tier to another, perhaps because of an evidence item, and perhaps
+ * with the person the server names.
+ */
+export function tierChangedFixture(
+  id: number,
+  from: string,
+  to: string,
+  {
+    evidenceId = null,
+    at = "2026-11-05T10:00:00Z",
+    actor = null,
+  }: { evidenceId?: number | null; at?: string; actor?: ActivityEvent["actor"] } = {},
+): ActivityEvent {
+  return {
+    id,
+    kind: "tier_changed",
+    created_at: at,
+    actor,
+    finding: null,
+    investigation: null,
+    details: {
+      tier_from: from as ActivityEvent["details"]["tier_from"],
+      tier_to: to as ActivityEvent["details"]["tier_to"],
+      ...(evidenceId === null ? {} : { evidence_id: evidenceId }),
+    },
   };
 }
