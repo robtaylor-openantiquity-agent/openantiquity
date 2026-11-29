@@ -1,6 +1,7 @@
 import { type GeoJSONSource, type MapEventType, Map as MapLibreMap, type StyleSpecification } from "maplibre-gl";
 import { type CSSProperties, memo, useEffect, useRef, useState } from "react";
 import { findOverlay, findView, type Meta } from "../api/meta.js";
+import { prefersReducedMotion } from "../ui/motion.js";
 import type { FindingsMapData } from "./findingsData.js";
 import { MapFailure } from "./MapFailure.js";
 import { SDF_IMAGE_OPTIONS, squareSdf } from "./markerImages.js";
@@ -65,10 +66,6 @@ const removedMaps = new WeakSet<object>();
  */
 export function isMapLive(map: object): boolean {
   return !removedMaps.has(map);
-}
-
-function prefersReducedMotion(): boolean {
-  return typeof window.matchMedia === "function" && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
 }
 
 function messageOf(cause: unknown): string {

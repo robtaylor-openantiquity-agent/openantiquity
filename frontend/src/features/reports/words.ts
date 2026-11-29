@@ -5,7 +5,7 @@
  * these, so they are written here, typed over every target kind.
  */
 
-import { ApiError } from "../../api/client.js";
+import { ApiError, isTransient } from "../../api/client.js";
 import type { ReportReason } from "../../api/meta.js";
 import type { ReportTargetKind } from "./api.js";
 
@@ -51,7 +51,7 @@ export function reportProblem(error: unknown): string {
       case "rate_limited":
         return "You've sent a lot of reports in the last hour. Try again later.";
     }
-    if (error.status === 0 || error.status >= 500) return `${error.message} Try again in a moment.`;
+    if (isTransient(error)) return `${error.message} Try again in a moment.`;
     return error.message;
   }
   return "The report couldn't be sent.";

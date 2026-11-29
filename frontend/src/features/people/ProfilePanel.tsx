@@ -15,7 +15,7 @@ import { formatDate } from "../finding/describe.js";
 import { MARK_PATH } from "../mark/MarkPanel.js";
 import { isModerator } from "../moderation/access.js";
 import { lookUpPath } from "../moderation/paths.js";
-import { useDocumentTitle } from "../placeholders.js";
+import { BackToMap, useDocumentTitle } from "../placeholders.js";
 import { ReportButton } from "../reports/ReportButton.js";
 import { PanelFrame } from "../shell/PanelFrame.js";
 import {
@@ -403,15 +403,7 @@ export function ProfilePanel({ meta }: { meta: Meta }) {
   if (query.isError && isNoSuchPerson(query.error)) {
     return (
       <PanelFrame panelKey={panelKey} title="Profile" subtitle={`@${handle}`}>
-        <EmptyState
-          icon={<UserRoundX size={22} />}
-          title="There's nobody here"
-          action={
-            <Link className="fc-button fc-button--secondary fc-button--md" to="/">
-              Back to the map
-            </Link>
-          }
-        >
+        <EmptyState icon={<UserRoundX size={22} />} title="There's nobody here" action={<BackToMap />}>
           <p>The link may be mistyped, or the account may have closed.</p>
         </EmptyState>
       </PanelFrame>

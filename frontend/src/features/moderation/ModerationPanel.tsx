@@ -1,6 +1,6 @@
 import { CircleUser, ShieldOff, Unplug } from "lucide-react";
 import type { ReactNode } from "react";
-import { Link, Navigate, useNavigate, useParams } from "react-router";
+import { Navigate, useNavigate, useParams } from "react-router";
 import type { Meta } from "../../api/meta.js";
 import { Button } from "../../ui/Button.js";
 import { EmptyState } from "../../ui/EmptyState.js";
@@ -9,7 +9,7 @@ import { TabPanel, Tabs } from "../../ui/Tabs.js";
 import { useAccountUi } from "../account/requireAccount.js";
 import { useSession } from "../account/session.js";
 import { PhotoQueue } from "../photos/PhotoQueue.js";
-import { useDocumentTitle } from "../placeholders.js";
+import { BackToMap, useDocumentTitle } from "../placeholders.js";
 import { PanelFrame } from "../shell/PanelFrame.js";
 import { ActionLog } from "./ActionLog.js";
 import { isAdmin, isModerator, mayApprovePhotos } from "./access.js";
@@ -119,15 +119,7 @@ export function ModerationPanel({ meta }: { meta: Meta }) {
   if (allowed.length === 0) {
     return (
       <Frame>
-        <EmptyState
-          icon={<ShieldOff size={22} />}
-          title="This part is for moderators"
-          action={
-            <Link className="fc-button fc-button--secondary fc-button--md" to="/">
-              Back to the map
-            </Link>
-          }
-        >
+        <EmptyState icon={<ShieldOff size={22} />} title="This part is for moderators" action={<BackToMap />}>
           <p>If something on the map looks wrong, use its Report button and a moderator will look at it.</p>
         </EmptyState>
       </Frame>

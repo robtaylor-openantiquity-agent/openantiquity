@@ -1,14 +1,14 @@
 import { useQueryClient } from "@tanstack/react-query";
 import { LinkIcon, MailX, ShieldQuestion, Unplug } from "lucide-react";
 import { type FormEvent, type ReactNode, useEffect, useState } from "react";
-import { Link, useLocation, useNavigate, useSearchParams } from "react-router";
+import { useLocation, useNavigate, useSearchParams } from "react-router";
 import { ApiError } from "../../api/client.js";
 import { Button } from "../../ui/Button.js";
 import { EmptyState } from "../../ui/EmptyState.js";
 import { Field } from "../../ui/Field.js";
 import { Skeleton } from "../../ui/Skeleton.js";
 import { forgetSignInStarted } from "../drafts/store.js";
-import { useDocumentTitle } from "../placeholders.js";
+import { BackToMap, useDocumentTitle } from "../placeholders.js";
 import { PanelFrame } from "../shell/PanelFrame.js";
 import { captureEmailLinkToken, emailLinkToken, exchangeEmailLink, forgetEmailLinkToken } from "./emailLink.js";
 import { safeNext } from "./next.js";
@@ -189,15 +189,7 @@ export function EmailLinkPage() {
       break;
     case "declined":
       body = (
-        <EmptyState
-          icon={<LinkIcon size={22} />}
-          title="You haven't been signed in"
-          action={
-            <Link className="fc-button fc-button--secondary fc-button--md" to="/">
-              Back to the map
-            </Link>
-          }
-        >
+        <EmptyState icon={<LinkIcon size={22} />} title="You haven't been signed in" action={<BackToMap />}>
           <p>Nothing has changed. If you didn't ask for that link, you can ignore the email.</p>
         </EmptyState>
       );

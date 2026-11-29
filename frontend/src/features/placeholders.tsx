@@ -22,7 +22,7 @@ export function useDocumentTitle(title: string): void {
   }, [title]);
 }
 
-function BackToMap() {
+export function BackToMap() {
   return (
     <Link className="fc-button fc-button--secondary fc-button--md" to="/">
       Back to the map
