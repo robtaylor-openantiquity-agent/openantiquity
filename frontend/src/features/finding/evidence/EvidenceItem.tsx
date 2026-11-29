@@ -1,6 +1,7 @@
 import { useQuery } from "@tanstack/react-query";
 import { BadgeCheck, ExternalLink, ThumbsDown, ThumbsUp, Trash2 } from "lucide-react";
 import { Link } from "react-router";
+import { isTransient } from "../../../api/client.js";
 import type { Meta } from "../../../api/meta.js";
 import { safeHref } from "../../../map/attribution.js";
 import { Button } from "../../../ui/Button.js";
@@ -29,6 +30,7 @@ function RecordName({ meta, recordId }: { meta: Meta; recordId: number }) {
     queryKey: recordKeys.detail(recordId),
     queryFn: ({ signal }) => fetchRecord(recordId, signal),
     staleTime: Number.POSITIVE_INFINITY,
+    retry: (failureCount, error) => failureCount < 1 && isTransient(error),
   });
   if (!record.data) return <span className="fc-evidence__title">Record {recordId}</span>;
   const { name, record_type, source, category, summary, url } = record.data;

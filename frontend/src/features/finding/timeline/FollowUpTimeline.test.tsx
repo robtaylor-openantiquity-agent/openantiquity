@@ -214,6 +214,27 @@ describe("the follow-up timeline", () => {
     expect(await section.findByText(/It moved the finding up to/)).toBeVisible();
   });
 
+  it("asks for the moves once more after a passing failure, and not after a refusal", async () => {
+    const finding = withFollowUps();
+    const routes = serve(finding);
+    routes.on("GET /activity", () => apiError(503, "unavailable", "The server is busy."));
+    const { section } = await open(routes, finding);
+    await waitFor(() => expect(routes.callsTo("GET /activity")).toHaveLength(2), { timeout: 3000 });
+    expect(await section.findByRole("alert")).toHaveTextContent("The server is busy.");
+    await new Promise((resolve) => setTimeout(resolve, 1500));
+    expect(routes.callsTo("GET /activity")).toHaveLength(2);
+  });
+
+  it("doesn't ask for the moves again when the server refuses them", async () => {
+    const finding = withFollowUps();
+    const routes = serve(finding);
+    routes.on("GET /activity", () => apiError(422, "invalid", "That isn't a finding."));
+    const { section } = await open(routes, finding);
+    expect(await section.findByRole("alert")).toHaveTextContent("That isn't a finding.");
+    await new Promise((resolve) => setTimeout(resolve, 1500));
+    expect(routes.callsTo("GET /activity")).toHaveLength(1);
+  });
+
   it("adds an entry through the evidence form, which reminds people of the rules before a visit", async () => {
     const user = userEvent.setup();
     const finding = withFollowUps();

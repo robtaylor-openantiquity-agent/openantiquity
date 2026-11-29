@@ -690,6 +690,20 @@ describe("evidence", () => {
     );
   });
 
+  it("asks for a linked record once more after a passing failure, and then names it by its number", async () => {
+    const linked = evidenceFixture({ id: 9, kind: "record_link", record_id: AVENUE_RECORD.id, title: null, url: null });
+    const finding = seenFixture({ evidence: [linked] });
+    const routes = serve(finding);
+    routes.on(`GET /records/${AVENUE_RECORD.id}`, () => apiError(503, "unavailable", "The server is busy."));
+    const { panel } = await open(finding, MEMBER, routes);
+    await waitFor(() => expect(routes.callsTo(`GET /records/${AVENUE_RECORD.id}`)).toHaveLength(2), {
+      timeout: 3000,
+    });
+    await new Promise((resolve) => setTimeout(resolve, 1500));
+    expect(routes.callsTo(`GET /records/${AVENUE_RECORD.id}`)).toHaveLength(2);
+    expect(panel.getByText(`Record ${AVENUE_RECORD.id}`)).toBeInTheDocument();
+  });
+
   it("offers no original for a linked record whose source gives no page, or an address that isn't a web page", async () => {
     const records = [
       { ...AVENUE_RECORD, id: 201, name: "Tumulus", url: null },

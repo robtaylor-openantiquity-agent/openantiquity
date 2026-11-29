@@ -1,6 +1,7 @@
 import { useQuery } from "@tanstack/react-query";
 import { ArrowRight, BadgeCheck, ExternalLink, Footprints, Plus, TrendingDown, TrendingUp } from "lucide-react";
 import { type ReactNode, useState } from "react";
+import { isTransient } from "../../../api/client.js";
 import type { Meta } from "../../../api/meta.js";
 import { safeHref } from "../../../map/attribution.js";
 import { Button } from "../../../ui/Button.js";
@@ -151,8 +152,10 @@ export function FollowUpTimeline({ meta, finding, position, onAdd }: FollowUpTim
   // Asked again whenever the step or the entries change, so a move shows on the entry that made it.
   const as = [finding.assessment.tier, ...entries.map((item) => item.id)].join(",");
   const events = useQuery({
+    // Under the finding's own key on purpose, so whatever asks for the finding again asks for its steps too.
     queryKey: findingPageKeys.ladderEvents(finding.public_id, as),
     queryFn: ({ signal }) => fetchLadderEvents(finding.public_id, signal),
+    retry: (failureCount, error) => failureCount < 1 && isTransient(error),
   });
   const { onEntries, alone } = placeSteps(
     events.data ? ladderSteps(meta, events.data.items) : [],
