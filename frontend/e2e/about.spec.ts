@@ -1,7 +1,8 @@
 import { metaFixture } from "../src/test/fixtures/meta.js";
-import { openMap, panelTitled } from "./support/app.js";
+import { AVEBURY, openMap, panelTitled } from "./support/app.js";
 import { expect, test } from "./support/fixtures.js";
 import { withMetaApp } from "./support/meta.js";
+import { drawCompositeHere } from "./support/terrain.js";
 
 /**
  * The about page, the notices and the guide's ladder, in fixture mode at
@@ -38,6 +39,16 @@ test("with a contact address, the about page and the notices give it", async ({ 
   const notice = panelTitled(page, "Taking something down");
   await expect(notice).toContainText("shouldn't be public, write to hello@openantiquity.example, whether or not");
   await expect(notice.getByText("An issue on GitHub is public")).toHaveCount(0);
+});
+
+test("keeps every change a test makes to /meta, whichever helper made it", async ({ page }) => {
+  await drawCompositeHere(page);
+  await withMetaApp(page, { contact: "hello@openantiquity.example" });
+  const asked = page.waitForRequest((request) => new URL(request.url()).pathname.startsWith("/tiles/lidar/composite/"));
+  await openMap(page, `/about${AVEBURY}`);
+  const about = panelTitled(page, "About OpenAntiquity");
+  await expect(about.getByRole("link", { name: "hello@openantiquity.example" })).toBeVisible();
+  await asked;
 });
 
 test("with no contact address, a notice points to the report form and GitHub, and promises nothing", async ({

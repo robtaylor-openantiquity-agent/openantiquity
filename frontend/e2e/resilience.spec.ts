@@ -1,5 +1,6 @@
 import { openMap } from "./support/app.js";
 import { expect, test } from "./support/fixtures.js";
+import { patchMetaFixture } from "./support/meta.js";
 import { apiRoute, tilesRoute } from "./support/network.js";
 
 /**
@@ -190,11 +191,9 @@ test.describe("when things go wrong", () => {
 
   test("says the layer catalogue is at fault when the map refuses the style built from it", async ({ page }) => {
     // A colour name that looks like one but is not. It gets past the check on /meta, and MapLibre refuses the style.
-    await page.route(/\/src\/test\/fixtures\/meta\.ts/, async (route) => {
-      const response = await route.fetch();
-      const body = await response.text();
+    await patchMetaFixture(page, (body) => {
       expect(body).toContain('"#d9544d"');
-      await route.fulfill({ response, body: body.replace('"#d9544d"', '"notacolour"') });
+      return body.replace('"#d9544d"', '"notacolour"');
     });
     await page.goto("/");
     const alert = page.getByRole("alert");

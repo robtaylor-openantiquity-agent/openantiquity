@@ -5,6 +5,7 @@ import { fromGeojsonVt } from "@maplibre/vt-pbf";
 import { expect, type Page, type Route, test } from "@playwright/test";
 import type { FindingFeature, FindingShape } from "../../src/features/findings/types.js";
 import { FINDINGS_CENTRE, findingSummary, offset } from "../../src/test/fixtures/findings.js";
+import { patchMetaFixture } from "../support/meta.js";
 import { apiRoute, stubBackend, tilesRoute } from "../support/network.js";
 
 /**
@@ -174,11 +175,7 @@ function tileOfBox(url: string): { z: number; x: number; y: number } | null {
  * the public service, which can't draw that far out.
  */
 async function drawFarOut(page: Page): Promise<void> {
-  await page.route(/\/src\/test\/fixtures\/meta\.ts/, async (route) => {
-    const response = await route.fetch();
-    const body = (await response.text()).replace("minzoom: 10,", "minzoom: 0,");
-    return route.fulfill({ response, body });
-  });
+  await patchMetaFixture(page, (body) => body.replace("minzoom: 10,", "minzoom: 0,"));
 }
 
 /** Draw the LIDAR views' hillshade service from local tiles of `lidar`, or from the Sentinel-2 picture. */

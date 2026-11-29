@@ -1,5 +1,6 @@
 import type { Page } from "@playwright/test";
 import { BORDER_COVERAGE } from "../../src/test/fixtures/coverage.js";
+import { patchMetaFixture } from "./meta.js";
 import { apiRoute, tilesRoute } from "./network.js";
 import { solidPng } from "./png.js";
 
@@ -61,16 +62,11 @@ export const OWN_COMPOSITE_TILES = "/tiles/lidar/composite/{z}/{x}/{y}.png?v=e2e
  * Give the fixture's composite view this site's own tile address, as the
  * backend's catalogue does, in place of the outside hillshade fixture mode
  * draws it from. Its tiles are then fetched through the patient protocol
- * (`map/patientTiles.ts`), which a test can answer with refusals. The
- * fixture module is changed as the dev server sends it, so the app is left
- * as it is.
+ * (`map/patientTiles.ts`), which a test can answer with refusals.
  */
 export async function drawCompositeHere(page: Page): Promise<void> {
-  await page.route(/\/src\/test\/fixtures\/meta\.ts(?:\?.*)?$/, async (route) => {
-    const response = await route.fetch();
-    const patch = `\n;metaFixture.layers.views.find((view) => view.id === "composite").tiles = [${JSON.stringify(OWN_COMPOSITE_TILES)}];\n`;
-    await route.fulfill({ response, body: `${await response.text()}${patch}` });
-  });
+  const patch = `\n;metaFixture.layers.views.find((view) => view.id === "composite").tiles = [${JSON.stringify(OWN_COMPOSITE_TILES)}];\n`;
+  await patchMetaFixture(page, (body) => `${body}${patch}`);
 }
 
 /** How the server answers one composite tile: drawn, or refused with a status, a code and perhaps a wait. */
