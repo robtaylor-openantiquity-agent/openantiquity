@@ -6,6 +6,7 @@ import type { FindingsMapData } from "./findingsData.js";
 import { MapFailure } from "./MapFailure.js";
 import { SDF_IMAGE_OPTIONS, squareSdf } from "./markerImages.js";
 import { recordsCountsSourceId, SQUARE_IMAGE } from "./overlayLayers.js";
+import { isUnmendableRefusal } from "./patientTiles.js";
 import { LIMITS } from "./permalink.js";
 import { reloadSource, type SourceDeclaration } from "./reloadSource.js";
 import { changedAny, useMapStore, usePointerStore, useViewAreaStore } from "./store.js";
@@ -312,6 +313,9 @@ export const MapPane = memo(function MapPane({ meta, viewId, pane: paneRole, fin
         setFailure({ kind: "catalogue", detail: event.error?.message ?? "The map style was refused." });
         return;
       }
+      // A tile refused because the elevation supply isn't set up is said on the map by its notice
+      // (`features/layers/MapNotices.tsx`), and asking again won't mend it: it is not this source failing.
+      if (isUnmendableRefusal(event.error)) return;
       health.onError(event as { error?: { message?: string; status?: number }; sourceId?: unknown; tile?: unknown });
     });
 

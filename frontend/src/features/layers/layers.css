@@ -59,7 +59,6 @@
 .fc-stage__notice {
   display: flex;
   flex-direction: column;
-  gap: 6px;
   top: calc(var(--gap) * 2 + var(--control-height));
   left: 50%;
   transform: translateX(-50%);
@@ -78,6 +77,11 @@
   font-size: 13px;
   line-height: 1.4;
   text-align: center;
+}
+
+/* Each notice's live region is always there, empty or not, so the gap goes only between notices that show. */
+.fc-map-notice__live:has(> .fc-map-notice) ~ .fc-map-notice__live > .fc-map-notice {
+  margin-top: 6px;
 }
 
 /* On a phone the floating buttons run down the right, so the notice keeps to the left of them. */

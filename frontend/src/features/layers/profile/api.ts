@@ -1,5 +1,6 @@
 import { ApiError, apiFetch } from "../../../api/client.js";
 import type { components, operations } from "../../../api/schema.js";
+import { MAX_WAIT_MS } from "../../../map/patientTiles.js";
 import { type LngLat, lineLengthM, sampleCount } from "./line.js";
 
 /** `POST /terrain/profile`, as the generated schema has it. */
@@ -35,7 +36,14 @@ export function profileRefusal(error: unknown): { words: string; wait: number | 
   return known?.status === error.status ? { words: known.words, wait: error.retryAfterMs } : null;
 }
 
-/** How long to wait before asking for a refused profile again, or null when asking again won't help. */
+/**
+ * How long to wait before asking for a refused profile again, or null when
+ * it isn't asked for again on its own: asking again won't help, or the
+ * server named a wait longer than a terrain tile is waited for in all. The
+ * panel then says why at once and offers Try again. While the page is
+ * hidden, TanStack Query holds the retry until it is seen again.
+ */
 export function profileWait(error: unknown): number | null {
-  return profileRefusal(error)?.wait ?? null;
+  const wait = profileRefusal(error)?.wait ?? null;
+  return wait !== null && wait <= MAX_WAIT_MS ? wait : null;
 }

@@ -145,7 +145,7 @@ describe("the findings overlay", () => {
     renderShell("/?panel=none");
     const map = await mapReady();
     const notice = await screen.findByText("Not every finding in view is drawn. Zoom in to see the rest.");
-    expect(notice).toHaveAttribute("role", "status");
+    expect(notice.closest("[role=status]")).not.toBeNull();
     expect(screen.getAllByText(/Not every finding in view is drawn/)).toHaveLength(1);
     // It is not paged through: one request for the box.
     expect(harness.requestsTo("/findings")).toBe(1);

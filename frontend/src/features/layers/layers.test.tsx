@@ -2,7 +2,7 @@ import { act, screen, waitFor, within } from "@testing-library/react";
 import { userEvent } from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { RasterView } from "../../api/meta.js";
-import { loadPatiently } from "../../map/patientTiles.js";
+import { forgetRefusedTiles, loadPatiently } from "../../map/patientTiles.js";
 import { coordinateText } from "../../map/StatusBar.js";
 import { useMapStore } from "../../map/store.js";
 import { useMapTool } from "../../map/tool.js";
@@ -517,6 +517,7 @@ describe("coverage", () => {
 
     beforeEach(() => {
       api.on("GET /meta", () => json(ownTerrain));
+      forgetRefusedTiles();
     });
 
     it.each([
@@ -539,7 +540,7 @@ describe("coverage", () => {
       expect(screen.queryByText(words)).toBeNull();
     });
 
-    it("says a tile that was given up is blank, until the map moves", async () => {
+    it("says a tile that was given up is blank, until the map has moved and its terrain is in", async () => {
       open("/#m=15/51.4286/-1.8542/0/0&v=composite");
       const map = await mapReady();
       await ask(tile(), refusal(503, "elevation_unavailable", 600)).done;
@@ -549,7 +550,21 @@ describe("coverage", () => {
       // The rest of the terrain coming in leaves it said.
       act(() => map.fire("idle"));
       expect(screen.getByText(/Those parts are blank for now/)).toBeInTheDocument();
+      // A move that brings no new tiles leaves the blank parts where they were, and the words with them.
       act(() => map.fire("movestart"));
+      act(() => map.fire("idle"));
+      expect(screen.getByText(/Those parts are blank for now/)).toBeInTheDocument();
+      // A move whose tiles are refused again keeps saying so.
+      act(() => map.fire("movestart"));
+      act(() => map.fire("sourcedata", { dataType: "source", sourceId: "view-composite", tile: {} }));
+      await ask(tile("/tiles/lidar/composite/15/16199/10594.png?v=t1"), refusal(503, "elevation_unavailable", 600))
+        .done;
+      act(() => map.fire("idle"));
+      expect(screen.getByText(/Those parts are blank for now/)).toBeInTheDocument();
+      // A move whose terrain is drawn with nothing refused has nothing left to say.
+      act(() => map.fire("movestart"));
+      act(() => map.fire("sourcedata", { dataType: "source", sourceId: "view-composite", tile: {} }));
+      act(() => map.fire("idle"));
       expect(screen.queryByText(/Those parts are blank for now/)).toBeNull();
     });
 
@@ -557,11 +572,18 @@ describe("coverage", () => {
       "says plainly that this server can't fetch the terrain when it is refused as %s",
       async (code) => {
         open("/#m=15/51.4286/-1.8542/0/0&v=composite");
-        await mapReady();
+        const map = await mapReady();
         await ask(tile(), refusal(503, code, 1)).done;
-        expect(await screen.findByTestId("coverage-notice")).toHaveTextContent(
-          "This server can't fetch the terrain it doesn't hold yet, so those parts stay blank.",
+        const notice = await screen.findByTestId("coverage-notice");
+        expect(notice).toHaveTextContent(
+          "No terrain here yet. This copy of the site can't fetch more, so these parts stay blank.",
         );
+        // Only the lead is set in bold, as with every other refusal.
+        expect(notice.querySelector("strong")).toHaveTextContent(/^No terrain here yet\.$/);
+        // Moving the map doesn't put the blank parts right, so the words stay.
+        act(() => map.fire("movestart"));
+        act(() => map.fire("idle"));
+        expect(screen.getByTestId("coverage-notice")).toHaveTextContent("No terrain here yet.");
       },
     );
 
@@ -573,6 +595,20 @@ describe("coverage", () => {
       await ask(tile(), refusal(503, "a_code_from_a_later_server")).done;
       await new Promise((resolve) => setTimeout(resolve, 50));
       expect(screen.queryByText(/can't be read|Asking again|Those parts|can't fetch/)).toBeNull();
+    });
+
+    it("keeps the region a screen reader listens to on the page while there is nothing to say", async () => {
+      open("/#m=15/51.4286/-1.8542/0/0&v=composite");
+      await mapReady();
+      expect(screen.queryByTestId("coverage-notice")).toBeNull();
+      const regions = screen
+        .getAllByRole("status")
+        .filter((region) => region.classList.contains("fc-map-notice__live"));
+      expect(regions).toHaveLength(2);
+      await ask(tile(), refusal(503, "elevation_unavailable", 600)).done;
+      const notice = await screen.findByTestId("coverage-notice");
+      expect(regions.some((region) => region.contains(notice))).toBe(true);
+      expect(regions.every((region) => region.isConnected)).toBe(true);
     });
 
     it("forgets a refusal when another view is chosen", async () => {

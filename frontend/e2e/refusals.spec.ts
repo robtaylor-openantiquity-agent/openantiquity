@@ -76,6 +76,30 @@ test.describe("a refused terrain tile", () => {
   });
 });
 
+test.describe("terrain the server can't fetch", () => {
+  test("asks for each tile once, says why those parts stay blank, and offers no Try again", async ({ page }) => {
+    test.slow();
+    await drawCompositeHere(page);
+    const log = await answerCompositeTiles(page, () => ({
+      status: 503,
+      code: "elevation_credentials_missing",
+      retryAfter: 20,
+    }));
+    await openMap(page, `/?panel=none${AVEBURY}`);
+    await expect(notice(page)).toHaveText(
+      "No terrain here yet. This copy of the site can't fetch more, so these parts stay blank.",
+    );
+    // Long past the map's own second attempt at a failing layer, with the map left where it is.
+    await page.waitForTimeout(15_000);
+    expect(log.asked.length).toBeGreaterThan(0);
+    const counts = new Map<string, number>();
+    for (const url of log.asked) counts.set(url, (counts.get(url) ?? 0) + 1);
+    expect([...counts.entries()].filter(([, count]) => count > 1)).toEqual([]);
+    await expect(page.getByText(/isn't loading/)).toHaveCount(0);
+    await expect(notice(page)).toHaveText(/No terrain here yet\./);
+  });
+});
+
 test.describe("a refused height profile", () => {
   const LINE = "/profile?line=-1.8535,51.4286,-1.8495,51.4286";
 

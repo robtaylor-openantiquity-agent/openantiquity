@@ -1,13 +1,17 @@
-import { beforeAll, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import {
+  forgetRefusedTiles,
+  isUnmendableRefusal,
   loadPatiently,
   MAX_TRIES,
   MAX_WAIT_MS,
   onTileRefused,
   patientUrl,
   plainUrl,
+  REFUSAL_MEMORY_MS,
   registerPatientTiles,
   type TileRefusal,
+  TileRefusedError,
 } from "./patientTiles.js";
 
 const ORIGIN = "https://openantiquity.org";
@@ -30,8 +34,10 @@ async function refusalsDuring(run: () => Promise<unknown>): Promise<TileRefusal[
   return heard;
 }
 
+beforeEach(() => forgetRefusedTiles());
+
 /** A loader whose waits are noted and take no time, and whose fetch gives each answer in turn. */
-function harness(answers: Array<Response | Error>) {
+function harness(answers: Array<Response | Error>, now: () => number = Date.now) {
   const waits: number[] = [];
   const asked: string[] = [];
   const fetch = vi.fn(async (url: RequestInfo | URL) => {
@@ -45,7 +51,7 @@ function harness(answers: Array<Response | Error>) {
     waits.push(ms);
   });
   const load = (controller = new AbortController()) =>
-    loadPatiently({ url: patientUrl(TILE, ORIGIN) }, controller, { fetch, wait, random: () => 0 });
+    loadPatiently({ url: patientUrl(TILE, ORIGIN) }, controller, { fetch, wait, random: () => 0, now });
   return { load, waits, asked, fetch };
 }
 
@@ -185,6 +191,100 @@ describe("a tile asking again won't help", () => {
       expect(waits).toEqual([]);
     },
   );
+});
+
+describe("a tile refused as one asking again won't mend", () => {
+  it("fails at once without a fetch when the map asks for it again, and still says why", async () => {
+    const { load, fetch } = harness([answer(503, { "Retry-After": "20" }, "", "elevation_credentials_missing")]);
+    await expect(load()).rejects.toMatchObject({ code: "elevation_credentials_missing" });
+
+    const heard = await refusalsDuring(async () => {
+      await expect(load()).rejects.toMatchObject({ status: 503, code: "elevation_credentials_missing", url: TILE });
+      await expect(load()).rejects.toBeInstanceOf(TileRefusedError);
+    });
+
+    expect(fetch).toHaveBeenCalledTimes(1);
+    expect(heard).toEqual([
+      { url: TILE, status: 503, code: "elevation_credentials_missing", retrying: false },
+      { url: TILE, status: 503, code: "elevation_credentials_missing", retrying: false },
+    ]);
+  });
+
+  it("is fetched again once it has been remembered for long enough", async () => {
+    let clock = 1_000_000;
+    const refused = () => answer(503, {}, "", "elevation_supply_refused");
+    const { load, fetch } = harness([refused(), refused()], () => clock);
+    await expect(load()).rejects.toMatchObject({ code: "elevation_supply_refused" });
+    clock += REFUSAL_MEMORY_MS - 1;
+    await expect(load()).rejects.toMatchObject({ code: "elevation_supply_refused" });
+    expect(fetch).toHaveBeenCalledTimes(1);
+    clock += 1;
+    await expect(load()).rejects.toMatchObject({ code: "elevation_supply_refused" });
+    expect(fetch).toHaveBeenCalledTimes(2);
+  });
+
+  it("isn't remembered for a refusal asking again may mend", async () => {
+    const { load, fetch } = harness([answer(404, {}, "", "not_found"), answer(200)]);
+    await expect(load()).rejects.toMatchObject({ status: 404 });
+    await expect(load()).resolves.toBeDefined();
+    expect(fetch).toHaveBeenCalledTimes(2);
+  });
+
+  it("is told apart from other failures, so the map's tile tracker can leave it out", () => {
+    expect(isUnmendableRefusal(new TileRefusedError(503, "", TILE, "elevation_credentials_missing"))).toBe(true);
+    expect(isUnmendableRefusal(new TileRefusedError(503, "", TILE, "elevation_supply_refused"))).toBe(true);
+    expect(isUnmendableRefusal(new TileRefusedError(503, "", TILE, "tiles_busy"))).toBe(false);
+    expect(isUnmendableRefusal(new TileRefusedError(502, "", TILE))).toBe(false);
+    expect(isUnmendableRefusal(new Error("Failed to fetch"))).toBe(false);
+    expect(isUnmendableRefusal(undefined)).toBe(false);
+  });
+});
+
+describe("a tile waiting while the page is hidden", () => {
+  let hidden = false;
+  beforeEach(() => {
+    hidden = true;
+    vi.spyOn(document, "visibilityState", "get").mockImplementation(() => (hidden ? "hidden" : "visible"));
+  });
+  afterEach(() => {
+    hidden = false;
+  });
+
+  it("isn't asked for again until the page is seen", async () => {
+    const asked: string[] = [];
+    const fetch = vi.fn(async (url: RequestInfo | URL) => {
+      asked.push(String(url));
+      return asked.length === 1 ? answer(503, { "Retry-After": "1" }) : answer(200);
+    });
+    const loading = loadPatiently({ url: patientUrl(TILE, ORIGIN) }, new AbortController(), {
+      fetch,
+      wait: async () => undefined,
+      random: () => 0,
+    });
+
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(fetch).toHaveBeenCalledTimes(1);
+
+    hidden = false;
+    document.dispatchEvent(new Event("visibilitychange"));
+    await expect(loading).resolves.toBeDefined();
+    expect(fetch).toHaveBeenCalledTimes(2);
+  });
+
+  it("stops waiting when the map no longer wants the tile", async () => {
+    const controller = new AbortController();
+    const fetch = vi.fn(async () => answer(503, { "Retry-After": "1" }));
+    const loading = loadPatiently({ url: patientUrl(TILE, ORIGIN) }, controller, {
+      fetch,
+      wait: async () => undefined,
+      random: () => 0,
+    });
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    controller.abort();
+
+    await expect(loading).rejects.toMatchObject({ name: "AbortError" });
+    expect(fetch).toHaveBeenCalledTimes(1);
+  });
 });
 
 describe("what is said about a refusal", () => {

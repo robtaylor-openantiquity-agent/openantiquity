@@ -4,7 +4,7 @@ import type { Meta } from "../../api/meta.js";
 import { useMapStore, useViewAreaStore } from "../../map/store.js";
 import { useDrawnFindings } from "../../map/useFindingsOverlay.js";
 import { useMapCover, visibleOffset } from "../../map/visibleArea.js";
-import { useCoverageStore } from "./coverage/store.js";
+import { type CoverageSummary, useCoverageStore } from "./coverage/store.js";
 import { isTerrainView } from "./coverage/useCoverageOnMap.js";
 import { useProfileLine } from "./profile/useProfile.js";
 import { type TerrainRefusal, useTerrainLoading } from "./terrainLoading.js";
@@ -32,7 +32,11 @@ export function refusalWords(refusal: TerrainRefusal): ReactNode {
   const { code } = refusal;
   if (code === null) return null;
   if (SUPPLY_NOT_SET_UP.has(code)) {
-    return <strong>This server can't fetch the terrain it doesn't hold yet, so those parts stay blank.</strong>;
+    return (
+      <>
+        <strong>No terrain here yet.</strong> This copy of the site can't fetch more, so these parts stay blank.
+      </>
+    );
   }
   const lead = Object.hasOwn(REFUSAL_LEADS, code) ? REFUSAL_LEADS[code] : undefined;
   if (lead === undefined) return null;
@@ -41,6 +45,22 @@ export function refusalWords(refusal: TerrainRefusal): ReactNode {
       <strong>{lead}</strong>{" "}
       {refusal.retrying ? "Asking again in a moment." : "Those parts are blank for now. Move the map to ask again."}
     </>
+  );
+}
+
+/**
+ * A live region that is always on the page, so a screen reader hears the
+ * words it is given. Many ignore a region that arrives already holding them.
+ */
+function LiveNotice({ testId, children }: { testId: string; children: ReactNode }) {
+  return (
+    <div className="fc-map-notice__live" role="status">
+      {children === null ? null : (
+        <p className="fc-map-notice" data-testid={testId}>
+          {children}
+        </p>
+      )}
+    </div>
   );
 }
 
@@ -58,39 +78,45 @@ export function CoverageNotice({ meta }: { meta: Meta }) {
   const preparing = useTerrainLoading((state) => state.preparing);
   const refusal = useTerrainLoading((state) => state.refusal);
   const zoomedOut = useViewAreaStore((state) => state.bounds !== null && state.zoom < meta.terrain.fine_minzoom);
-  if (!terrain) return null;
+  const words = terrain ? terrainWords(meta, { summary, preparing, refusal, zoomedOut }) : null;
+  return <LiveNotice testId="coverage-notice">{words}</LiveNotice>;
+}
+
+/** What the coverage notice says about a terrain view on screen, most pressing first, or null for nothing. */
+function terrainWords(
+  meta: Meta,
+  state: {
+    summary: CoverageSummary;
+    preparing: boolean;
+    refusal: TerrainRefusal | null;
+    zoomedOut: boolean;
+  },
+): ReactNode {
+  const { summary, preparing, refusal, zoomedOut } = state;
   const refused = refusal === null ? null : refusalWords(refusal);
-  let words: ReactNode;
-  if (refused !== null) {
-    words = refused;
-  } else if (preparing) {
-    words = (
+  if (refused !== null) return refused;
+  if (preparing) {
+    return (
       <>
         <strong>Preparing the terrain here…</strong> The first look at a place can take a few seconds.
       </>
     );
-  } else if (summary.status === "ready" && summary.gaps > 0) {
-    words =
-      summary.gaps === summary.cells ? (
-        <>
-          <strong>No one-metre LIDAR here.</strong> The terrain views have nothing to show in this area yet.
-        </>
-      ) : (
-        "Shaded squares have no one-metre LIDAR, so they show nothing, not flat ground."
-      );
-  } else if (zoomedOut) {
-    words =
-      meta.terrain.overview.built === true
-        ? "Zoomed out this far, the terrain is a coarse overview. Zoom in for the one-metre detail."
-        : "Zoomed out this far, only places someone has looked at closely are drawn. Zoom in to see the rest.";
-  } else {
-    return null;
   }
-  return (
-    <p className="fc-map-notice" role="status" data-testid="coverage-notice">
-      {words}
-    </p>
-  );
+  if (summary.status === "ready" && summary.gaps > 0) {
+    return summary.gaps === summary.cells ? (
+      <>
+        <strong>No one-metre LIDAR here.</strong> The terrain views have nothing to show in this area yet.
+      </>
+    ) : (
+      "Shaded squares have no one-metre LIDAR, so they show nothing, not flat ground."
+    );
+  }
+  if (zoomedOut) {
+    return meta.terrain.overview.built === true
+      ? "Zoomed out this far, the terrain is a coarse overview. Zoom in for the one-metre detail."
+      : "Zoomed out this far, only places someone has looked at closely are drawn. Zoom in to see the rest.";
+  }
+  return null;
 }
 
 /**
@@ -100,11 +126,10 @@ export function CoverageNotice({ meta }: { meta: Meta }) {
  */
 export function FindingsCutShortNotice() {
   const cutShort = useDrawnFindings((state) => state.cutShort);
-  if (!cutShort) return null;
   return (
-    <p className="fc-map-notice" role="status" data-testid="findings-cut-short-notice">
-      Not every finding in view is drawn. Zoom in to see the rest.
-    </p>
+    <LiveNotice testId="findings-cut-short-notice">
+      {cutShort ? "Not every finding in view is drawn. Zoom in to see the rest." : null}
+    </LiveNotice>
   );
 }
 
