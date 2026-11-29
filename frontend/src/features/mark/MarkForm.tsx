@@ -38,7 +38,11 @@ import { FINDS_NOTICE, findsRoute, sensitivityNotice } from "./notices.js";
 import { anchorOf, type LngLat, placesOf } from "./path.js";
 import { useSaveMark } from "./useSaveMark.js";
 
-/** Classes whose features run along the ground, which a finding of one point is invited to draw as a line. */
+/**
+ * Classes whose features run along the ground, which a finding of one point
+ * is invited to draw as a line. `/meta` doesn't say which classes these are,
+ * so the list is kept here, a known gap.
+ */
 export const LINEAR_CLASSES: ReadonlySet<string> = new Set(["linear", "trackway", "road"]);
 
 /** Space kept round the mark when the map is moved to show it, in pixels. */
@@ -368,7 +372,7 @@ export function MarkForm({ meta, draft }: { meta: Meta; draft: KindDraft<Finding
 
           <Field
             label="Title"
-            hint={`Leave it blank and it's called “${suggestion}”.`}
+            hint="Leave it blank and it's named for what it looks like and the one-kilometre square it's in, and renamed if either changes."
             error={placed.includes("title") ? positionWords("title") : undefined}
           >
             {(control) => (

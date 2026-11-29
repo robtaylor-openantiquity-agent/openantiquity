@@ -56,8 +56,10 @@ describe("viewStateFrom", () => {
 });
 
 describe("suggestTitle", () => {
-  it("says what it looks like and which kilometre square, so saving needs no typing", () => {
+  it("says what it looks like and which kilometre square, as the title field's placeholder", () => {
     expect(suggestTitle(meta, "enclosure", AVEBURY)).toBe("Enclosure in SU 10 69");
+    // Both grids are covered: Ireland's squares have one letter.
+    expect(suggestTitle(meta, "moat", [-6.26, 54.6])).toMatch(/^Moat in [A-Z] \d{2} \d{2}$/);
   });
 
   it("never names a place finer than the square, whatever the class, because the title is shown to everyone", () => {
@@ -71,25 +73,6 @@ describe("suggestTitle", () => {
     expect(suggestTitle(meta, "round_barrow", AVEBURY)).toBe("Round barrow or mound in SU 10 69");
   });
 
-  it("can never hold what the server refuses as a position in the title of a finding that isn't open", () => {
-    // The server's rules (backend services/text_positions.py) need, for a grid reference, groups of three
-    // figures or more; for coordinates, figures beside a decimal point or comma; for an easting and
-    // northing, six figures; and for a three-word address, words joined by dots. A suggestion with no run
-    // of three figures, no dot, no slash and no figure beside a comma has none of them, wherever the mark
-    // is and whatever the class.
-    const unsafe = /\d{3}|\.|\/|\d,|,\d/;
-    for (const entry of meta.vocab.feature_classes) expect(entry.label).not.toMatch(/\d|\./);
-    for (let lon = -10.5; lon <= 1.8; lon += 0.37) {
-      for (let lat = 50; lat <= 60.8; lat += 0.29) {
-        for (const featureClass of meta.vocab.feature_classes) {
-          expect(suggestTitle(meta, featureClass.id, [lon, lat])).not.toMatch(unsafe);
-        }
-      }
-    }
-    // Both grids are covered: Ireland's squares have one letter.
-    expect(suggestTitle(meta, "moat", [-6.26, 54.6])).toMatch(/ in [A-Z] \d{2} \d{2}$/);
-  });
-
   it("falls back to the class alone off the grids, and to a plain word with no class", () => {
     expect(suggestTitle(meta, "moat", [20, 50])).toBe("Moat");
     expect(suggestTitle(meta, null, null)).toBe("Finding");
@@ -97,10 +80,35 @@ describe("suggestTitle", () => {
 });
 
 describe("notices", () => {
-  it("says who sees the exact place only for a class that starts protected", () => {
-    expect(sensitivityNotice(meta, "round_barrow")).toMatch(/only signed-in members will see exactly where/);
+  it("says who sees the exact place, in /meta's words, only for a class that starts protected", () => {
+    expect(sensitivityNotice(meta, "round_barrow")).toBe(
+      "Findings like this start protected. Only people who have signed in see its exact place. Everyone else sees its one-kilometre square. Downloads give its exact place only to its finder, trusted members, archaeologists and moderators.",
+    );
     expect(sensitivityNotice(meta, "enclosure")).toBeNull();
     expect(sensitivityNotice(meta, null)).toBeNull();
+  });
+
+  it("names a starting level this build has no words for by the server's label, or its code", () => {
+    const watched = {
+      id: "watched",
+      label: "Watched",
+      who_sees: "Only moderators see it.",
+      square_sentence: null,
+      exact_for: [],
+    };
+    const later = {
+      ...meta,
+      vocab: {
+        ...meta.vocab,
+        sensitivity_levels: [...meta.vocab.sensitivity_levels, watched],
+        feature_classes: meta.vocab.feature_classes.map((entry) =>
+          entry.id === "moat" ? { ...entry, sensitivity: "watched" as "protected" } : entry,
+        ),
+      },
+    };
+    expect(sensitivityNotice(later, "moat")).toBe("Findings like this start watched. Only moderators see it.");
+    const unnamed = { ...later, vocab: { ...later.vocab, sensitivity_levels: meta.vocab.sensitivity_levels } };
+    expect(sensitivityNotice(unnamed, "moat")).toBe("Findings like this start watched.");
   });
 
   it("gives each nation's reporting route for finds, from /meta", () => {
@@ -125,7 +133,8 @@ describe("composeFinding", () => {
       path: null,
       feature_class: "enclosure",
       period: "unknown",
-      title: suggestTitle(meta, "enclosure", AVEBURY),
+      // Nothing typed, nothing sent: the server names it from its own anchor.
+      title: "",
       description: null,
       view_state: viewStateFrom(map),
     });
@@ -228,6 +237,9 @@ describe("finding drafts", () => {
 
   it("reads back exactly what was kept, and refuses damaged data", () => {
     expect(parseFindingDraft(JSON.parse(JSON.stringify(draft)))).toEqual(draft);
+    // A draft with no title typed is kept, and named by the server when it is sent.
+    expect(draft.title).toBe("");
+    expect(parseFindingDraft({ ...draft, title: 7 })).toBeNull();
     expect(parseFindingDraft({ ...draft, point: ["a", 1] })).toBeNull();
     expect(parseFindingDraft({ ...draft, feature_class: "" })).toBeNull();
     // A path that can't be read is dropped, and the rest of the draft kept.
@@ -250,7 +262,9 @@ describe("finding drafts", () => {
     if (!saver) throw new Error("No saver for finding drafts");
     await saver.save(draft, { draftId: "draft-7" });
     const [, init] = fetchMock.mock.calls[0] ?? [];
-    expect(JSON.parse(String(init?.body))).toMatchObject({ client_ref: "draft-7", feature_class: "enclosure" });
+    const sent = JSON.parse(String(init?.body));
+    expect(sent).toMatchObject({ client_ref: "draft-7", feature_class: "enclosure" });
+    expect(sent).not.toHaveProperty("title");
   });
 
   it("becomes the body of POST /findings, with a shape as its path alone and the reference that makes a resend harmless", () => {
@@ -259,10 +273,14 @@ describe("finding drafts", () => {
       path: draft.path,
       feature_class: "enclosure",
       period: "unknown",
-      title: draft.title,
       description: "Faint.",
       view_state: draft.view_state,
     });
+  });
+
+  it("sends a title only when the person typed one", () => {
+    expect(createBody({ ...draft, title: "Ring ditch" }, "draft-1").title).toBe("Ring ditch");
+    expect(createBody(draft, "draft-1")).not.toHaveProperty("title");
   });
 
   it("sends a spot as its location alone", () => {

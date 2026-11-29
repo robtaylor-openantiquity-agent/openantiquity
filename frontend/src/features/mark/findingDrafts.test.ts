@@ -19,6 +19,15 @@ const RING = [
   [-1.855, 51.428],
 ];
 
+describe("a draft's title", () => {
+  it("may be empty, when nothing was typed, and is then not sent", () => {
+    const draft = parseFindingDraft({ ...OLD, title: "" });
+    expect(draft?.title).toBe("");
+    if (!draft) throw new Error("A draft with no title wasn't read");
+    expect(createBody(draft, "d-1")).not.toHaveProperty("title");
+  });
+});
+
 describe("a draft kept before paths", () => {
   it("reads a closed outline as an all-corner closed path", () => {
     const draft = parseFindingDraft({ ...OLD, outline: { type: "Polygon", coordinates: [RING] } });

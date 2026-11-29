@@ -2,7 +2,7 @@ import { ApiError } from "../../api/client.js";
 import type { Meta } from "../../api/meta.js";
 import { kmSquareAt } from "../../map/gridref.js";
 import type { MapState } from "../../map/store.js";
-import { suggestTitle, viewStateFrom } from "./describe.js";
+import { viewStateFrom } from "./describe.js";
 import type { FindingDraft } from "./findingDrafts.js";
 import type { MarkFields } from "./markStore.js";
 import { anchorOf, apiPath, pathProblem } from "./path.js";
@@ -18,8 +18,9 @@ export const OUTSIDE_MESSAGE =
 /**
  * Turn the form into what is sent, or say what is missing. Only a point on
  * the map and the class are required. One point is a spot; two or more are
- * a line or shape. An empty title becomes the suggested one, and the view
- * comes from the map as it is now. The limits on a line or shape come from
+ * a line or shape. An empty title stays empty and isn't sent: the server
+ * names the finding from where it anchors it, which for a line or shape is
+ * its rule to make. The view comes from the map as it is now. The limits on a line or shape come from
  * `/meta`.
  */
 export function composeFinding(
@@ -45,7 +46,7 @@ export function composeFinding(
       path: path.points.length > 1 ? apiPath(path) : null,
       feature_class: featureClass,
       period: fields.period,
-      title: fields.title.trim() || suggestTitle(meta, featureClass, point),
+      title: fields.title.trim(),
       description: note === "" ? null : note,
       view_state: viewStateFrom(map),
     },

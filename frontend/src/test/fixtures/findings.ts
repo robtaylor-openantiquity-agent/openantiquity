@@ -1,3 +1,4 @@
+import { squareWords } from "../../features/findings/square.js";
 import type {
   FindingCollection,
   FindingCreate,
@@ -8,6 +9,7 @@ import type {
   Sensitivity,
 } from "../../features/findings/types.js";
 import { kmSquareAt } from "../../map/gridref.js";
+import { metaFixture } from "./meta.js";
 
 /**
  * A stand-in for `GET /api/v1/findings?bbox=&format=geojson` around the
@@ -197,6 +199,17 @@ export function findingDetail(summary: FindingSummary, overrides: Partial<Findin
  * finding at the point sent, kept exact for its finder, titled after its
  * class when no title was sent.
  */
+/**
+ * The title the server gives a finding sent with none (`suggested_title`):
+ * its class and the spaced one-kilometre square of its anchor, or the class
+ * alone off both grids.
+ */
+export function serverTitle(featureClass: string, lon: number, lat: number): string {
+  const label = metaFixture.vocab.feature_classes.find((entry) => entry.id === featureClass)?.label ?? "Not sure";
+  const square = kmSquareAt(lon, lat);
+  return square ? `${label} in ${squareWords(square.ref)}` : label;
+}
+
 export function createdFinding(body: FindingCreate, publicId: string): FindingDetail {
   // A line or shape sent without a point is anchored by the server. Its first point stands in for that here.
   const first = body.path?.points[0];
@@ -208,7 +221,7 @@ export function createdFinding(body: FindingCreate, publicId: string): FindingDe
       properties: { public_id: publicId, tier: "spotted", state: "open", obscured: false },
     },
     {
-      title: body.title ?? "Finding",
+      title: body.title ?? serverTitle(body.feature_class, lon, lat),
       feature_class: body.feature_class,
       period: body.period,
       sensitivity: body.sensitivity ?? "open",

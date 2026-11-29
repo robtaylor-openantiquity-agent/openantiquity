@@ -98,7 +98,8 @@ test("marks a finding by pointer and keyboard, saves it at once, and opens its p
   const release = findings.holdCreates();
   await markPanel(page).getByRole("radio", { name: "Linear bank or ditch" }).click();
   await markPanel(page).getByRole("button", { name: "Save finding" }).click();
-  await expect(page.getByRole("img", { name: /^Linear bank or ditch in SU \d{2} \d{2}, saving$/ })).toBeVisible();
+  // Named for what it looks like until the server names it.
+  await expect(page.getByRole("img", { name: "Linear bank or ditch, saving" })).toBeVisible();
   await expect(page.getByRole("list", { name: "Your marks" })).toHaveCount(0);
   release();
 
@@ -108,10 +109,12 @@ test("marks a finding by pointer and keyboard, saves it at once, and opens its p
   // One point is sent as a location, with no path.
   expect(body?.location?.type).toBe("Point");
   expect(body?.path ?? null).toBeNull();
+  // No title was typed, so none is sent: the server names it, and the page shows that name.
+  expect(body).not.toHaveProperty("title");
+  await expect(page.getByRole("complementary", { name: /^Linear bank or ditch in SU \d{2} \d{2}$/ })).toBeVisible();
   expect(body).toMatchObject({
     feature_class: "linear",
     period: "unknown",
-    title: expect.stringMatching(/^Linear bank or ditch in SU \d{2} \d{2}/),
     view_state: { layer: "composite", zoom: 15, bearing: 0, pitch: 0, sun_azimuth: 315, sun_altitude: 20 },
   });
   await expect(page.getByRole("img", { name: /saving$/ })).toHaveCount(0);
@@ -275,10 +278,10 @@ test("keeps a signed-out mark as a draft through a reload and a sign-in, then sa
   await expect(page.getByText("Your draft is saved.")).toBeVisible();
   await page.waitForTimeout(500);
   expect(findings.created).toHaveLength(1);
-  expect(findings.created[0]).toMatchObject({
-    feature_class: "hillfort",
-    title: expect.stringMatching(/^Hillfort in SU \d{2} \d{2}$/),
-  });
+  // The draft kept no title, so none is sent, and the page shows the one the server gave it.
+  expect(findings.created[0]).toMatchObject({ feature_class: "hillfort" });
+  expect(findings.created[0]).not.toHaveProperty("title");
+  await expect(page.getByRole("complementary", { name: /^Hillfort in SU \d{2} \d{2}$/ })).toBeVisible();
   const left = await page.evaluate((key) => JSON.parse(localStorage.getItem(key) ?? "{}"), DRAFTS_STORAGE_KEY);
   expect(left.drafts).toEqual([]);
 });

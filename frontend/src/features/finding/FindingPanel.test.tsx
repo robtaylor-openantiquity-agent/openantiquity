@@ -1033,4 +1033,21 @@ describe("a class a later version of the server added", () => {
     await waitFor(() => expect(routes.callsTo("PATCH /findings/f-ring")).toHaveLength(2));
     expect(routes.callsTo("PATCH /findings/f-ring")[1]?.body).toEqual({ feature_class: "moat" });
   });
+
+  it("sends no title with a change of class, and shows the title the server renamed it to", async () => {
+    const user = userEvent.setup();
+    const finding = finderView({ feature_class: "enclosure", title: "Enclosure in SU 10 69" });
+    const routes = serve(finding, THE_FINDER);
+    // The title was the server's default, so it follows the class.
+    routes.on("PATCH /findings/f-ring", () => json({ ...finding, feature_class: "moat", title: "Moat in SU 10 69" }));
+    const { panel } = await open(finding, THE_FINDER, routes);
+
+    await user.click(panel.getByRole("button", { name: "Edit" }));
+    const dialog = within(screen.getByRole("dialog", { name: "Edit your finding" }));
+    await user.selectOptions(dialog.getByLabelText("What it looks like"), "moat");
+    await user.click(dialog.getByRole("button", { name: "Save changes" }));
+    await waitFor(() => expect(routes.callsTo("PATCH /findings/f-ring")).toHaveLength(1));
+    expect(routes.callsTo("PATCH /findings/f-ring")[0]?.body).toEqual({ feature_class: "moat" });
+    expect(await screen.findByRole("complementary", { name: "Moat in SU 10 69" })).toBeInTheDocument();
+  });
 });

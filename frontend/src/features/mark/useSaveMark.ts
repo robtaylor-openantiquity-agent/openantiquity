@@ -14,6 +14,7 @@ import { findingKeys } from "../findings/keys.js";
 import { findingPath, useSelectedFinding } from "../findings/selection.js";
 import type { FindingDetail } from "../findings/types.js";
 import { composeFinding, saveProblem } from "./compose.js";
+import { unsavedName } from "./describe.js";
 import { createBody, type FindingDraft, findingDrafts } from "./findingDrafts.js";
 import { useMarkReturn } from "./markReturn.js";
 import { useMarkStore } from "./markStore.js";
@@ -121,7 +122,11 @@ export function useSaveMark(meta: Meta): () => Promise<void> {
       const mark = useMarkStore.getState();
       const pending = usePendingFindings.getState();
       mark.setSaving(true);
-      const pendingId = pending.add({ point: draft.point, title: draft.title, featureClass: draft.feature_class });
+      const pendingId = pending.add({
+        point: draft.point,
+        title: unsavedName(meta, draft.title, draft.feature_class),
+        featureClass: draft.feature_class,
+      });
       try {
         const finding = await createFinding(createBody(draft, clientRef.current));
         clientRef.current = newId();
@@ -148,7 +153,7 @@ export function useSaveMark(meta: Meta): () => Promise<void> {
         });
       }
     },
-    [client, navigate],
+    [client, meta, navigate],
   );
 
   const save = useCallback(async () => {

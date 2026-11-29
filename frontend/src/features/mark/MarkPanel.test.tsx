@@ -714,9 +714,11 @@ describe("the form", () => {
 
     await user.click(panel().getByRole("radio", { name: "Round barrow or mound" }));
     expect(panel().queryByText("Choose what it looks like.")).toBeNull();
-    expect(panel().getByText(/only signed-in members will see exactly where it is/)).toBeInTheDocument();
+    expect(
+      panel().getByText(/^Findings like this start protected\. Only people who have signed in see its exact place\./),
+    ).toBeInTheDocument();
     await user.click(panel().getByRole("radio", { name: "Enclosure" }));
-    expect(panel().queryByText(/only signed-in members/)).toBeNull();
+    expect(panel().queryByText(/start protected/)).toBeNull();
 
     expect(panel().getByText(/This map is for earthworks, not objects/)).toBeInTheDocument();
     expect(panel().getByLabelText("Period")).toHaveValue("unknown");
@@ -746,15 +748,16 @@ describe("saving, signed in", () => {
     await user.type(panel().getByLabelText("Note (optional)"), "Faint ring by the barn.");
     await user.click(panel().getByRole("button", { name: "Save finding" }));
 
-    // Optimistic: on the map before the server has answered.
-    expect(await screen.findByRole("img", { name: /^Enclosure in SU \d{2} \d{2}, saving$/ })).toBeInTheDocument();
+    // Optimistic: on the map before the server has answered, named for what it looks like until it names it.
+    expect(await screen.findByRole("img", { name: "Enclosure, saving" })).toBeInTheDocument();
     const [call] = routes.callsTo("POST /findings");
     const body = call?.body as FindingCreate;
+    // No title was typed, so none is sent, and the server names it.
+    expect(body).not.toHaveProperty("title");
     expect(body).toMatchObject({
       location: { type: "Point", coordinates: point() },
       feature_class: "enclosure",
       period: "unknown",
-      title: expect.stringMatching(/^Enclosure in SU \d{2} \d{2}$/),
       description: "Faint ring by the barn.",
       view_state: { layer: "composite", sun_azimuth: 120, sun_altitude: 15, zoom: 14, bearing: 0, pitch: 0 },
     });
@@ -770,11 +773,23 @@ describe("saving, signed in", () => {
   it("sends two points or more as a path with no location, and the server chooses the anchor", async () => {
     const user = userEvent.setup();
     const { map, routes } = await openMarking();
-    routes.on("POST /findings", (call) => json(createdFinding(call.body as FindingCreate, "bank1"), 201));
+    // The server anchors a line by its own rule, and names it from that square.
+    const named = "Linear bank or ditch in SU 11 70";
+    routes.on("POST /findings", (call) =>
+      json({ ...createdFinding(call.body as FindingCreate, "bank1"), title: named }, 201),
+    );
+    routes.on("GET /findings/bank1", () =>
+      json({ ...createdFinding(routes.callsTo("POST /findings")[0]?.body as FindingCreate, "bank1"), title: named }),
+    );
     act(() => map.click(400, 300));
     act(() => map.click(450, 300, { shiftKey: true }));
     act(() => map.click(500, 320));
     await user.click(panel().getByRole("radio", { name: "Linear bank or ditch" }));
+    // The client's own guess is only the title field's placeholder.
+    expect(panel().getByLabelText("Title")).toHaveAttribute(
+      "placeholder",
+      expect.stringMatching(/^Linear bank or ditch in SU \d{2} \d{2}$/),
+    );
     const drawn = points();
     await user.click(panel().getByRole("button", { name: "Save finding" }));
     await waitFor(() => expect(address()).toBe("/f/bank1"));
@@ -783,7 +798,8 @@ describe("saving, signed in", () => {
     expect(body).not.toHaveProperty("outline");
     expect(body.path).toEqual({ closed: false, points: drawn });
     expect(body.path?.points.map((each) => each.kind)).toEqual(["corner", "smooth", "corner"]);
-    expect(body.title).toMatch(/^Linear bank or ditch in SU \d{2} \d{2}$/);
+    expect(body).not.toHaveProperty("title");
+    expect(await screen.findByRole("complementary", { name: named })).toBeInTheDocument();
   });
 
   it("says beside the drawing tool when the server refuses the shape", async () => {

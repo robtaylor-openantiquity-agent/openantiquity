@@ -13,11 +13,13 @@
 
 import { create } from "zustand";
 import { isFiniteNumber, isRecord } from "../../api/guards.js";
+import { useMapStore } from "../../map/store.js";
 import { onPersonChanged } from "../account/session.js";
 import { defineDraftKind } from "../drafts/savers.js";
 import { DRAFT_KINDS } from "../drafts/store.js";
 import { createFinding } from "../findings/api.js";
 import type { FeatureClassId, FindingCreate, FindingDetail, PeriodId } from "../findings/types.js";
+import { unsavedName } from "./describe.js";
 import { apiPath, type LngLat, type Path, type PathPoint, pathFromOutline, plainPoints } from "./path.js";
 
 /**
@@ -31,6 +33,7 @@ export interface FindingDraft {
   path: Path | null;
   feature_class: string;
   period: string;
+  /** What the person typed, or empty, and then the server names it. */
   title: string;
   description: string | null;
   view_state: NonNullable<FindingCreate["view_state"]>;
@@ -78,7 +81,7 @@ export function parseFindingDraft(value: unknown): FindingDraft | null {
   if (!isRecord(value)) return null;
   const { point, feature_class: featureClass, period, title, description, view_state: viewState } = value;
   if (!isLngLat(point) || typeof featureClass !== "string" || featureClass === "") return null;
-  if (typeof period !== "string" || typeof title !== "string" || title === "") return null;
+  if (typeof period !== "string" || typeof title !== "string") return null;
   if (description !== null && typeof description !== "string") return null;
   if (!isRecord(viewState)) return null;
   return {
@@ -99,6 +102,7 @@ export function parseFindingDraft(value: unknown): FindingDraft | null {
  *
  * A spot is sent as its `location` alone. A line or shape is sent as its
  * `path` alone, and the server chooses where to anchor it (Decision 0028).
+ * A title goes only when the person typed one.
  */
 export function createBody(draft: FindingDraft, clientRef: string): FindingCreate {
   const body: FindingCreate = {
@@ -108,9 +112,10 @@ export function createBody(draft: FindingDraft, clientRef: string): FindingCreat
       : { location: { type: "Point", coordinates: [draft.point[0], draft.point[1]] } }),
     feature_class: draft.feature_class as FeatureClassId,
     period: draft.period as PeriodId,
-    title: draft.title,
     view_state: draft.view_state,
   };
+  // A title the person typed. Without one, the server names the finding and renames it as it moves.
+  if (draft.title) body.title = draft.title;
   if (draft.description) body.description = draft.description;
   return body;
 }
@@ -155,5 +160,5 @@ export const findingDrafts = defineDraftKind<FindingDraft>({
   save: async (data, { draftId }) => {
     useSavedDrafts.getState().record(draftId, await createFinding(createBody(data, draftId)));
   },
-  describe: (data) => data.title,
+  describe: (data) => unsavedName(useMapStore.getState().meta, data.title, data.feature_class),
 });

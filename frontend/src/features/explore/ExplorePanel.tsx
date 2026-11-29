@@ -17,6 +17,7 @@ import { type FilterKey, filterableStates, hasFilters, useFindingFilters } from 
 import { findingPath, useSelectedFinding } from "../findings/selection.js";
 import { whereRef } from "../findings/square.js";
 import type { FindingSummary } from "../findings/types.js";
+import { unsavedName } from "../mark/describe.js";
 import { findingDrafts } from "../mark/findingDrafts.js";
 import { MARK_PATH } from "../mark/MarkPanel.js";
 import { usePendingFindings } from "../mark/pending.js";
@@ -91,7 +92,7 @@ export function FindingRow({ meta, finding, detail }: { meta: Meta; finding: Fin
 }
 
 /** Drafts and findings being saved, at the top of the list, so the list shows what the map shows. */
-function YourMarks() {
+function YourMarks({ meta }: { meta: Meta }) {
   const drafts = useKindDrafts(findingDrafts);
   const pending = usePendingFindings((state) => state.pending);
   const navigate = useNavigate();
@@ -128,7 +129,7 @@ function YourMarks() {
               <FeatureIcon classId={draft.data.feature_class} size={22} />
             </span>
             <span className="fc-explore__text">
-              <span className="fc-explore__title">{draft.data.title}</span>
+              <span className="fc-explore__title">{unsavedName(meta, draft.data.title, draft.data.feature_class)}</span>
               <span className="fc-explore__meta">
                 <DraftBadge />
               </span>
@@ -323,7 +324,7 @@ export function ExplorePanel({ meta }: { meta: Meta }) {
     <PanelFrame panelKey="/" title="Explore" subtitle={countLine(list)}>
       <div className="fc-explore">
         <Filters meta={meta} />
-        <YourMarks />
+        <YourMarks meta={meta} />
         <ListBody meta={meta} list={list} />
       </div>
     </PanelFrame>

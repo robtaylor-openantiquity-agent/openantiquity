@@ -12,6 +12,7 @@ import { useKindDrafts } from "../drafts/savers.js";
 import { findingQuery } from "../finding/useFinding.js";
 import { findingKeys } from "../findings/keys.js";
 import { EMPTY_COLLECTION, type FeatureCollection } from "../records/geojson.js";
+import { unsavedName } from "./describe.js";
 import { baseRevision, changeShapeId, suggestId, suggestPath } from "./editingKey.js";
 import { findingDrafts, useSavedDrafts } from "./findingDrafts.js";
 import { MidpointDots } from "./MidpointDots.js";
@@ -244,14 +245,15 @@ function DraftMarks({ map, openDraft }: { map: MapLibreMap; openDraft: string | 
         .filter((draft) => draft.id !== openDraft)
         .map((draft) => {
           const { x, y } = screenPoint(map, draft.data.point);
+          const name = unsavedName(useMapStore.getState().meta, draft.data.title, draft.data.feature_class);
           return (
             <button
               key={draft.id}
               type="button"
               className="fc-draft-mark"
               style={{ transform: `translate(${x}px, ${y}px)` }}
-              aria-label={`${draft.data.title}: a draft, not saved yet`}
-              title={`${draft.data.title}: not saved yet`}
+              aria-label={`${name}: a draft, not saved yet`}
+              title={`${name}: not saved yet`}
               onClick={() => navigate(draftPath(draft.id))}
             >
               <NotSavedRing />
