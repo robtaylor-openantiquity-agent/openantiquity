@@ -119,7 +119,7 @@ Also seen in the runs of 2026-11-13 to 2026-11-25:
 
 To run a source by hand: `uv run infra/fly_jobs.py --commit a3f5eed60af06e4794d5ede9b7316ef9497ec250 ingest <key>`, which downloads afresh on a disk of its own and doesn't touch the volume.
 
-The hourly machine `due` wasn't started by its schedule at 22:41 or 23:41 on 2026-11-12, after it was first moved to a new image. That was seen once and the reason isn't known, so `schedule` now starts it once after updating it, and it has run every hour since. After the move to `53493cf` its schedule started it at 22:41 UTC on 2026-11-24, the first hour after. Starting it by hand to read the volume, at 06:18 UTC on 2026-11-25, didn't put the schedule off: it started again at 06:41.
+The hourly machine `due` wasn't started by its schedule at 22:41 or 23:41 on 2026-11-12, after it was first moved to a new image. That was seen once and the reason isn't known, so `schedule` now starts it once after updating it, and it has run every hour since. After the move to `53493cf` its schedule started it at 22:41 UTC on 2026-11-24, the first hour after. Starting it by hand to read the volume, at 06:18 UTC on 2026-11-25, didn't put the schedule off: it started again at 06:41. After the move to `a3f5eed`, at 10:44 UTC on 2026-11-29, its schedule started it at 11:41, and the run exited 0 with nothing due.
 
 ### 2. Sign-in, and what opening to the public still needs (the owner)
 
