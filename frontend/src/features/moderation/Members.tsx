@@ -1,5 +1,5 @@
 import { useInfiniteQuery, useQuery, useQueryClient } from "@tanstack/react-query";
-import { BadgeCheck, CircleUser, Search, ShieldOff, Unplug, Users, UserX } from "lucide-react";
+import { BadgeCheck, Search, ShieldOff, Unplug, Users, UserX } from "lucide-react";
 import { type FormEvent, type ReactNode, useEffect, useRef, useState } from "react";
 import { Link, useLocation, useSearchParams } from "react-router";
 import { ApiError, isTransient } from "../../api/client.js";
@@ -12,7 +12,7 @@ import { Field } from "../../ui/Field.js";
 import { scrollBehaviour } from "../../ui/motion.js";
 import { Skeleton } from "../../ui/Skeleton.js";
 import { toast } from "../../ui/toastStore.js";
-import { useAccountUi } from "../account/requireAccount.js";
+import { formatDate } from "../finding/describe.js";
 import { toastFailure } from "../finding/feedback.js";
 import { isNoSuchPerson, profilePath } from "../people/api.js";
 import { joinedWords, pointsWords } from "../people/describe.js";
@@ -21,6 +21,7 @@ import { TRUSTED_AT } from "./access.js";
 import { changeRole, type Eligible, fetchEligible, fetchPerson, type ModPerson, type Role, setBanned } from "./api.js";
 import { BanButton } from "./BanButton.js";
 import { pointSourceWords } from "./describe.js";
+import { FinishJoiningFirst } from "./FinishJoiningFirst.js";
 import { moderationKeys } from "./keys.js";
 import { lookUpPath } from "./paths.js";
 import { personOffer } from "./personActions.js";
@@ -253,8 +254,6 @@ export function LookUpLink({ handle }: { handle: string }) {
   );
 }
 
-const BANNED_SINCE = new Intl.DateTimeFormat("en-GB", { day: "numeric", month: "long", year: "numeric" });
-
 /**
  * What a refusal of the lookup itself says, by its code, or null for a
  * failure worth trying again. A 401 needs nothing here: the session hears
@@ -272,19 +271,7 @@ function lookUpRefusal(asked: string, error: Error | null): ReactNode {
     );
   }
   if (code === "onboarding_required") {
-    return (
-      <EmptyState
-        icon={<CircleUser size={22} />}
-        title="Finish joining first"
-        action={
-          <Button variant="primary" onClick={() => useAccountUi.getState().openWelcome()}>
-            Finish joining
-          </Button>
-        }
-      >
-        <p>Moderating means acting under the contributor terms, which you accept when you finish joining.</p>
-      </EmptyState>
-    );
+    return <FinishJoiningFirst />;
   }
   if (code === "moderators_only") {
     return (
@@ -314,20 +301,20 @@ function PersonCard({ asked, person }: { asked: string; person: ModPerson }) {
   const findable = !person.banned && !person.deleted;
 
   /**
-   * Show the change at once and send it. Either way, ask the server again
-   * what may be done now, and put the card back first if it refused.
+   * Send the change, then ask the server for the person again, whether it
+   * was made or refused. Neither answer carries what may be done now, so the
+   * card says it is saving and offers nothing until the fresh person is in.
+   * Asking again cancels a lookup already on its way, whose answer could be
+   * from before the change.
    */
-  async function apply(change: Partial<ModPerson>, send: () => Promise<unknown>, done: string, failed: string) {
+  async function apply(send: () => Promise<unknown>, done: string, failed: string) {
     setSaving(true);
-    const before = client.getQueryData<ModPerson>(key);
-    client.setQueryData<ModPerson>(key, (current) => (current ? { ...current, ...change } : current));
     try {
       await send();
       toast(done, { kind: "success" });
       void client.invalidateQueries({ queryKey: moderationKeys.eligible });
       void client.invalidateQueries({ queryKey: moderationKeys.actionsAll });
     } catch (error) {
-      client.setQueryData(key, before);
       toastFailure(failed, error);
     }
     await client.invalidateQueries({ queryKey: key });
@@ -337,7 +324,6 @@ function PersonCard({ asked, person }: { asked: string; person: ModPerson }) {
   const ban = (reason: string) => {
     const lifting = person.banned;
     void apply(
-      { banned: !lifting, banned_at: lifting ? null : new Date().toISOString() },
       () => setBanned(person.handle, !lifting, reason),
       lifting ? `The ban on ${person.handle} is lifted.` : `${person.handle} is banned.`,
       lifting ? "The ban couldn't be lifted." : "They couldn't be banned.",
@@ -345,7 +331,6 @@ function PersonCard({ asked, person }: { asked: string; person: ModPerson }) {
   };
   const giveRole = (role: Role, reason: string) =>
     void apply(
-      { role },
       () => changeRole(person.handle, role, reason),
       `${person.handle} is now ${roleWords(role).label.toLowerCase()}.`,
       "Their role couldn't be changed.",
@@ -354,7 +339,7 @@ function PersonCard({ asked, person }: { asked: string; person: ModPerson }) {
   const standing = person.deleted
     ? "Account deleted"
     : person.banned && person.banned_at
-      ? `Banned since ${BANNED_SINCE.format(new Date(person.banned_at))}`
+      ? `Banned since ${formatDate(person.banned_at)}`
       : person.banned
         ? "Banned"
         : null;

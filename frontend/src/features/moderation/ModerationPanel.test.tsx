@@ -1,4 +1,4 @@
-import { screen, waitFor, within } from "@testing-library/react";
+import { act, screen, waitFor, within } from "@testing-library/react";
 import { userEvent } from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { type ApiRoutes, apiError, routeApi } from "../../test/apiRoutes.js";
@@ -6,6 +6,7 @@ import { useFakeEventSource } from "../../test/fakeEventSource.js";
 import { meFixture } from "../../test/fixtures/me.js";
 import {
   actionFixture,
+  BANNED_ACTIONS,
   bannedPersonFixture,
   deletedPersonFixture,
   eligibleFixture,
@@ -378,11 +379,22 @@ describe("photos, members and the log", () => {
     expect(messages()).toContain("The ban on BannedBob is lifted.");
   });
 
-  it("bans someone at once, puts it back with a toast when the server refuses, and asks again", async () => {
+  it("says it is saving and offers nothing while a ban is sent, then shows the person as the server gives them", async () => {
     const user = userEvent.setup();
     const routes = serve(MODERATOR);
-    routes.on("GET /mod/users/KeenLynchet7", () => json(modPersonFixture()));
-    routes.on("POST /mod/users/KeenLynchet7/ban", () => apiError(409, "already_banned", "They're banned already."));
+    let person = modPersonFixture();
+    routes.on("GET /mod/users/KeenLynchet7", () => json(person));
+    let answer = () => {};
+    routes.on(
+      "POST /mod/users/KeenLynchet7/ban",
+      () =>
+        new Promise<Response>((resolve) => {
+          answer = () => {
+            person = modPersonFixture({ banned: true, banned_at: "2026-11-12T09:30:00Z", actions: BANNED_ACTIONS });
+            resolve(json({ user: { ...person, actions: undefined }, sessions_ended: 1 }));
+          };
+        }),
+    );
     const panel = within(lookupSection(await openMod("/mod/members?handle=KeenLynchet7")));
     await user.click(await panel.findByRole("button", { name: "Ban KeenLynchet7" }));
     const dialog = within(await screen.findByRole("dialog", { name: "Ban KeenLynchet7?" }));
@@ -391,9 +403,32 @@ describe("photos, members and the log", () => {
     expect(dialog.getByText(/second looks and votes keep counting as they were given/)).toBeInTheDocument();
     await user.type(dialog.getByLabelText("Why"), "Spam.");
     await user.click(dialog.getByRole("button", { name: "Ban them" }));
+    // Until the server has answered, the card says nothing of the ban and offers nothing.
+    expect(await panel.findByText("Saving…")).toBeInTheDocument();
+    expect(panel.queryByText(/Banned/)).toBeNull();
+    expect(panel.queryByRole("button", { name: /ban|role/i })).toBeNull();
+    expect(panel.queryByRole("list", { name: "What you can't do" })).toBeNull();
+    act(() => answer());
+    expect(await panel.findByText(/Banned since 12 November 2026/)).toBeInTheDocument();
+    expect(panel.queryByText("Saving…")).toBeNull();
+    expect(panel.getByRole("button", { name: "Lift the ban on KeenLynchet7" })).toBeInTheDocument();
+    expect(messages()).toContain("KeenLynchet7 is banned.");
+  });
+
+  it("says why a ban was refused, and asks for the person again", async () => {
+    const user = userEvent.setup();
+    const routes = serve(MODERATOR);
+    routes.on("GET /mod/users/KeenLynchet7", () => json(modPersonFixture()));
+    routes.on("POST /mod/users/KeenLynchet7/ban", () => apiError(409, "already_banned", "They're banned already."));
+    const panel = within(lookupSection(await openMod("/mod/members?handle=KeenLynchet7")));
+    await user.click(await panel.findByRole("button", { name: "Ban KeenLynchet7" }));
+    const dialog = within(await screen.findByRole("dialog", { name: "Ban KeenLynchet7?" }));
+    await user.type(dialog.getByLabelText("Why"), "Spam.");
+    await user.click(dialog.getByRole("button", { name: "Ban them" }));
     await waitFor(() => expect(messages()).toContain("They couldn't be banned. They're banned already."));
+    await waitFor(() => expect(routes.callsTo("GET /mod/users/KeenLynchet7")).toHaveLength(2));
+    expect(await panel.findByRole("button", { name: "Ban KeenLynchet7" })).toBeInTheDocument();
     expect(panel.queryByText(/Banned since/)).toBeNull();
-    await waitFor(() => expect(routes.callsTo("GET /mod/users/KeenLynchet7").length).toBeGreaterThan(1));
   });
 
   it("shows a deleted account, and says once that nothing can be done to it", async () => {

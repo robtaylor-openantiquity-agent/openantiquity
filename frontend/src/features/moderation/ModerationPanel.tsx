@@ -13,6 +13,7 @@ import { BackToMap, useDocumentTitle } from "../placeholders.js";
 import { PanelFrame } from "../shell/PanelFrame.js";
 import { ActionLog } from "./ActionLog.js";
 import { isAdmin, isModerator, mayApprovePhotos } from "./access.js";
+import { FinishJoiningFirst } from "./FinishJoiningFirst.js";
 import { Members } from "./Members.js";
 import { OrphanedMarkings } from "./OrphanedMarkings.js";
 import { MOD_PATH, MOD_ROUTE } from "./paths.js";
@@ -128,17 +129,7 @@ export function ModerationPanel({ meta }: { meta: Meta }) {
   if (session.needsWelcome) {
     return (
       <Frame title={title}>
-        <EmptyState
-          icon={<CircleUser size={22} />}
-          title="Finish joining first"
-          action={
-            <Button variant="primary" onClick={() => useAccountUi.getState().openWelcome()}>
-              Finish joining
-            </Button>
-          }
-        >
-          <p>Moderating means acting under the contributor terms, which you accept when you finish joining.</p>
-        </EmptyState>
+        <FinishJoiningFirst />
       </Frame>
     );
   }
