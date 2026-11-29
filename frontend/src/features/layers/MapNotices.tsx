@@ -1,6 +1,7 @@
 import { Plus } from "lucide-react";
 import type { CSSProperties, ReactNode } from "react";
 import type { Meta } from "../../api/meta.js";
+import { isSupplyNotSetUp } from "../../map/patientTiles.js";
 import { useMapStore, useViewAreaStore } from "../../map/store.js";
 import { useDrawnFindings } from "../../map/useFindingsOverlay.js";
 import { useMapCover, visibleOffset } from "../../map/visibleArea.js";
@@ -24,14 +25,11 @@ const REFUSAL_LEADS: Readonly<Record<string, string>> = {
   elevation_fetch_failed: "Some of the terrain here couldn't be fetched.",
 };
 
-/** Refusals that asking again won't mend, so the map says so and no more. */
-const SUPPLY_NOT_SET_UP = new Set(["elevation_supply_refused", "elevation_credentials_missing"]);
-
 /** The words for a refused tile, or null when its code is one this build has nothing to say about. */
 export function refusalWords(refusal: TerrainRefusal): ReactNode {
   const { code } = refusal;
   if (code === null) return null;
-  if (SUPPLY_NOT_SET_UP.has(code)) {
+  if (isSupplyNotSetUp(code)) {
     return (
       <>
         <strong>No terrain here yet.</strong> This copy of the site can't fetch more, so these parts stay blank.

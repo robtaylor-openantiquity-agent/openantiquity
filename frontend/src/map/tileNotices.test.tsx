@@ -3,7 +3,6 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import type { FakeMap } from "../test/fakeMapLibre.js";
 import { metaFixture } from "../test/fixtures/meta.js";
 import { liveMaps, mapReady, renderShell, setUpShellTests } from "../test/shellHarness.js";
-import { TileRefusedError } from "./patientTiles.js";
 import { DEM_TROUBLE_KEY, overlayTroubleKey, useMapStore, viewTroubleKey } from "./store.js";
 import { RETRY_DELAY_MS, SETTLE_MS } from "./tileErrors.js";
 import { noticesFor } from "./tileNotices.js";
@@ -198,26 +197,6 @@ describe("a view whose tiles fail", () => {
     expect(screen.getByRole("alert")).toHaveTextContent("The height data isn't loading");
     expect(useMapStore.getState().failing[DEM_TROUBLE_KEY]).toBe(true);
   });
-
-  it.each(["elevation_credentials_missing", "elevation_supply_refused"])(
-    "neither reloads nor reports tiles refused as %s, which the map's own notice explains",
-    async (code) => {
-      const map = await ready("/");
-      const refused = new TileRefusedError(503, "", "https://example.org/tiles/lidar/composite/14/1/2.png", code);
-      act(() => {
-        for (let i = 0; i < 8; i++) map.fire("error", { sourceId: "view-composite", tile: TILE, error: refused });
-      });
-      wait(SETTLE_MS + RETRY_DELAY_MS + SETTLE_MS);
-      act(() => {
-        for (let i = 0; i < 8; i++) map.fire("error", { sourceId: "view-composite", tile: TILE, error: refused });
-      });
-      wait(SETTLE_MS + RETRY_DELAY_MS + SETTLE_MS);
-
-      expect(map.refreshTiles).not.toHaveBeenCalled();
-      expect(screen.queryByRole("alert")).toBeNull();
-      expect(useMapStore.getState().failing[viewTroubleKey("composite")]).toBeFalsy();
-    },
-  );
 
   it("reports a failing view in the comparison pane too", async () => {
     vi.spyOn(console, "warn").mockImplementation(() => {});

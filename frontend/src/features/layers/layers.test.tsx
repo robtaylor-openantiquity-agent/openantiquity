@@ -2,7 +2,7 @@ import { act, screen, waitFor, within } from "@testing-library/react";
 import { userEvent } from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { RasterView } from "../../api/meta.js";
-import { forgetRefusedTiles, loadPatiently } from "../../map/patientTiles.js";
+import { loadPatiently } from "../../map/patientTiles.js";
 import { coordinateText } from "../../map/StatusBar.js";
 import { useMapStore } from "../../map/store.js";
 import { useMapTool } from "../../map/tool.js";
@@ -517,7 +517,6 @@ describe("coverage", () => {
 
     beforeEach(() => {
       api.on("GET /meta", () => json(ownTerrain));
-      forgetRefusedTiles();
     });
 
     it.each([

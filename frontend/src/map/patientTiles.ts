@@ -18,10 +18,11 @@
  * envelope. A 503 or a 429 that names a `Retry-After` is asked for again:
  * `tiles_busy`, `rate_limited`, `elevation_unavailable` while the server
  * remembers a failed read, and in development `elevation_preparing`. Two
- * codes never are, whatever they name, because asking again won't help
- * until someone puts the elevation supply right. A tile refused with one of
- * them is remembered for `REFUSAL_MEMORY_MS`, and while it is, the map's
- * asks for it, after a reload or a visit back, fail at once without a fetch.
+ * codes, met only in development, say the elevation supply isn't set up, and
+ * asking again won't help until someone puts it right. A tile refused with
+ * one of them is answered as a tile with nothing in it, as MapLibre takes an
+ * HTTP 204: it is drawn blank, no error is raised, and no parent tile is
+ * asked for in its place. The map's notice says why those parts are blank.
  * A tile is never asked for sooner than the server said, nor while the page
  * is hidden. Each refusal is told to `onTileRefused` listeners, so the map
  * can say what is happening (Decision 0016 is why the server answers at
@@ -53,33 +54,12 @@ const JITTER_MS = 400;
 
 /** Refusals that are asked again when they name a wait: the server is busy, limiting, or still working. */
 const RETRIED_STATUSES: ReadonlySet<number> = new Set([429, 503]);
-/** Refusals that asking again won't mend, which are never asked again whatever wait they name. */
-const NEVER_RETRIED: ReadonlySet<string> = new Set(["elevation_supply_refused", "elevation_credentials_missing"]);
+/** Refusals that say the elevation supply isn't set up, which asking again won't mend. Met only in development. */
+const SUPPLY_NOT_SET_UP: ReadonlySet<string> = new Set(["elevation_supply_refused", "elevation_credentials_missing"]);
 
-/**
- * How long a tile refused as one asking again won't mend is failed at once,
- * without a fetch. The supply is put right by restarting the server with its
- * settings, so nothing changes sooner on its own.
- */
-export const REFUSAL_MEMORY_MS = 10 * 60_000;
-/** The most refused tiles remembered at once. The oldest is forgotten first. */
-const MAX_REMEMBERED = 1000;
-
-/** When each tile asking again won't mend was refused, and its code, oldest first, by address. */
-const unmendable = new Map<string, { code: string; status: number; at: number }>();
-
-/** Forget every refused tile, so each is fetched again the next time the map asks. */
-export function forgetRefusedTiles(): void {
-  unmendable.clear();
-}
-
-/**
- * True for a tile failure asking again won't mend: a refusal whose code
- * says the elevation supply isn't set up. The map's notice says why those
- * parts are blank, so the map's own tile tracker leaves such failures out.
- */
-export function isUnmendableRefusal(error: unknown): boolean {
-  return isRecord(error) && typeof error.code === "string" && NEVER_RETRIED.has(error.code);
+/** True for a refusal's code that says the elevation supply isn't set up, so its tile is left blank and not asked again. */
+export function isSupplyNotSetUp(code: string | null): boolean {
+  return code !== null && SUPPLY_NOT_SET_UP.has(code);
 }
 
 /** The tiles the server draws on its tile workers, which are the ones it may put off (`api/tiles.py`). */
@@ -105,12 +85,8 @@ export interface PatientOptions {
   fetch?: typeof fetch;
   /** Wait `ms`, or reject as the signal does if it is aborted first. */
   wait?: (ms: number, signal: AbortSignal) => Promise<void>;
-  /** Resolve once the page can be seen, or reject as the signal does if it is aborted first. */
-  visible?: (signal: AbortSignal) => Promise<void>;
   /** A number from 0 up to 1, for the jitter. */
   random?: () => number;
-  /** The time now, in milliseconds, for how long a refusal is remembered. */
-  now?: () => number;
 }
 
 export interface LoadedTile {
@@ -134,10 +110,14 @@ function sleep(ms: number, signal: AbortSignal): Promise<void> {
   });
 }
 
+function isHidden(): boolean {
+  return typeof document !== "undefined" && document.visibilityState === "hidden";
+}
+
 /** Resolve at once while the page shows, and otherwise once it is shown again. */
 function whenVisible(signal: AbortSignal): Promise<void> {
   signal.throwIfAborted();
-  if (typeof document === "undefined" || document.visibilityState !== "hidden") return Promise.resolve();
+  if (!isHidden()) return Promise.resolve();
   return new Promise((resolve, reject) => {
     function stop(): void {
       document.removeEventListener("visibilitychange", onChange);
@@ -155,16 +135,6 @@ function whenVisible(signal: AbortSignal): Promise<void> {
     document.addEventListener("visibilitychange", onChange);
     signal.addEventListener("abort", onAbort, { once: true });
   });
-}
-
-/** Note a tile refused as one asking again won't mend, forgetting the oldest past the limit. */
-function remember(url: string, code: string, status: number, at: number): void {
-  unmendable.delete(url);
-  unmendable.set(url, { code, status, at });
-  if (unmendable.size > MAX_REMEMBERED) {
-    const oldest = unmendable.keys().next().value;
-    if (oldest !== undefined) unmendable.delete(oldest);
-  }
 }
 
 /** The code in a refusal's error envelope, such as `tiles_busy`, or null when it has none. The body is read. */
@@ -224,16 +194,9 @@ export async function loadPatiently(
 ): Promise<LoadedTile> {
   const ask = options.fetch ?? fetch;
   const wait = options.wait ?? sleep;
-  const visible = options.visible ?? whenVisible;
   const random = options.random ?? Math.random;
-  const now = options.now ?? Date.now;
   const url = plainUrl(request.url);
   const { signal } = controller;
-  const known = unmendable.get(url);
-  if (known !== undefined && now() - known.at < REFUSAL_MEMORY_MS) {
-    tell({ url, status: known.status, code: known.code, retrying: false });
-    throw new TileRefusedError(known.status, "", url, known.code);
-  }
   let waited = 0;
   for (let attempt = 1; ; attempt++) {
     const response = await ask(url, { signal });
@@ -246,11 +209,12 @@ export async function loadPatiently(
     }
     const { status } = response;
     const code = await refusalCode(response);
-    if (code !== null && NEVER_RETRIED.has(code)) remember(url, code, status, now());
-    const named =
-      RETRIED_STATUSES.has(status) && !(code !== null && NEVER_RETRIED.has(code))
-        ? retryAfterMs(response.headers.get("Retry-After"))
-        : null;
+    if (isSupplyNotSetUp(code)) {
+      // Asking again won't help, so the tile is drawn blank rather than failed, and the map's notice says why.
+      tell({ url, status, code, retrying: false });
+      return { data: new ArrayBuffer(0) };
+    }
+    const named = RETRIED_STATUSES.has(status) ? retryAfterMs(response.headers.get("Retry-After")) : null;
     const longer = named === null ? null : Math.max(named, MIN_WAIT_MS) * (1 + BACK_OFF * (attempt - 1));
     const left = MAX_WAIT_MS - waited;
     // Never asked for sooner than the server said: a wait past what is left gives the tile up now.
@@ -262,8 +226,11 @@ export async function loadPatiently(
     tell({ url, status, code, retrying: true });
     await wait(pause, signal);
     waited += pause;
-    // A hidden page asks for nothing: the tile waits until the page is seen again.
-    await visible(signal);
+    // A hidden page asks for nothing: the tile waits until the page is seen again, and then a moment at random.
+    if (isHidden()) {
+      await whenVisible(signal);
+      await wait(random() * JITTER_MS, signal);
+    }
   }
 }
 
