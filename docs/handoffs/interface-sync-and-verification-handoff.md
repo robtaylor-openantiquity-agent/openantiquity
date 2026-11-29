@@ -59,7 +59,7 @@ The run is one track of seven agents in one worktree. Four builders work in turn
 
 When it finishes:
 
-1. Read each agent's report in the run's journal, `journal.jsonl` under `~/.claude/projects/-Users-roberttaylor-Code-Archeology/16c19bce-cdc3-4c0a-bce7-1f10ee24f56b/subagents/workflows/wf_d7be61d7-50b/`. A report that says a suite passed proves nothing: every suite is run again in step 4.
+1. Read each agent's report in the run's journal, `journal.jsonl`. It is in this project's folder under `~/.claude/projects/`, at `16c19bce-cdc3-4c0a-bce7-1f10ee24f56b/subagents/workflows/wf_d7be61d7-50b/`. A report that says a suite passed proves nothing: every suite is run again in step 4.
 2. Gather what the builders list under `backend_needs` and `open_items`, and put what is worth doing in the plan (follow-up 3 has what is known already).
 3. Have Opus reviewers read the wave's whole diff, `git diff main...f3/sync`, for reuse, simplification, wasted work and fixes at the wrong depth. Fix what they find in the worktree.
 4. Rebase `f3/sync` onto `main`, then run every suite in the verification block with real exit statuses, and the screenshot specs for the screens that changed (`pnpm shots <spec>`, which CI doesn't run). The owner's standing approval covers rebasing a finished, reviewed track and fast-forwarding `main` when the suites pass.
