@@ -429,7 +429,7 @@ const vocab: Vocab = {
       id: "probable",
       label: "Probable",
       description:
-        "Reviewers have ruled out modern, natural and data-processing explanations, and an experienced reviewer agrees.",
+        "Reviewers have ruled out modern, natural and data-processing explanations, and an experienced reviewer or many other people can see it.",
       base_score: 70,
     },
     {
@@ -783,7 +783,15 @@ const vocab: Vocab = {
 };
 
 export const metaFixture: Meta = {
-  app: { name: "OpenAntiquity", version: "0.1.0", contribution_licence: "CC BY 4.0" },
+  app: {
+    name: "OpenAntiquity",
+    version: "0.1.0",
+    contribution_licence: "CC BY 4.0",
+    contribution_licence_url: "https://creativecommons.org/licenses/by/4.0/",
+    contact: null,
+    commit: null,
+    report_email: null,
+  },
   auth: {
     providers: [
       { id: "google", label: "Google", enabled: true },
@@ -1057,5 +1065,15 @@ export const metaFixture: Meta = {
     curve: "catmull-rom-centripetal-1",
     looked_at_max_move_m: 250,
     looked_at_min_kept: 0.75,
+  },
+  // As the backend sends it: 2 / 3 is the 0.6666666666666666 of its JSON.
+  ladder: {
+    weights: { member: 1, trusted: 1.5, expert: 3 },
+    seen: { weight: 2, observers: 2, ratio: 2 / 3 },
+    corroborated: { strands: 2, class_agreement: 2 / 3, class_people: 2, class_support: 2 },
+    probable: { check_weight: 2, check_margin: 2, seen_without_reviewer: 7 },
+    evidence: { endorsement_weight: 1, known_weight: 2 },
+    disputed: { weight: 2, ratio_low: 0.33, ratio_high: 2 / 3 },
+    ruled_out: { unseen: 3, ratio: 0.33, explanation: 3 },
   },
 };

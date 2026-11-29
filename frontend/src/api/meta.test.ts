@@ -174,6 +174,25 @@ describe("parseMeta", () => {
       (m: Breakable) => delete m.vocab.link_coverages[0].label,
       'each of "vocab.link_coverages" needs an id and a label',
     ],
+    [
+      "no address for the contribution licence",
+      (m: Breakable) => delete m.app.contribution_licence_url,
+      '"app" needs the contribution licence and where to read it',
+    ],
+    ["a contact that is neither text nor null", (m: Breakable) => delete m.app.contact, '"app.contact" is neither'],
+    ["a report address given as a number", (m: Breakable) => (m.app.report_email = 1), '"app.report_email" is neither'],
+    ["no ladder", (m: Breakable) => delete m.ladder, '"ladder" is missing'],
+    [
+      "a ladder with no weight for an archaeologist",
+      (m: Breakable) => delete m.ladder.weights.expert,
+      '"ladder.weights" needs member, trusted, expert',
+    ],
+    [
+      "a ladder whose seen rule is given as text",
+      (m: Breakable) => (m.ladder.seen.ratio = "2/3"),
+      '"ladder.seen" needs weight, observers, ratio',
+    ],
+    ["a ladder with no ruled-out rule", (m: Breakable) => delete m.ladder.ruled_out, '"ladder.ruled_out" needs'],
   ])("rejects %s", (_name, change, message) => {
     const value = _name === "not an object" ? null : broken(change as (meta: Breakable) => void);
     expect(() => parseMeta(value)).toThrow(MetaError);

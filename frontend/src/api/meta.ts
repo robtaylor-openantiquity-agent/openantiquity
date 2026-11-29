@@ -345,17 +345,20 @@ export interface Meta {
   app: {
     name: string;
     version: string;
+    /** The licence what members add is published under, by its short name, such as "CC BY 4.0". */
     contribution_licence: string;
+    /** Where that licence can be read. Checked by `parseMeta`. */
+    contribution_licence_url: string;
     /**
-     * Who to write to about OpenAntiquity: `FIELDCLUB_CONTACT` in the backend's
-     * settings, or null when it is unset. The backend always sends it; it is
-     * typed as possibly absent because older fixtures lack it.
+     * Who to write to about OpenAntiquity, an email address or a web address:
+     * `FIELDCLUB_CONTACT` in the backend's settings, or null while it is
+     * unset. Checked by `parseMeta`.
      */
-    contact?: string | null;
+    contact: string | null;
     /** The commit the running build was made from, 40 hex digits, or null when the server can't tell. */
-    commit?: string | null;
+    commit: string | null;
     /** Where a problem report may be emailed, or null, and then the report form offers no email link. */
-    report_email?: string | null;
+    report_email: string | null;
   };
   /** Every provider, in the order the sign-in sheet shows them. Offer only the enabled ones. Saving anything needs an account. */
   auth: {
@@ -392,7 +395,59 @@ export interface Meta {
    */
   terrain: TerrainFacts;
   shapes: ShapeLimits;
+  /**
+   * The confidence engine's thresholds, every one once, and what one
+   * person's agreement weighs by role, read from the engine at each request
+   * (docs/ARCHITECTURE.md, "Confidence engine"). Checked by `parseMeta`.
+   */
+  ladder: Ladder;
 }
+
+/** What one person's agreement weighs, by role. */
+export interface LadderWeights {
+  member: number;
+  trusted: number;
+  expert: number;
+}
+
+/**
+ * The numbers each rung and state is decided by. A weight is a sum of the
+ * weights of the people concerned, and a ratio is a share between 0 and 1.
+ */
+export interface Ladder {
+  weights: LadderWeights;
+  /** Seen by others: the summed weight of yeses, how many people said yes, and the share of yes. */
+  seen: { weight: number; observers: number; ratio: number };
+  /**
+   * Corroborated: how many desk strands support it, the share of the weight
+   * that names the leading class, how many people name it, and the weight
+   * that must name a class at all.
+   */
+  corroborated: { strands: number; class_agreement: number; class_people: number; class_support: number };
+  /**
+   * Probable: the weight that clears a check, how many times the weight of
+   * the matching explanation it must be, and the weight of yeses that will do
+   * without a trusted reviewer's.
+   */
+  probable: { check_weight: number; check_margin: number; seen_without_reviewer: number };
+  /** The weight of endorsement that makes evidence independent, and that makes a matching record known. */
+  evidence: { endorsement_weight: number; known_weight: number };
+  /** Disputed: the weight on each side, with the share of yes strictly between the two ratios. */
+  disputed: { weight: number; ratio_low: number; ratio_high: number };
+  /** Ruled out: the weight of noes with the share of yes at most `ratio`, or one explanation's weight. */
+  ruled_out: { unseen: number; ratio: number; explanation: number };
+}
+
+/** Each part of `ladder` and the numbers in it, for `parseMeta`. */
+const LADDER_FIELDS: Record<keyof Ladder, readonly string[]> = {
+  weights: ["member", "trusted", "expert"],
+  seen: ["weight", "observers", "ratio"],
+  corroborated: ["strands", "class_agreement", "class_people", "class_support"],
+  probable: ["check_weight", "check_margin", "seen_without_reviewer"],
+  evidence: ["endorsement_weight", "known_weight"],
+  disputed: ["weight", "ratio_low", "ratio_high"],
+  ruled_out: ["unseen", "ratio", "explanation"],
+};
 
 export interface TerrainFacts {
   fine_minzoom: number;
@@ -434,6 +489,13 @@ export function parseMeta(value: unknown): Meta {
   check(isRecord(value), "not an object");
   const { app, auth, vocab, layers, sources, notices } = value;
   check(isRecord(app) && typeof app.name === "string", '"app.name" is missing');
+  check(
+    typeof app.contribution_licence === "string" && typeof app.contribution_licence_url === "string",
+    '"app" needs the contribution licence and where to read it',
+  );
+  for (const key of ["contact", "commit", "report_email"]) {
+    check(app[key] === null || typeof app[key] === "string", `"app.${key}" is neither text nor null`);
+  }
   check(isRecord(auth) && Array.isArray(auth.providers), '"auth.providers" is missing');
   for (const provider of auth.providers as unknown[]) {
     check(
@@ -531,6 +593,17 @@ export function parseMeta(value: unknown): Meta {
       typeof shapes.curve === "string",
     '"shapes" needs every limit on a line or shape',
   );
+
+  // The guide states the ladder's numbers, so a rule it can't read stops here rather than printing a gap.
+  const { ladder } = value;
+  check(isRecord(ladder), '"ladder" is missing');
+  for (const [part, fields] of Object.entries(LADDER_FIELDS)) {
+    const rule = ladder[part];
+    check(
+      isRecord(rule) && fields.every((field) => isFiniteNumber(rule[field])),
+      `"ladder.${part}" needs ${fields.join(", ")}`,
+    );
+  }
 
   const { terrain } = value;
   check(isRecord(terrain) && isFiniteNumber(terrain.fine_minzoom), '"terrain" needs the zoom of the one-metre data');
