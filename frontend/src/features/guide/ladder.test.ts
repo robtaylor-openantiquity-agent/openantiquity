@@ -1,0 +1,110 @@
+import { describe, expect, it } from "vitest";
+import type { Meta } from "../../api/meta.js";
+import { metaFixture } from "../../test/fixtures/meta.js";
+import { ladderRules, numberWords, shareWords, stateRules, weightWords } from "./ladder.js";
+
+function withLadder(change: (ladder: Meta["ladder"]) => void): Meta {
+  const meta = structuredClone(metaFixture);
+  change(meta.ladder);
+  return meta;
+}
+
+const ruleFor = (meta: Meta, id: string) => ladderRules(meta).find((rule) => rule.id === id)?.words;
+const stateFor = (meta: Meta, id: string) => stateRules(meta).find((rule) => rule.id === id);
+
+describe("numbers in words", () => {
+  it("writes a weight as a short number", () => {
+    expect(numberWords(2)).toBe("2");
+    expect(numberWords(1.5)).toBe("1.5");
+    expect(numberWords(7)).toBe("7");
+  });
+
+  it("writes a share as a fraction when it is one, and as a percentage when it isn't", () => {
+    expect(shareWords(2 / 3)).toBe("2 in 3");
+    expect(shareWords(0.5)).toBe("1 in 2");
+    expect(shareWords(0.75)).toBe("3 in 4");
+    // 0.33 is not a third: a share of exactly a third is above it, so it is never called one.
+    expect(shareWords(0.33)).toBe("33%");
+    expect(shareWords(0.125)).toBe("1 in 8");
+    expect(shareWords(0.155)).toBe("15.5%");
+  });
+
+  it("says what each kind of person counts for, from /meta", () => {
+    expect(weightWords(metaFixture)).toBe(
+      "A member's answer counts for 1, a trusted member's for 1.5 and an archaeologist's for 3.",
+    );
+    const heavier = withLadder((ladder) => {
+      ladder.weights.trusted = 2;
+      ladder.weights.expert = 4;
+    });
+    expect(weightWords(heavier)).toBe(
+      "A member's answer counts for 1, a trusted member's for 2 and an archaeologist's for 4.",
+    );
+  });
+});
+
+describe("what each step needs", () => {
+  it("states the real thresholds for each step", () => {
+    expect(ruleFor(metaFixture, "seen")).toBe(
+      "Yes answers from other people add up to 2 or more, from at least 2 people, and are at least 2 in 3 of the weight of every answer.",
+    );
+    expect(ruleFor(metaFixture, "corroborated")).toBe(
+      "Seen by others, and at least 2 kinds of evidence at the desk support it, each added by someone other than the finder or endorsed by someone whose answer counts for at least 1. Answers naming what it is add up to 2 or more, and at least 2 in 3 of that weight, from at least 2 people, names the same thing.",
+    );
+    expect(ruleFor(metaFixture, "probable")).toBe(
+      "Corroborated, and each check is cleared: “Could it be modern?”, “Could it be natural?” and “Could it be a fault in the data?”. A check is cleared when the people who can see it and say no to it add up to 2 or more, and to more than 2 times those who give that explanation. It also needs a yes from a trusted member or an archaeologist, or yes answers adding up to 7.",
+    );
+    expect(ruleFor(metaFixture, "ground_checked")).toBe(
+      "A visit or survey that supports it, endorsed by someone else whose answer counts for at least 1, or added by a trusted member or an archaeologist. It needn't have climbed the steps below.",
+    );
+    expect(ruleFor(metaFixture, "spotted")).toBeUndefined();
+  });
+
+  it("follows the numbers /meta gives, never its own", () => {
+    const stricter = withLadder((ladder) => {
+      ladder.seen = { weight: 3, observers: 3, ratio: 0.75 };
+      ladder.corroborated.strands = 3;
+      ladder.probable.seen_without_reviewer = 9;
+    });
+    expect(ruleFor(stricter, "seen")).toBe(
+      "Yes answers from other people add up to 3 or more, from at least 3 people, and are at least 3 in 4 of the weight of every answer.",
+    );
+    expect(ruleFor(stricter, "corroborated")).toMatch(/at least 3 kinds of evidence/);
+    expect(ruleFor(stricter, "probable")).toMatch(/adding up to 9\.$/);
+  });
+
+  it("names each step and state by /meta's label, and passes over one it has no words for", () => {
+    const meta = structuredClone(metaFixture);
+    meta.vocab.tiers.push({
+      id: "scheduled",
+      label: "Scheduled",
+      description: "Now protected by law.",
+      base_score: 100,
+    });
+    expect(ladderRules(meta).map((rule) => rule.id)).toEqual(["seen", "corroborated", "probable", "ground_checked"]);
+    meta.vocab.tiers = meta.vocab.tiers.map((tier) => (tier.id === "seen" ? { ...tier, label: "Seen" } : tier));
+    expect(ruleFor(meta, "corroborated")).toMatch(/^Seen, and at least 2/);
+    // A step /meta no longer lists has no rule shown.
+    meta.vocab.tiers = meta.vocab.tiers.filter((tier) => tier.id !== "probable");
+    expect(ruleFor(meta, "probable")).toBeUndefined();
+  });
+
+  it("says how a finding leaves the ladder or matches a record, in /meta's numbers", () => {
+    expect(stateFor(metaFixture, "known")).toEqual({
+      id: "known",
+      label: "Matches a known record",
+      words:
+        "The link to the record adds up to 2 or more, counting whoever linked it and everyone who endorsed the link.",
+    });
+    expect(stateFor(metaFixture, "disputed")?.words).toBe(
+      "Yes and no answers each add up to 2 or more, and yes is more than 33% and less than 2 in 3 of the weight. Evidence pointing both ways disputes it too.",
+    );
+    expect(stateFor(metaFixture, "ruled_out")?.words).toBe(
+      "No answers add up to 3 or more and yes is at most 33% of the weight, or one explanation adds up to 3 or more and to more than the yes answers.",
+    );
+    expect(stateFor(metaFixture, "ruled_out")?.label).toBe("Explained");
+    const meta = structuredClone(metaFixture);
+    meta.vocab.states = meta.vocab.states.filter((state) => state.id !== "disputed");
+    expect(stateRules(meta).map((rule) => rule.id)).toEqual(["known", "ruled_out"]);
+  });
+});

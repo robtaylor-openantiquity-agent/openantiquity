@@ -175,6 +175,11 @@
   gap: 4px;
 }
 
+.fc-guide__rule {
+  color: var(--text-muted);
+  font-size: 14px;
+}
+
 .fc-guide__dos {
   display: grid;
   grid-template-columns: 1fr;

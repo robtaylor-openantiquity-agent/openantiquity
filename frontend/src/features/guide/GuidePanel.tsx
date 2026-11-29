@@ -10,6 +10,7 @@ import { takesUnder18s } from "../about/facts.js";
 import { useDocumentTitle } from "../placeholders.js";
 import { PanelFrame } from "../shell/PanelFrame.js";
 import { usePanelEnvironment } from "../shell/panelContext.js";
+import { ladderRules, stateRules, weightWords } from "./ladder.js";
 import { nationName } from "./nations.js";
 import {
   type Example,
@@ -243,30 +244,46 @@ function Lookalikes({ meta }: { meta: Meta }) {
 
 function Ladder({ meta }: { meta: Meta }) {
   const ruledOut = meta.vocab.states.find((state) => state.id === "ruled_out");
+  const rules = new Map(ladderRules(meta).map((rule) => [rule.id, rule.words]));
+  const states = stateRules(meta);
   return (
     <>
       <p>
         Every finding sits on a ladder of named steps. Each step has a rule anyone can read, and the finding's page says
         what's missing for the next one.
       </p>
-      <ol className="fc-guide__ladder">
-        {meta.vocab.tiers.map((tier) => (
-          <li key={tier.id}>
-            <TierBadge tier={tier} size="sm" />
-            <span>{tier.description}</span>
-          </li>
-        ))}
-      </ol>
       <p>
-        Two rules keep the ladder honest. Agreement is weighted, so a trusted regular or a recognised archaeologist
-        counts for more than one member. And the evidence has to be independent: a finder can't corroborate their own
-        finding by attaching five screenshots.
+        Agreement is weighted. {weightWords(meta)} So where a rule says answers “add up to” a number, it means their
+        weights added together. And the evidence has to be independent: a finder can't corroborate their own finding by
+        attaching five screenshots.
       </p>
+      <ol className="fc-guide__ladder" aria-label="The steps">
+        {meta.vocab.tiers.map((tier) => {
+          const rule = rules.get(tier.id);
+          return (
+            <li key={tier.id}>
+              <TierBadge tier={tier} size="sm" />
+              <span>{tier.description}</span>
+              {rule ? <span className="fc-guide__rule">{rule}</span> : null}
+            </li>
+          );
+        })}
+      </ol>
       <p>
         A finding can also leave the ladder. If most people can't see it, or agree it's a modern drain, a golf bunker or
         a processing stripe, it's marked {ruledOut ? <strong>{ruledOut.label.toLowerCase()}</strong> : "as explained"},
         with the reason. That's a useful result. It stays on the map so the next person doesn't mark the same thing.
       </p>
+      {states.length > 0 ? (
+        <ul className="fc-guide__ladder" aria-label="Off the ladder">
+          {states.map((state) => (
+            <li key={state.id}>
+              <strong>{state.label}</strong>
+              <span className="fc-guide__rule">{state.words}</span>
+            </li>
+          ))}
+        </ul>
+      ) : null}
       <p>
         Each step a finding still needs is offered to everyone else as a small task, in{" "}
         <Link to="/review">Second look</Link> and <Link to="/help">Help wanted</Link>.

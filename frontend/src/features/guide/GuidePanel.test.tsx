@@ -2,9 +2,10 @@ import { screen, waitFor, within } from "@testing-library/react";
 import { userEvent } from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { useMapStore } from "../../map/store.js";
+import { routeApi } from "../../test/apiRoutes.js";
 import { useFakeEventSource } from "../../test/fakeEventSource.js";
 import { metaFixture } from "../../test/fixtures/meta.js";
-import { mapReady, renderShell, setUpShellTests, usePhoneLayout } from "../../test/shellHarness.js";
+import { json, mapReady, renderShell, setUpShellTests, usePhoneLayout } from "../../test/shellHarness.js";
 import { useToastStore } from "../../ui/toastStore.js";
 import { PAIRS } from "./places.js";
 
@@ -13,7 +14,7 @@ vi.mock("maplibre-gl", async () => {
   return { Map: fake.FakeMap };
 });
 
-setUpShellTests();
+const harness = setUpShellTests();
 
 beforeEach(() => {
   useFakeEventSource();
@@ -87,10 +88,35 @@ describe("the guide", () => {
     await waitFor(() => expect(useMapStore.getState().mainView).toBe("raking"));
   });
 
-  it("writes no weights into the ladder, since /meta doesn't send them", async () => {
+  it("states the ladder's weights and thresholds from /meta beside each step", async () => {
     const panel = await openGuide();
-    expect(panel.getByText(/counts for more than one member/)).toBeInTheDocument();
-    expect(panel.queryByText(/one and a half|counts for three/)).toBeNull();
+    const ladder = within(panel.getByRole("region", { name: "How a finding climbs" }));
+    expect(
+      ladder.getByText(/A member's answer counts for 1, a trusted member's for 1\.5 and an archaeologist's for 3\./),
+    ).toBeInTheDocument();
+    const steps = within(ladder.getByRole("list", { name: "The steps" })).getAllByRole("listitem");
+    expect(steps.map((step) => step.querySelector(".fc-tier-badge")?.textContent)).toEqual(
+      metaFixture.vocab.tiers.map((tier) => tier.label),
+    );
+    const seen = within(steps[1] as HTMLElement);
+    expect(seen.getByText(/add up to 2 or more, from at least 2 people, and are at least 2 in 3/)).toBeInTheDocument();
+    expect(within(steps[3] as HTMLElement).getByText(/yes answers adding up to 7\./)).toBeInTheDocument();
+    const states = within(ladder.getByRole("list", { name: "Off the ladder" }));
+    expect(states.getByText("Explained")).toBeInTheDocument();
+    expect(states.getByText(/No answers add up to 3 or more and yes is at most 33%/)).toBeInTheDocument();
+    expect(states.getByText("Matches a known record")).toBeInTheDocument();
+  });
+
+  it("follows the numbers /meta sends, not its own", async () => {
+    const meta = structuredClone(metaFixture);
+    meta.ladder.weights.expert = 4;
+    meta.ladder.seen.observers = 3;
+    routeApi(harness.fetchMock(), { "GET /meta": () => json(meta) });
+    renderShell("/guide");
+    await mapReady();
+    const panel = within(await screen.findByRole("complementary", { name: "Guide" }));
+    expect(panel.getByText(/an archaeologist's for 4\./)).toBeInTheDocument();
+    expect(panel.getByText(/from at least 3 people/)).toBeInTheDocument();
   });
 
   it("explains the ladder in /meta's words, and the rules on the ground for each nation", async () => {
