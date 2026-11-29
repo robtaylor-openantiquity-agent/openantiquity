@@ -41,6 +41,19 @@ describe("what happened, in a sentence", () => {
     );
   });
 
+  it("says a step went to a step /meta doesn't list, without saying which way, as the timeline does", () => {
+    expect(
+      said({ kind: "tier_changed", details: { tier_from: "seen", tier_to: "from_a_later_server" } as never }),
+    ).toBe("Enclosure in SU 10 69 moved to from a later server.");
+    expect(
+      said({
+        kind: "tier_changed",
+        actor: ada,
+        details: { tier_from: "from_a_later_server", tier_to: "seen" } as never,
+      }),
+    ).toBe("Enclosure in SU 10 69 moved to Seen by others, after a change by Ada Lovelace.");
+  });
+
   it("reads a step the same whether the server names the item behind it or not", () => {
     const step = { tier_from: "seen", tier_to: "corroborated" } as const;
     const withItem = said({ kind: "tier_changed", actor: ada, details: { ...step, evidence_id: 41 } });

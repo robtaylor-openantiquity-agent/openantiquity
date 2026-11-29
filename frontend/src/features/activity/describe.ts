@@ -10,6 +10,7 @@
 
 import type { Meta } from "../../api/meta.js";
 import { labelOf, lowerFirst } from "../finding/describe.js";
+import { stepDirection } from "../finding/timeline/followUps.js";
 import type { ActivityDetails, ActivityFinding, ActivityKind, PublicUser } from "./api.js";
 
 /** The facts a sentence is made from, which a feed item and a notification both carry. */
@@ -43,13 +44,12 @@ function tierSentence(meta: Meta, event: EventFacts): Part[] {
   const subject = findingPart(event);
   const { tier_from: from, tier_to: to } = event.details;
   if (!to) return [subject, " changed step"];
-  const order = meta.vocab.tiers.map((tier) => tier.id);
-  const up = from ? order.indexOf(to) > order.indexOf(from) : true;
   const label = labelOf(meta.vocab.tiers, to);
-  if (!event.actor) return [subject, up ? ` moved up to ${label}` : ` went back to ${label}`];
-  return up
-    ? [subject, ` moved up to ${label}, with help from `, person(event.actor)]
-    : [subject, ` went back to ${label}, after a change by `, person(event.actor)];
+  const direction = stepDirection(meta, from, to);
+  const moved = { up: ` moved up to ${label}`, down: ` went back to ${label}`, to: ` moved to ${label}` }[direction];
+  if (!event.actor) return [subject, moved];
+  const by = direction === "up" ? ", with help from " : ", after a change by ";
+  return [subject, `${moved}${by}`, person(event.actor)];
 }
 
 /** Why a finding was explained, in a few words, or null when the server gave no reason this build knows. */

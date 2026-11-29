@@ -51,15 +51,25 @@ export interface LadderStep {
   evidenceId: number | null;
 }
 
+/**
+ * Which way a step on the ladder went: up or down, or `to` when this build
+ * can't place one of the two tiers on the ladder, as with a tier a later
+ * server added, or when the step names no tier it came from.
+ */
+export function stepDirection(meta: Meta, from: string | null | undefined, to: string): LadderStep["direction"] {
+  const order = meta.vocab.tiers.map((tier) => tier.id);
+  const [before, after] = [from ? order.indexOf(from) : -1, order.indexOf(to)];
+  if (before === -1 || after === -1) return "to";
+  return after > before ? "up" : "down";
+}
+
 /** The finding's steps on the ladder, oldest first, from its `tier_changed` events. */
 export function ladderSteps(meta: Meta, events: readonly ActivityEvent[]): LadderStep[] {
-  const order = meta.vocab.tiers.map((tier) => tier.id);
   const steps: LadderStep[] = [];
   for (const event of [...events].sort((a, b) => a.id - b.id)) {
     const { tier_from: from, tier_to: to, evidence_id: evidenceId } = event.details;
     if (event.kind !== "tier_changed" || !from || !to) continue;
-    const [before, after] = [order.indexOf(from), order.indexOf(to)];
-    const direction = before === -1 || after === -1 ? "to" : after > before ? "up" : "down";
+    const direction = stepDirection(meta, from, to);
     steps.push({ id: event.id, at: event.created_at, to, direction, evidenceId: evidenceId ?? null });
   }
   return steps;
