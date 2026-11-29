@@ -3,8 +3,7 @@ import { Crosshair, ExternalLink, Globe, Unplug } from "lucide-react";
 import { type ReactNode, useEffect } from "react";
 import { useLocation, useNavigate, useSearchParams } from "react-router";
 import { isTransient } from "../../api/client.js";
-import type { LinkVerifiedTerm, Vocab } from "../../api/meta.js";
-import { useMeta } from "../../api/useMeta.js";
+import type { LinkVerifiedTerm, Meta, Vocab } from "../../api/meta.js";
 import { safeHref } from "../../map/attribution.js";
 import { coordinateText } from "../../map/StatusBar.js";
 import { useMapStore } from "../../map/store.js";
@@ -121,12 +120,12 @@ function LinkItem({ link, vocab }: { link: ContextLink; vocab: Vocab }) {
  * can't show inside OpenAntiquity, each opening in a new tab. Without a spot in
  * the address it uses the middle of the map.
  */
-export function OpenElsewherePanel() {
+export function OpenElsewherePanel({ meta }: { meta: Meta }) {
   const [params] = useSearchParams();
   const { pathname } = useLocation();
   const navigate = useNavigate();
   const camera = useMapStore((state) => state.camera);
-  const vocab = useMeta().data?.vocab;
+  const { vocab } = meta;
   useDocumentTitle("Open elsewhere");
 
   const given = readPoint(params);
@@ -155,13 +154,11 @@ export function OpenElsewherePanel() {
     return () => useRecordSelection.getState().setShape(null);
   }, [ringed]);
 
-  const groups = query.data && vocab ? groupLinks(query.data.items, vocab) : [];
-  const notes = vocab
-    ? verifiedNotes(
-        groups.flatMap((group) => group.links),
-        vocab,
-      )
-    : [];
+  const groups = query.data ? groupLinks(query.data.items, vocab) : [];
+  const notes = verifiedNotes(
+    groups.flatMap((group) => group.links),
+    vocab,
+  );
   let body: ReactNode;
   if (query.isError) {
     body = (
@@ -178,7 +175,7 @@ export function OpenElsewherePanel() {
         <p>{query.error.message}</p>
       </EmptyState>
     );
-  } else if (!query.data || !vocab) {
+  } else if (!query.data) {
     body = (
       <div role="status">
         <span className="fc-visually-hidden">Loading the links</span>

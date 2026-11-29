@@ -393,7 +393,7 @@ function ReadyShell({ meta }: { meta: Meta }) {
             <Route path={EMAIL_LINK_PATH} element={<EmailLinkPage />} />
             <Route path="/r/:id" element={<RecordPage />} />
             <Route path={RECORD_SEARCH_PATH} element={<RecordSearchPanel />} />
-            <Route path={ELSEWHERE_PATH} element={<OpenElsewherePanel />} />
+            <Route path={ELSEWHERE_PATH} element={<OpenElsewherePanel meta={meta} />} />
             <Route path={PROFILE_PATH} element={<ProfilePanel />} />
             <Route path={RECENT_MENTIONS_PATH} element={<RecentMentionsPanel meta={meta} />} />
             <Route path={INVESTIGATIONS_PATH} element={<InvestigationsPanel />} />
