@@ -66,7 +66,7 @@ function StepEntry({ meta, step, item }: { meta: Meta; step: LadderStep; item: E
       <Moved meta={meta} step={step} onEntry={false} />
       {item ? (
         <p className="fc-timeline__who">
-          When the {lowerFirst(labelOf(meta.vocab.evidence_kinds, item.kind))} in the evidence was added.
+          This followed the {lowerFirst(labelOf(meta.vocab.evidence_kinds, item.kind))} added under Evidence.
         </p>
       ) : null}
     </li>

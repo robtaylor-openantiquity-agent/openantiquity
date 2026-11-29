@@ -117,12 +117,7 @@ test("the about page credits every source, grouped and searchable", async ({ pag
 });
 
 test("each notice is marked as a draft and reached by keyboard from the about page", async ({ page }) => {
-  for (const title of [
-    "Contributor terms",
-    "Privacy notice",
-    "Reporting something",
-    "Asking for something to be taken down",
-  ]) {
+  for (const title of ["Contributor terms", "Privacy notice", "Reporting something", "Taking something down"]) {
     await openMap(page, "/about");
     const panel = page.getByRole("complementary", { name: "About OpenAntiquity" });
     await expect(panel).toBeVisible();

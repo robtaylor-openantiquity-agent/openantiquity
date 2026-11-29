@@ -137,6 +137,9 @@ test("open elsewhere", async ({ page }) => {
   await settle(page);
   await page.getByRole("heading", { name: "Old maps" }).waitFor();
   await shoot(page, "14-elsewhere");
+  // The notes on what each tag means come after the links.
+  await page.getByRole("list", { name: "What the tags mean" }).scrollIntoViewIfNeeded();
+  await shoot(page, "14-elsewhere-notes");
 });
 
 test("live sources, on and failed", async ({ page }) => {

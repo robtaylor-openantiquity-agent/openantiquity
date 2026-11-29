@@ -238,7 +238,7 @@ describe("the notices", () => {
   it.each([
     ["/about/privacy", "Privacy notice"],
     ["/about/reporting", "Reporting something"],
-    ["/about/takedown", "Asking for something to be taken down"],
+    ["/about/takedown", "Taking something down"],
   ])(
     "in %s, with no contact address, says to use the report form or GitHub, and promises nothing",
     async (path, title) => {
@@ -260,7 +260,7 @@ describe("the notices", () => {
   it.each([
     ["/about/privacy", "Privacy notice"],
     ["/about/reporting", "Reporting something"],
-    ["/about/takedown", "Asking for something to be taken down"],
+    ["/about/takedown", "Taking something down"],
   ])("in %s, with a contact address, says to write to it", async (path, title) => {
     serve({ ...metaFixture, app: { ...metaFixture.app, contact: "hello@fieldclub.example" } });
     const panel = await openPanel(path, title);
@@ -291,7 +291,7 @@ describe("the notices", () => {
 
   it("explains how anyone asks for something to be taken down, and links the other notices", async () => {
     serve();
-    const panel = await openPanel("/about/takedown", "Asking for something to be taken down");
+    const panel = await openPanel("/about/takedown", "Taking something down");
     expect(panel.getByText(/within 48 hours of the report/)).toBeInTheDocument();
     // Whoever added a mention can remove it from the finding's page, as they can a comment or evidence.
     expect(

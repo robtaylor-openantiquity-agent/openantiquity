@@ -99,7 +99,9 @@ describe("the guide", () => {
       metaFixture.vocab.tiers.map((tier) => tier.label),
     );
     const seen = within(steps[1] as HTMLElement);
-    expect(seen.getByText(/add up to 2 or more, from at least 2 people, and are at least 2 in 3/)).toBeInTheDocument();
+    expect(
+      seen.getByText(/add up to 2 or more, from at least two people, and are at least 2 in 3/),
+    ).toBeInTheDocument();
     expect(within(steps[3] as HTMLElement).getByText(/yes answers adding up to 7\./)).toBeInTheDocument();
     const states = within(ladder.getByRole("list", { name: "Off the ladder" }));
     expect(states.getByText("Explained")).toBeInTheDocument();
@@ -116,7 +118,7 @@ describe("the guide", () => {
     await mapReady();
     const panel = within(await screen.findByRole("complementary", { name: "Guide" }));
     expect(panel.getByText(/an archaeologist's for 4\./)).toBeInTheDocument();
-    expect(panel.getByText(/from at least 3 people/)).toBeInTheDocument();
+    expect(panel.getByText(/from at least three people/)).toBeInTheDocument();
   });
 
   it("explains the ladder in /meta's words, and the rules on the ground for each nation", async () => {

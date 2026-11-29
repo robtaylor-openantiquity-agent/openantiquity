@@ -500,7 +500,7 @@ export const NOTICES: readonly NoticeEntry[] = [
   },
   {
     id: "takedown",
-    title: "Asking for something to be taken down",
+    title: "Taking something down",
     summary: "For anyone, with an account or without.",
     Body: Takedown,
   },

@@ -50,9 +50,9 @@ test.describe("on a computer", () => {
   });
 
   for (const [status, why] of [
-    ["not_mirrored", "The one-metre LIDAR here exists, but isn't in our copy of it yet."],
-    ["preparing", "The one-metre LIDAR here is being added to our copy now."],
-    ["failed", "The one-metre LIDAR here couldn't be read lately."],
+    ["not_mirrored", "The one-metre LIDAR here exists, but this site hasn't fetched it yet."],
+    ["preparing", "The one-metre LIDAR here is being fetched now."],
+    ["failed", "The one-metre LIDAR here couldn't be read the last time it was tried."],
     ["none", "There is no one-metre LIDAR here at all."],
   ] as const) {
     test(`shows a height that isn't from the one-metre LIDAR as approximate, and why, when it is ${status}`, async ({

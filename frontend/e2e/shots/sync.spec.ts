@@ -12,13 +12,16 @@ import { isPhone, openMap } from "../support/app.js";
 import { withMetaApp } from "../support/meta.js";
 import { fakeModeration } from "../support/moderation.js";
 import { stubNetwork } from "../support/network.js";
+import { answerCompositeTiles, drawCompositeHere } from "../support/terrain.js";
 
 /**
  * Screenshots, at desktop and phone width, of what the interface reads from
  * the API for moderation and the about pages: the member lookup for a
  * member, a banned person, a deleted account, a moderator out of reach and
  * each refusal; the about page and a notice with a contact address and
- * without one; and the guide's ladder with its numbers. They assert nothing.
+ * without one; the guide's ladder with its numbers; and the map when the
+ * server can't fetch the terrain in view, before and after a move. They
+ * assert nothing.
  */
 
 const OUT = process.env.FIELDCLUB_SHOTS_DIR ?? "test-results/shots";
@@ -102,7 +105,7 @@ test("the about page and a notice, without a contact address", async ({ page }) 
   await about.getByRole("region", { name: "Where the data comes from" }).scrollIntoViewIfNeeded();
   await shoot(page, "about-licence");
   await openMap(page, "/about/takedown");
-  await page.getByRole("complementary", { name: "Asking for something to be taken down" }).waitFor();
+  await page.getByRole("complementary", { name: "Taking something down" }).waitFor();
   await fullSheet(page);
   await page.getByRole("heading", { name: "Asking us to take something down" }).scrollIntoViewIfNeeded();
   await shoot(page, "notice-no-contact");
@@ -129,4 +132,19 @@ test("the guide's ladder", async ({ page }) => {
   await shoot(page, "ladder-steps");
   await guide.getByRole("list", { name: "Off the ladder" }).scrollIntoViewIfNeeded();
   await shoot(page, "ladder-states");
+});
+
+test("terrain the server can't fetch", async ({ page }) => {
+  await drawCompositeHere(page);
+  await answerCompositeTiles(page, () => ({ status: 503, code: "elevation_credentials_missing", retryAfter: 20 }));
+  await openMap(page, "/?panel=none#m=16/51.4286/-1.851/0/0&v=composite");
+  await page.getByTestId("coverage-notice").waitFor();
+  // Past the map's own second attempt at a failing layer, which these tiles no longer get.
+  await page.waitForTimeout(6000);
+  await shoot(page, "terrain-unfetchable");
+  await page.locator(".fc-map__pane--main canvas").focus();
+  await page.keyboard.press("ArrowRight");
+  await page.keyboard.press("ArrowRight");
+  await page.waitForTimeout(3000);
+  await shoot(page, "terrain-unfetchable-moved");
 });

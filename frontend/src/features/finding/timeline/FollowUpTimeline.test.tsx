@@ -172,7 +172,7 @@ describe("the follow-up timeline", () => {
     const step = await section.findByText(/^It moved up to/);
     expect(step).toHaveTextContent("Corroborated");
     expect(
-      within(step.closest("li") as HTMLElement).getByText("When the old map in the evidence was added."),
+      within(step.closest("li") as HTMLElement).getByText("This followed the old map added under Evidence."),
     ).toBeVisible();
   });
 

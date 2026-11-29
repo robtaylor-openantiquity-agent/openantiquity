@@ -1,7 +1,16 @@
 import { describe, expect, it } from "vitest";
 import type { Meta } from "../../api/meta.js";
 import { metaFixture } from "../../test/fixtures/meta.js";
-import { ladderRules, numberWords, shareWords, stateRules, weightWords } from "./ladder.js";
+import {
+  countWords,
+  ladderRules,
+  numberWords,
+  shareRangeWords,
+  shareWords,
+  stateRules,
+  timesWords,
+  weightWords,
+} from "./ladder.js";
 
 function withLadder(change: (ladder: Meta["ladder"]) => void): Meta {
   const meta = structuredClone(metaFixture);
@@ -29,6 +38,24 @@ describe("numbers in words", () => {
     expect(shareWords(0.155)).toBe("15.5%");
   });
 
+  it("writes a count under ten in words", () => {
+    expect(countWords(2)).toBe("two");
+    expect(countWords(9)).toBe("nine");
+    expect(countWords(10)).toBe("10");
+    expect(countWords(2.5)).toBe("2.5");
+  });
+
+  it("writes two shares in one sentence alike, as fractions only when both are", () => {
+    expect(shareRangeWords(1 / 3, 2 / 3)).toEqual(["1 in 3", "2 in 3"]);
+    expect(shareRangeWords(0.33, 2 / 3)).toEqual(["33%", "67%"]);
+  });
+
+  it("writes a margin of two as twice", () => {
+    expect(timesWords(2)).toBe("twice");
+    expect(timesWords(3)).toBe("3 times");
+    expect(timesWords(1.5)).toBe("1.5 times");
+  });
+
   it("says what each kind of person counts for, from /meta", () => {
     expect(weightWords(metaFixture)).toBe(
       "A member's answer counts for 1, a trusted member's for 1.5 and an archaeologist's for 3.",
@@ -46,13 +73,13 @@ describe("numbers in words", () => {
 describe("what each step needs", () => {
   it("states the real thresholds for each step", () => {
     expect(ruleFor(metaFixture, "seen")).toBe(
-      "Yes answers from other people add up to 2 or more, from at least 2 people, and are at least 2 in 3 of the weight of every answer.",
+      "Yes answers from other people add up to 2 or more, from at least two people, and are at least 2 in 3 of the weight of every answer.",
     );
     expect(ruleFor(metaFixture, "corroborated")).toBe(
-      "Seen by others, and at least 2 kinds of evidence at the desk support it, each added by someone other than the finder or endorsed by someone whose answer counts for at least 1. Answers naming what it is add up to 2 or more, and at least 2 in 3 of that weight, from at least 2 people, names the same thing.",
+      "Seen by others, and at least two kinds of evidence at the desk support it, each added by someone other than the finder or endorsed by someone whose answer counts for at least 1. Answers naming what it is add up to 2 or more, and at least 2 in 3 of that weight, from at least two people, names the same thing.",
     );
     expect(ruleFor(metaFixture, "probable")).toBe(
-      "Corroborated, and each check is cleared: “Could it be modern?”, “Could it be natural?” and “Could it be a fault in the data?”. A check is cleared when the people who can see it and say no to it add up to 2 or more, and to more than 2 times those who give that explanation. It also needs a yes from a trusted member or an archaeologist, or yes answers adding up to 7.",
+      "Corroborated, and each check is cleared: “Could it be modern?”, “Could it be natural?” and “Could it be a fault in the data?”. A check is cleared when the answers of people who can see the feature and say no to its question add up to 2 or more, and to more than twice the weight of those who explain the feature that way. It also needs a yes from a trusted member or an archaeologist, or yes answers adding up to 7.",
     );
     expect(ruleFor(metaFixture, "ground_checked")).toBe(
       "A visit or survey that supports it, endorsed by someone else whose answer counts for at least 1, or added by a trusted member or an archaeologist. It needn't have climbed the steps below.",
@@ -67,9 +94,9 @@ describe("what each step needs", () => {
       ladder.probable.seen_without_reviewer = 9;
     });
     expect(ruleFor(stricter, "seen")).toBe(
-      "Yes answers from other people add up to 3 or more, from at least 3 people, and are at least 3 in 4 of the weight of every answer.",
+      "Yes answers from other people add up to 3 or more, from at least three people, and are at least 3 in 4 of the weight of every answer.",
     );
-    expect(ruleFor(stricter, "corroborated")).toMatch(/at least 3 kinds of evidence/);
+    expect(ruleFor(stricter, "corroborated")).toMatch(/at least three kinds of evidence/);
     expect(ruleFor(stricter, "probable")).toMatch(/adding up to 9\.$/);
   });
 
@@ -83,7 +110,7 @@ describe("what each step needs", () => {
     });
     expect(ladderRules(meta).map((rule) => rule.id)).toEqual(["seen", "corroborated", "probable", "ground_checked"]);
     meta.vocab.tiers = meta.vocab.tiers.map((tier) => (tier.id === "seen" ? { ...tier, label: "Seen" } : tier));
-    expect(ruleFor(meta, "corroborated")).toMatch(/^Seen, and at least 2/);
+    expect(ruleFor(meta, "corroborated")).toMatch(/^Seen, and at least two/);
     // A step /meta no longer lists has no rule shown.
     meta.vocab.tiers = meta.vocab.tiers.filter((tier) => tier.id !== "probable");
     expect(ruleFor(meta, "probable")).toBeUndefined();
@@ -97,7 +124,7 @@ describe("what each step needs", () => {
         "The link to the record adds up to 2 or more, counting whoever linked it and everyone who endorsed the link.",
     });
     expect(stateFor(metaFixture, "disputed")?.words).toBe(
-      "Yes and no answers each add up to 2 or more, and yes is more than 33% and less than 2 in 3 of the weight. Evidence pointing both ways disputes it too.",
+      "Yes and no answers each add up to 2 or more, and yes is more than 33% and less than 67% of the weight. Evidence pointing both ways disputes it too.",
     );
     expect(stateFor(metaFixture, "ruled_out")?.words).toBe(
       "No answers add up to 3 or more and yes is at most 33% of the weight, or one explanation adds up to 3 or more and to more than the yes answers.",

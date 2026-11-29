@@ -37,8 +37,8 @@ test("with a contact address, the about page and the notices give it", async ({ 
     "mailto:hello@openantiquity.example",
   );
   await expect(about.getByText("open an issue on GitHub")).toHaveCount(0);
-  await about.getByRole("link", { name: /Asking for something to be taken down/ }).click();
-  const notice = panel(page, "Asking for something to be taken down");
+  await about.getByRole("link", { name: /Taking something down/ }).click();
+  const notice = panel(page, "Taking something down");
   await expect(notice).toContainText("shouldn't be public, write to hello@openantiquity.example, whether or not");
   await expect(notice.getByText("An issue on GitHub is public")).toHaveCount(0);
 });
@@ -47,7 +47,7 @@ test("with no contact address, a notice points to the report form and GitHub, an
   page,
 }) => {
   await openMap(page, "/about/takedown");
-  const notice = panel(page, "Asking for something to be taken down");
+  const notice = panel(page, "Taking something down");
   await expect(notice).toContainText("shouldn't be public, use “Report a problem” on the about page, or open an issue");
   await expect(notice.getByRole("link", { name: "about page" }).first()).toHaveAttribute("href", "/about");
   await expect(notice.getByRole("link", { name: "open an issue on GitHub" }).first()).toHaveAttribute("href", ISSUES);
@@ -83,7 +83,7 @@ test("the guide states the ladder's weights and thresholds from /meta", async ({
   );
   const steps = ladder.getByRole("list", { name: "The steps" }).getByRole("listitem");
   await expect(steps).toHaveCount(metaFixture.vocab.tiers.length);
-  await expect(steps.nth(1)).toContainText("add up to 2 or more, from at least 2 people, and are at least 2 in 3");
+  await expect(steps.nth(1)).toContainText("add up to 2 or more, from at least two people, and are at least 2 in 3");
   await expect(ladder.getByRole("list", { name: "Off the ladder" })).toContainText(
     "No answers add up to 3 or more and yes is at most 33% of the weight",
   );

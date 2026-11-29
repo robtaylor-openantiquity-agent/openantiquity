@@ -98,12 +98,15 @@ describe("the height in the status bar", () => {
       ),
     );
     expect(screen.getByTestId("status-height")).toHaveTextContent(heightText(null));
+    expect(screen.getByText("No height under the pointer. There is no one-metre LIDAR here at all.")).toHaveClass(
+      "fc-visually-hidden",
+    );
   });
 
   it.each([
-    ["not_mirrored", "The one-metre LIDAR here exists, but isn't in our copy of it yet."],
-    ["preparing", "The one-metre LIDAR here is being added to our copy now."],
-    ["failed", "The one-metre LIDAR here couldn't be read lately."],
+    ["not_mirrored", "The one-metre LIDAR here exists, but this site hasn't fetched it yet."],
+    ["preparing", "The one-metre LIDAR here is being fetched now."],
+    ["failed", "The one-metre LIDAR here couldn't be read the last time it was tried."],
     ["none", "There is no one-metre LIDAR here at all."],
   ])("shows a height that isn't from the one-metre LIDAR as approximate, when it is %s", async (status, why) => {
     harness.answer("/geo/point", () =>
@@ -114,10 +117,11 @@ describe("the height in the status bar", () => {
     act(() => map.fire("mousemove", { lngLat: { lng: -1.8262771, lat: 51.1788152 } }));
     await rest();
     await waitFor(() => expect(screen.getByTestId("status-height")).toHaveTextContent("≈161 m"));
-    expect(screen.getByTestId("status-height")).toHaveAttribute(
-      "title",
-      `Approximate ground height under the pointer, from the coarser national overview. ${why}`,
-    );
+    const reason = `Approximate ground height under the pointer, from the coarser national overview. ${why}`;
+    expect(screen.getByTestId("status-height")).toHaveAttribute("title", reason);
+    // The reason is in the page too, for those who never see a title: a screen reader reads it with the height.
+    expect(screen.getByTestId("status-height")).toHaveAccessibleDescription(reason);
+    expect(screen.getByText(reason)).toHaveClass("fc-visually-hidden");
   });
 
   it("shows a height as approximate, with no reason, when the server gives a status this build doesn't know", async () => {

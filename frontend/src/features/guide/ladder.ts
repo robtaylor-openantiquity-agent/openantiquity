@@ -28,6 +28,29 @@ export function shareWords(share: number): string {
   return `${NUMBER.format(share * 100)}%`;
 }
 
+const SMALL_COUNTS = ["none", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine"];
+
+/** A count of people or kinds, in words under ten: "two", "12". */
+export function countWords(value: number): string {
+  return (Number.isInteger(value) && SMALL_COUNTS[value]) || numberWords(value);
+}
+
+/**
+ * Two shares in one sentence, written alike: both as fractions when both
+ * are one exactly, and otherwise both as percentages, rounded to whole ones.
+ */
+export function shareRangeWords(low: number, high: number): [string, string] {
+  const fractions = [shareWords(low), shareWords(high)];
+  if (fractions.every((words) => !words.endsWith("%"))) return [fractions[0] ?? "", fractions[1] ?? ""];
+  const percent = (share: number) => `${Math.round(share * 100)}%`;
+  return [percent(low), percent(high)];
+}
+
+/** How many times one weight is another: "twice", "3 times". */
+export function timesWords(value: number): string {
+  return value === 2 ? "twice" : `${numberWords(value)} times`;
+}
+
 /** "A member's answer counts for 1, a trusted member's for 1.5 and an archaeologist's for 3." */
 export function weightWords(meta: Meta): string {
   const { member, trusted, expert } = meta.ladder.weights;
@@ -52,13 +75,13 @@ type Words = (meta: Meta, label: (id: string) => string) => string;
 /** What each step above the first needs, by tier id. */
 const TIER_WORDS: Record<string, Words> = {
   seen: ({ ladder: { seen } }) =>
-    `Yes answers from other people add up to ${numberWords(seen.weight)} or more, from at least ${numberWords(seen.observers)} people, and are at least ${shareWords(seen.ratio)} of the weight of every answer.`,
+    `Yes answers from other people add up to ${numberWords(seen.weight)} or more, from at least ${countWords(seen.observers)} people, and are at least ${shareWords(seen.ratio)} of the weight of every answer.`,
   corroborated: ({ ladder: { corroborated: rule, evidence } }, label) =>
-    `${label("seen")}, and at least ${numberWords(rule.strands)} kinds of evidence at the desk support it, each added by someone other than the finder or endorsed by someone whose answer counts for at least ${numberWords(evidence.endorsement_weight)}. Answers naming what it is add up to ${numberWords(rule.class_support)} or more, and at least ${shareWords(rule.class_agreement)} of that weight, from at least ${numberWords(rule.class_people)} people, names the same thing.`,
+    `${label("seen")}, and at least ${countWords(rule.strands)} kinds of evidence at the desk support it, each added by someone other than the finder or endorsed by someone whose answer counts for at least ${numberWords(evidence.endorsement_weight)}. Answers naming what it is add up to ${numberWords(rule.class_support)} or more, and at least ${shareWords(rule.class_agreement)} of that weight, from at least ${countWords(rule.class_people)} people, names the same thing.`,
   probable: (meta, label) => {
     const { probable } = meta.ladder;
     const checks = andList(meta.vocab.checks.map((check) => `“${check.question}”`));
-    return `${label("corroborated")}, and each check is cleared${checks ? `: ${checks}` : ""}. A check is cleared when the people who can see it and say no to it add up to ${numberWords(probable.check_weight)} or more, and to more than ${numberWords(probable.check_margin)} times those who give that explanation. It also needs a yes from a trusted member or an archaeologist, or yes answers adding up to ${numberWords(probable.seen_without_reviewer)}.`;
+    return `${label("corroborated")}, and each check is cleared${checks ? `: ${checks}` : ""}. A check is cleared when the answers of people who can see the feature and say no to its question add up to ${numberWords(probable.check_weight)} or more, and to more than ${timesWords(probable.check_margin)} the weight of those who explain the feature that way. It also needs a yes from a trusted member or an archaeologist, or yes answers adding up to ${numberWords(probable.seen_without_reviewer)}.`;
   },
   ground_checked: ({ ladder: { evidence } }) =>
     `A visit or survey that supports it, endorsed by someone else whose answer counts for at least ${numberWords(evidence.endorsement_weight)}, or added by a trusted member or an archaeologist. It needn't have climbed the steps below.`,
@@ -68,8 +91,10 @@ const TIER_WORDS: Record<string, Words> = {
 const STATE_WORDS: Record<string, Words> = {
   known: ({ ladder: { evidence } }) =>
     `The link to the record adds up to ${numberWords(evidence.known_weight)} or more, counting whoever linked it and everyone who endorsed the link.`,
-  disputed: ({ ladder: { disputed } }) =>
-    `Yes and no answers each add up to ${numberWords(disputed.weight)} or more, and yes is more than ${shareWords(disputed.ratio_low)} and less than ${shareWords(disputed.ratio_high)} of the weight. Evidence pointing both ways disputes it too.`,
+  disputed: ({ ladder: { disputed } }) => {
+    const [low, high] = shareRangeWords(disputed.ratio_low, disputed.ratio_high);
+    return `Yes and no answers each add up to ${numberWords(disputed.weight)} or more, and yes is more than ${low} and less than ${high} of the weight. Evidence pointing both ways disputes it too.`;
+  },
   ruled_out: ({ ladder: { ruled_out: rule } }) =>
     `No answers add up to ${numberWords(rule.unseen)} or more and yes is at most ${shareWords(rule.ratio)} of the weight, or one explanation adds up to ${numberWords(rule.explanation)} or more and to more than the yes answers.`,
 };

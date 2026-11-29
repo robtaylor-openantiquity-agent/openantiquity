@@ -114,7 +114,7 @@ test("notices", async ({ page }) => {
     ["terms", "Contributor terms"],
     ["privacy", "Privacy notice"],
     ["reporting", "Reporting something"],
-    ["takedown", "Asking for something to be taken down"],
+    ["takedown", "Taking something down"],
   ] as const) {
     await openMap(page, `/about/${id}${VIEW}`);
     const panel = page.getByRole("complementary", { name: title });
