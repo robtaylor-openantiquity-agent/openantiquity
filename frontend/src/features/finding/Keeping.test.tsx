@@ -1,7 +1,6 @@
 import { type QueryClient, useQueryClient } from "@tanstack/react-query";
 import { screen, waitFor, within } from "@testing-library/react";
 import { userEvent } from "@testing-library/user-event";
-import { useLocation } from "react-router";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { FINDING_SHAPE_LAYERS } from "../../map/overlayLayers.js";
 import { type ApiRoutes, apiError, routeApi } from "../../test/apiRoutes.js";
@@ -19,7 +18,15 @@ import {
   suggestionsFixture,
 } from "../../test/fixtures/findingPage.js";
 import { meFixture } from "../../test/fixtures/me.js";
-import { json, mapReady, renderShell, setUpShellTests, signedOutResponse } from "../../test/shellHarness.js";
+import {
+  Address,
+  address,
+  json,
+  mapReady,
+  renderShell,
+  setUpShellTests,
+  signedOutResponse,
+} from "../../test/shellHarness.js";
 import type { Me } from "../account/api.js";
 import { activityKeys } from "../activity/keys.js";
 import { useSelectedFinding } from "../findings/selection.js";
@@ -42,15 +49,6 @@ beforeEach(() => {
   useSelectedFinding.getState().clear();
   useMarkStore.getState().start();
 });
-
-function Address() {
-  const location = useLocation();
-  return <output data-testid="address">{location.pathname}</output>;
-}
-
-function address(): string {
-  return screen.getByTestId("address").textContent ?? "";
-}
 
 function serve(finding: FindingDetail, me: Me | null = MEMBER): ApiRoutes {
   const path = `/findings/${finding.public_id}`;

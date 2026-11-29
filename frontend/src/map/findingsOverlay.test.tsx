@@ -1,11 +1,9 @@
-import { useQueryClient } from "@tanstack/react-query";
 import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
-import { signedOut } from "../features/account/session.js";
 import type { FakeMap } from "../test/fakeMapLibre.js";
 import { findingsData } from "../test/fixtures/findings.js";
 import { meFixture } from "../test/fixtures/me.js";
-import { json, liveMaps, mapReady, renderShell, setUpShellTests } from "../test/shellHarness.js";
+import { json, liveMaps, mapReady, renderShell, SignOutHere, setUpShellTests } from "../test/shellHarness.js";
 import type { FindingsMapData } from "./findingsData.js";
 import { SQUARE_IMAGE } from "./overlayLayers.js";
 import { overlayTroubleKey, useMapStore, useViewAreaStore } from "./store.js";
@@ -26,15 +24,6 @@ function answerFindings(respond: () => Response): void {
 
 function drawn(map: FakeMap): FindingsMapData | undefined {
   return map.sourceData(SOURCE) as FindingsMapData | undefined;
-}
-
-function SignOutHere() {
-  const client = useQueryClient();
-  return (
-    <button type="button" onClick={() => signedOut(client)}>
-      Sign out for the test
-    </button>
-  );
 }
 
 describe("the findings overlay", () => {

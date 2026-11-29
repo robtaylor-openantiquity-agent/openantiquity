@@ -1,6 +1,5 @@
 import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { userEvent } from "@testing-library/user-event";
-import { useLocation } from "react-router";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { useFindingHighlight } from "../../map/findingHighlight.js";
 import {
@@ -10,7 +9,15 @@ import {
   RECORD_LAYERS,
 } from "../../map/overlayLayers.js";
 import type { FakeMap } from "../../test/fakeMapLibre.js";
-import { json, mapReady, renderShell, setUpShellTests, usePhoneLayout } from "../../test/shellHarness.js";
+import {
+  Address,
+  address,
+  json,
+  mapReady,
+  renderShell,
+  setUpShellTests,
+  usePhoneLayout,
+} from "../../test/shellHarness.js";
 import { useSelectedFinding } from "../findings/selection.js";
 
 vi.mock("maplibre-gl", async () => {
@@ -19,15 +26,6 @@ vi.mock("maplibre-gl", async () => {
 });
 
 const harness = setUpShellTests();
-
-function Address() {
-  const location = useLocation();
-  return <output data-testid="address">{location.pathname}</output>;
-}
-
-function address(): string {
-  return screen.getByTestId("address").textContent ?? "";
-}
 
 beforeEach(() => {
   useSelectedFinding.getState().clear();

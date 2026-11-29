@@ -1,8 +1,9 @@
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { type RenderResult, render, waitFor } from "@testing-library/react";
+import { QueryClient, QueryClientProvider, useQueryClient } from "@tanstack/react-query";
+import { type RenderResult, render, screen, waitFor } from "@testing-library/react";
 import type { ReactNode } from "react";
-import { MemoryRouter } from "react-router";
+import { MemoryRouter, useLocation } from "react-router";
 import { afterEach, beforeEach, expect, type Mock, vi } from "vitest";
+import { signedOut } from "../features/account/session.js";
 import { BARE_MAP_PATH } from "../features/shell/navigation.js";
 import { Shell } from "../features/shell/Shell.js";
 import { useMapStore, usePointerStore, useViewAreaStore } from "../map/store.js";
@@ -76,6 +77,27 @@ export function renderShell(path = BARE_MAP_PATH, extra?: ReactNode): RenderResu
         {extra}
       </MemoryRouter>
     </QueryClientProvider>,
+  );
+}
+
+/** Shows the router's path, for `address()` to read. Pass it to `renderShell` as `extra`. */
+export function Address() {
+  const location = useLocation();
+  return <output data-testid="address">{location.pathname}</output>;
+}
+
+/** The path `Address` shows. */
+export function address(): string {
+  return screen.getByTestId("address").textContent ?? "";
+}
+
+/** A button that signs the person out as the session would, for a test to press. */
+export function SignOutHere() {
+  const client = useQueryClient();
+  return (
+    <button type="button" onClick={() => signedOut(client)}>
+      Sign out for the test
+    </button>
   );
 }
 

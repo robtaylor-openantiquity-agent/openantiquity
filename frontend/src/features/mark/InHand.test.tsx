@@ -1,11 +1,17 @@
 import { act, screen, waitFor, within } from "@testing-library/react";
 import { userEvent } from "@testing-library/user-event";
-import { useLocation } from "react-router";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { routeApi } from "../../test/apiRoutes.js";
 import { offset } from "../../test/fixtures/findings.js";
 import { metaFixture } from "../../test/fixtures/meta.js";
-import { mapReady, renderShell, setUpShellTests, signedOutResponse } from "../../test/shellHarness.js";
+import {
+  Address,
+  address,
+  mapReady,
+  renderShell,
+  setUpShellTests,
+  signedOutResponse,
+} from "../../test/shellHarness.js";
 import { useAccountUi } from "../account/requireAccount.js";
 import { resetDraftsForTests } from "../drafts/store.js";
 import { type FindingDraft, findingDrafts } from "./findingDrafts.js";
@@ -30,15 +36,6 @@ beforeEach(() => {
   useAccountUi.setState(useAccountUi.getInitialState(), true);
   useMarkStore.getState().start();
 });
-
-function Address() {
-  const location = useLocation();
-  return <output data-testid="address">{location.pathname}</output>;
-}
-
-function address(): string {
-  return screen.getByTestId("address").textContent ?? "";
-}
 
 const LINE = [offset(-100, 0), offset(0, 20), offset(100, 0)];
 const PATH = { closed: false, points: LINE.map(({ lon, lat }) => ({ lon, lat, kind: "corner" as const })) };

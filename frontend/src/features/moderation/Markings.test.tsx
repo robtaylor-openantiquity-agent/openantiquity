@@ -1,7 +1,7 @@
 import { type QueryClient, useQueryClient } from "@tanstack/react-query";
 import { render, screen, waitFor, within } from "@testing-library/react";
 import { userEvent } from "@testing-library/user-event";
-import { MemoryRouter, useLocation } from "react-router";
+import { MemoryRouter } from "react-router";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { components } from "../../api/schema.js";
 import { type ApiRoutes, apiError, routeApi } from "../../test/apiRoutes.js";
@@ -10,7 +10,7 @@ import { lineFixture, MODERATOR_ACTIONS, OTHER, suggestionsFixture } from "../..
 import { findingSummary, offset } from "../../test/fixtures/findings.js";
 import { meFixture } from "../../test/fixtures/me.js";
 import { metaFixture } from "../../test/fixtures/meta.js";
-import { json, mapReady, renderShell, setUpShellTests } from "../../test/shellHarness.js";
+import { Address, address, json, mapReady, renderShell, setUpShellTests } from "../../test/shellHarness.js";
 import type { Me } from "../account/api.js";
 import { useAccountUi } from "../account/requireAccount.js";
 import { EventRow } from "../activity/EventRow.js";
@@ -39,15 +39,6 @@ const ADMIN = meFixture({ handle: "AdminAnwen", display_name: "Anwen Price", rol
 const MODERATOR = meFixture({ handle: "ModMorag", display_name: "Morag Kerr", role: "moderator" });
 const MEMBER = meFixture({ handle: OTHER.handle, display_name: OTHER.display_name });
 const GONE = { handle: "former-member-1", display_name: "Former member", role: "member" };
-
-function Address() {
-  const location = useLocation();
-  return <output data-testid="address">{location.pathname}</output>;
-}
-
-function address(): string {
-  return screen.getByTestId("address").textContent ?? "";
-}
 
 /** The admin's view of an orphaned line: offering it and removing it allowed. */
 function orphanedLine(overrides: Partial<FindingDetail> = {}): FindingDetail {

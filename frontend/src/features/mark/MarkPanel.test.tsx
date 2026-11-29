@@ -1,13 +1,14 @@
 import { useQueryClient } from "@tanstack/react-query";
 import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { userEvent } from "@testing-library/user-event";
-import { useLocation } from "react-router";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { useMapStore } from "../../map/store.js";
 import { apiError, routeApi } from "../../test/apiRoutes.js";
 import { createdFinding } from "../../test/fixtures/findings.js";
 import { meFixture } from "../../test/fixtures/me.js";
 import {
+  Address,
+  address,
   json,
   mapReady,
   renderShell,
@@ -39,15 +40,6 @@ vi.mock("maplibre-gl", async () => {
 });
 
 const harness = setUpShellTests();
-
-function Address() {
-  const location = useLocation();
-  return <output data-testid="address">{location.pathname}</output>;
-}
-
-function address(): string {
-  return screen.getByTestId("address").textContent ?? "";
-}
 
 beforeEach(() => {
   window.localStorage.clear();

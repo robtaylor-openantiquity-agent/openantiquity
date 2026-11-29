@@ -1,7 +1,6 @@
-import { focusManager, useQueryClient } from "@tanstack/react-query";
+import { focusManager } from "@tanstack/react-query";
 import { act, screen, waitFor, within } from "@testing-library/react";
 import { userEvent } from "@testing-library/user-event";
-import { useLocation } from "react-router";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { type ApiRoutes, apiError, routeApi } from "../../test/apiRoutes.js";
 import { FINDER, finderView, pageFixture, suggestionsFixture } from "../../test/fixtures/findingPage.js";
@@ -9,14 +8,16 @@ import { offset } from "../../test/fixtures/findings.js";
 import { meFixture } from "../../test/fixtures/me.js";
 import { metaFixture } from "../../test/fixtures/meta.js";
 import {
+  Address,
+  address,
   json,
   mapReady,
   renderShell,
+  SignOutHere,
   setUpShellTests,
   signedOutResponse,
   usePhoneLayout,
 } from "../../test/shellHarness.js";
-import { signedOut } from "../account/session.js";
 import type { FindingDetail } from "../finding/types.js";
 import { useSelectedFinding } from "../findings/selection.js";
 import { changeBody, LOOKED_AT_LAYER, LOOKED_AT_SOURCE } from "./ChangeShapePanel.js";
@@ -37,15 +38,6 @@ beforeEach(() => {
   useSelectedFinding.getState().clear();
   useMarkStore.getState().start();
 });
-
-function Address() {
-  const location = useLocation();
-  return <output data-testid="address">{location.pathname}</output>;
-}
-
-function address(): string {
-  return screen.getByTestId("address").textContent ?? "";
-}
 
 const POINTS = [offset(-100, 0), offset(0, 20), offset(100, 0)];
 const LOOKED_AT = { type: "LineString" as const, coordinates: POINTS.map(({ lon, lat }) => [lon, lat]) };
@@ -593,15 +585,6 @@ describe("leaving the tool", () => {
     expect(changePanel().queryByText(/Carrying on from changes/)).toBeNull();
   });
 });
-
-function SignOutHere() {
-  const client = useQueryClient();
-  return (
-    <button type="button" onClick={() => signedOut(client)}>
-      Sign out for the test
-    </button>
-  );
-}
 
 describe("the exact path and signing out", () => {
   it("forgets the path being changed when the finder signs out, and draws nothing for the next reader", async () => {
