@@ -88,16 +88,8 @@ const MOVES = {
       actor: EXPERT,
       finding: null,
       investigation: null,
-      details: { tier_from: "probable", tier_to: "ground_checked" },
-    },
-    {
-      id: 40,
-      kind: "followup_logged",
-      created_at: "2026-11-01T00:00:00Z",
-      actor: EXPERT,
-      finding: null,
-      investigation: null,
-      details: { evidence_id: 2 },
+      // The step names the dig that caused it.
+      details: { tier_from: "probable", tier_to: "ground_checked", evidence_id: 2 },
     },
   ],
   next_cursor: null,

@@ -207,6 +207,7 @@ test("the timeline lists what happened on the ground, and a visit is logged afte
     route.fulfill({
       contentType: "application/json",
       body: JSON.stringify({
+        // The step names the dig that caused it.
         items: [
           {
             id: 41,
@@ -215,16 +216,7 @@ test("the timeline lists what happened on the ground, and a visit is logged afte
             actor: EXPERT,
             finding: null,
             investigation: null,
-            details: { tier_from: "probable", tier_to: "ground_checked" },
-          },
-          {
-            id: 40,
-            kind: "followup_logged",
-            created_at: "2026-11-01T00:00:00Z",
-            actor: EXPERT,
-            finding: null,
-            investigation: null,
-            details: { evidence_id: 2 },
+            details: { tier_from: "probable", tier_to: "ground_checked", evidence_id: 2 },
           },
         ],
         next_cursor: null,
