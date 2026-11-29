@@ -12,7 +12,7 @@ import { Skeleton } from "../../../ui/Skeleton.js";
 import { AddToInvestigation } from "../../investigations/AddToInvestigation.js";
 import { useDocumentTitle } from "../../placeholders.js";
 import { PanelFrame } from "../../shell/PanelFrame.js";
-import type { ProfileOut } from "./api.js";
+import { type ProfileOut, profileRefusal } from "./api.js";
 import {
   distanceText,
   framingFor,
@@ -26,6 +26,12 @@ import { ProfileChart } from "./ProfileChart.js";
 import { useProfileCross, useProfileHover } from "./store.js";
 import { useProfileLine, useProfileQuery } from "./useProfile.js";
 import "./profile.css";
+
+/** How long until a put-off profile is asked for again, in words. */
+function waitText(ms: number): string {
+  const seconds = Math.max(1, Math.ceil(ms / 1000));
+  return seconds === 1 ? "a second" : `${seconds} seconds`;
+}
 
 function resolutionText(metres: number): string {
   return metres <= 1 ? "every metre" : `every ${Number(metres.toFixed(1))} m`;
@@ -134,6 +140,7 @@ export function ProfilePanel() {
     );
   } else if (profile.isError) {
     const refused = profile.error instanceof ApiError && profile.error.status === 400;
+    const putOff = profileRefusal(profile.error)?.words;
     body = (
       <EmptyState
         tone="error"
@@ -147,13 +154,19 @@ export function ProfilePanel() {
           )
         }
       >
-        <p>{profile.error.message}</p>
+        <p>{putOff ? `${putOff} Try again in a moment.` : profile.error.message}</p>
       </EmptyState>
     );
   } else if (!profile.data) {
+    // Put off once, the profile waits the time the server named before it is asked for again.
+    const putOff = profile.failureCount > 0 ? profileRefusal(profile.failureReason) : null;
     body = (
       <div role="status" className="fc-profile__loading">
-        <span className="fc-visually-hidden">Reading the heights along the line</span>
+        {putOff?.wait != null ? (
+          <p className="fc-field__hint">{`${putOff.words} Asking again in ${waitText(putOff.wait)}.`}</p>
+        ) : (
+          <span className="fc-visually-hidden">Reading the heights along the line</span>
+        )}
         <Skeleton height={180} />
       </div>
     );

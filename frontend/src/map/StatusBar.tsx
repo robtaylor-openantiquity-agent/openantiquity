@@ -1,5 +1,6 @@
 import { Copy } from "lucide-react";
 import { memo, useId, useMemo, useRef, useState } from "react";
+import { type GeoPoint, isFromFineData, type KnownElevationStatus } from "../api/geo.js";
 import type { Meta } from "../api/meta.js";
 import { USE_FIXTURES } from "../api/useMeta.js";
 import { copyWithToast } from "../ui/clipboard.js";
@@ -34,6 +35,45 @@ export function heightText(metres: number | null): string {
   return metres === null ? "– m" : `${metres.toFixed(1)} m`;
 }
 
+/** A height that isn't from the one-metre data, to the nearest metre and marked as approximate. */
+export function approximateHeightText(metres: number): string {
+  return `≈${Math.round(metres)} m`;
+}
+
+/**
+ * Why a height isn't from the one-metre LIDAR, for each `elevation_status`
+ * but `ready`. A status a later server adds has no sentence, and its height
+ * is still shown as approximate.
+ */
+const WHY_NOT_FINE: Readonly<Record<Exclude<KnownElevationStatus, "ready">, string>> = {
+  none: "There is no one-metre LIDAR here at all.",
+  not_mirrored: "The one-metre LIDAR here exists, but isn't in our copy of it yet.",
+  preparing: "The one-metre LIDAR here is being added to our copy now.",
+  failed: "The one-metre LIDAR here couldn't be read lately.",
+};
+
+function whyNotFine(status: string): string | undefined {
+  return Object.hasOwn(WHY_NOT_FINE, status) ? WHY_NOT_FINE[status as keyof typeof WHY_NOT_FINE] : undefined;
+}
+
+/** The readout's height and its title, which says where the height came from. */
+export function heightReadout(detail: GeoPoint | null, where: string): { text: string; title: string } {
+  if (detail === null) return { text: heightText(null), title: `Ground height ${where}, shown once the pointer rests` };
+  if (isFromFineData(detail)) {
+    return {
+      text: heightText(detail.elevation),
+      title: `Ground height ${where}, in metres above sea level, from the one-metre LIDAR`,
+    };
+  }
+  const why = whyNotFine(detail.elevation_status);
+  const title = (lead: string) => (why ? `${lead} ${why}` : lead);
+  if (detail.elevation === null) return { text: heightText(null), title: title(`No height ${where}.`) };
+  return {
+    text: approximateHeightText(detail.elevation),
+    title: title(`Approximate ground height ${where}, from the coarser national overview.`),
+  };
+}
+
 /**
  * The parts of the readout that follow the pointer. Kept apart from the
  * credits so that a pointer move re-renders only these.
@@ -49,13 +89,7 @@ function PointerReadout({ compact }: { compact: boolean }) {
   const where = pointer ? "under the pointer" : "at the centre of the map";
   const { detail, missing } = usePointDetail(compact ? null : position);
   const exactRef = detail?.grid_ref ?? null;
-  const height = detail?.elevation ?? null;
-  const heightTitle =
-    detail === null
-      ? `Ground height ${where}, shown once the pointer rests`
-      : height === null
-        ? `No height data ${where}`
-        : `Ground height ${where}, in metres above sea level`;
+  const height = heightReadout(detail, where);
 
   return (
     <>
@@ -89,8 +123,8 @@ function PointerReadout({ compact }: { compact: boolean }) {
             {coordinateText(position.lng, position.lat)}
           </span>
           {missing ? null : (
-            <span className="fc-status__item fc-mono" title={heightTitle} data-testid="status-height">
-              {heightText(height)}
+            <span className="fc-status__item fc-mono" title={height.title} data-testid="status-height">
+              {height.text}
             </span>
           )}
           <span className="fc-status__item fc-mono" title="Zoom level" data-testid="status-zoom">
@@ -107,7 +141,8 @@ function PointerReadout({ compact }: { compact: boolean }) {
  * ground height, zoom and attribution. It follows the pointer, and falls back
  * to the centre of the map on touch screens, where there is no pointer to
  * follow. The height comes from the server once the pointer has rested, and
- * is left out if the server cannot give one. The compact form, for phones,
+ * is left out if the server cannot give one. A height that isn't from the
+ * one-metre LIDAR is shown as approximate, and its title says why. The compact form, for phones,
  * keeps the grid reference and attribution only, and asks the server nothing.
  */
 export const StatusBar = memo(function StatusBar({ meta, compact }: { meta: Meta; compact: boolean }) {

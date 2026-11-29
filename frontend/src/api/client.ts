@@ -28,6 +28,12 @@ export class ApiError extends Error {
   readonly fields: readonly FieldProblem[];
   /** The id the server gave the request, from the envelope or `X-Request-ID`, or null when no answer came. */
   readonly requestId: string | null;
+  /**
+   * How long the server asked to be left before it is asked again, from its
+   * `Retry-After` in seconds, as a rate limit or a terrain refusal sends it.
+   * Null when it named no wait this can read.
+   */
+  readonly retryAfterMs: number | null;
 
   constructor(
     status: number,
@@ -37,6 +43,7 @@ export class ApiError extends Error {
       details?: Record<string, unknown>;
       fields?: readonly FieldProblem[];
       requestId?: string | null;
+      retryAfterMs?: number | null;
     },
   ) {
     super(message, options);
@@ -46,7 +53,14 @@ export class ApiError extends Error {
     this.details = options?.details ?? {};
     this.fields = options?.fields ?? [];
     this.requestId = options?.requestId ?? null;
+    this.retryAfterMs = options?.retryAfterMs ?? null;
   }
+}
+
+/** A `Retry-After` header in milliseconds, or null when it is absent or not a number of seconds. */
+export function retryAfterMs(header: string | null): number | null {
+  if (header === null || !/^\s*\d+\s*$/.test(header)) return null;
+  return Number(header) * 1000;
 }
 
 /** One field a refusal names, and what is wrong with it, in the server's words. */
@@ -141,22 +155,31 @@ async function errorFrom(response: Response): Promise<ApiError> {
   } catch {
     payload = undefined;
   }
-  return errorFromPayload(response.status, response.statusText, payload, response.headers.get(REQUEST_ID_HEADER));
+  return errorFromPayload(response.status, response.statusText, payload, {
+    requestId: response.headers.get(REQUEST_ID_HEADER),
+    retryAfter: response.headers.get("Retry-After"),
+  });
 }
 
-function errorFromPayload(status: number, statusText: string, payload: unknown, header: string | null): ApiError {
+function errorFromPayload(
+  status: number,
+  statusText: string,
+  payload: unknown,
+  headers: { requestId: string | null; retryAfter: string | null },
+): ApiError {
   const envelope = isRecord(payload) && isRecord(payload.error) ? payload.error : undefined;
-  const requestId = envelope && typeof envelope.request_id === "string" ? envelope.request_id : header;
+  const requestId = envelope && typeof envelope.request_id === "string" ? envelope.request_id : headers.requestId;
+  const wait = retryAfterMs(headers.retryAfter);
   if (envelope && typeof envelope.code === "string" && typeof envelope.message === "string") {
     const details = isRecord(envelope.details) ? envelope.details : undefined;
     const fields = fieldProblems(envelope.details);
-    return new ApiError(status, envelope.code, envelope.message, { details, fields, requestId });
+    return new ApiError(status, envelope.code, envelope.message, { details, fields, requestId, retryAfterMs: wait });
   }
   const reason = statusText ? `${status} ${statusText}` : String(status);
   const message = GATEWAY_STATUSES.has(status)
     ? `The server isn't answering right now (${reason}). It may be restarting.`
     : `The server answered ${reason}.`;
-  return new ApiError(status, `http_${status}`, message, { requestId });
+  return new ApiError(status, `http_${status}`, message, { requestId, retryAfterMs: wait });
 }
 
 /**
@@ -285,7 +308,10 @@ export function apiUpload<T>(path: string, file: Blob, request: UploadRequest = 
       if (xhr.status === 401) for (const listener of [...unauthorisedListeners]) listener(path);
       const requestId = xhr.getResponseHeader(REQUEST_ID_HEADER);
       if (xhr.status < 200 || xhr.status >= 300) {
-        const error = errorFromPayload(xhr.status, xhr.statusText, payload, requestId);
+        const error = errorFromPayload(xhr.status, xhr.statusText, payload, {
+          requestId,
+          retryAfter: xhr.getResponseHeader("Retry-After"),
+        });
         if (xhr.status === 403) for (const listener of [...forbiddenListeners]) listener(error, path);
         fail(error);
         return;

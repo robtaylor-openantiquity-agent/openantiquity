@@ -1,11 +1,33 @@
 import { beforeAll, describe, expect, it, vi } from "vitest";
-import { loadPatiently, MAX_TRIES, MAX_WAIT_MS, patientUrl, plainUrl, registerPatientTiles } from "./patientTiles.js";
+import {
+  loadPatiently,
+  MAX_TRIES,
+  MAX_WAIT_MS,
+  onTileRefused,
+  patientUrl,
+  plainUrl,
+  registerPatientTiles,
+  type TileRefusal,
+} from "./patientTiles.js";
 
 const ORIGIN = "https://openantiquity.org";
 const TILE = `${ORIGIN}/tiles/lidar/composite/15/16198/10594.png?v=abc`;
 
-function answer(status: number, headers: Record<string, string> = {}, body = "png"): Response {
-  return new Response(status === 200 ? body : JSON.stringify({ error: { code: "tiles_busy" } }), { status, headers });
+function answer(status: number, headers: Record<string, string> = {}, body = "png", code = "tiles_busy"): Response {
+  const envelope = JSON.stringify({ error: { code, message: "Not now." } });
+  return new Response(status === 200 ? body : envelope, { status, headers });
+}
+
+/** Every refusal the loader reports while `run` runs. */
+async function refusalsDuring(run: () => Promise<unknown>): Promise<TileRefusal[]> {
+  const heard: TileRefusal[] = [];
+  const stop = onTileRefused((refusal) => heard.push(refusal));
+  try {
+    await run().catch(() => undefined);
+  } finally {
+    stop();
+  }
+  return heard;
 }
 
 /** A loader whose waits are noted and take no time, and whose fetch gives each answer in turn. */
@@ -101,19 +123,21 @@ describe("a tile the server is too busy to draw", () => {
     expect(waits.reduce((sum, ms) => sum + ms, 0)).toBeLessThanOrEqual(MAX_WAIT_MS);
   });
 
-  it("isn't waited for longer than the limit however long the server says", async () => {
-    const { load, waits } = harness([
-      answer(503, { "Retry-After": "600" }),
-      answer(503, { "Retry-After": "600" }),
-      answer(503, { "Retry-After": "600" }),
-      answer(503, { "Retry-After": "600" }),
-      answer(503, { "Retry-After": "600" }),
-      answer(503, { "Retry-After": "600" }),
-      answer(503, { "Retry-After": "600" }),
-      answer(503, { "Retry-After": "600" }),
-    ]);
+  it("isn't asked for again sooner than the server says, so a wait past the limit fails it at once", async () => {
+    const { load, waits, fetch } = harness([answer(503, { "Retry-After": "600" })]);
 
     await expect(load()).rejects.toMatchObject({ status: 503 });
+    expect(fetch).toHaveBeenCalledTimes(1);
+    expect(waits).toEqual([]);
+  });
+
+  it("is asked for again once its wait has run out the limit, and no more", async () => {
+    const unavailable = () => answer(503, { "Retry-After": "20" }, "", "elevation_unavailable");
+    const { load, waits, fetch } = harness([unavailable(), unavailable()]);
+
+    await expect(load()).rejects.toMatchObject({ status: 503, code: "elevation_unavailable" });
+    expect(fetch).toHaveBeenCalledTimes(2);
+    expect(waits).toEqual([20_000]);
     expect(waits.reduce((sum, ms) => sum + ms, 0)).toBeLessThanOrEqual(MAX_WAIT_MS);
   });
 
@@ -132,6 +156,80 @@ describe("a tile the server is too busy to draw", () => {
   });
 });
 
+describe("a tile the server is limiting", () => {
+  it("is asked for again after the wait a rate limit names, as a busy one is", async () => {
+    const { load, waits } = harness([answer(429, { "Retry-After": "2" }, "", "rate_limited"), answer(200)]);
+
+    const loaded = await load();
+
+    expect(new TextDecoder().decode(loaded.data)).toBe("png");
+    expect(waits).toEqual([2000]);
+  });
+
+  it("fails at once when a rate limit names no wait", async () => {
+    const { load, fetch } = harness([answer(429, {}, "", "rate_limited")]);
+
+    await expect(load()).rejects.toMatchObject({ status: 429, code: "rate_limited" });
+    expect(fetch).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("a tile asking again won't help", () => {
+  it.each(["elevation_supply_refused", "elevation_credentials_missing"])(
+    "is never asked for again when it is refused as %s, whatever wait it names",
+    async (code) => {
+      const { load, fetch, waits } = harness([answer(503, { "Retry-After": "1" }, "", code)]);
+
+      await expect(load()).rejects.toMatchObject({ status: 503, code });
+      expect(fetch).toHaveBeenCalledTimes(1);
+      expect(waits).toEqual([]);
+    },
+  );
+});
+
+describe("what is said about a refusal", () => {
+  it("names each refusal's code and whether it is being asked for again", async () => {
+    const { load } = harness([
+      answer(503, { "Retry-After": "20" }, "", "elevation_preparing"),
+      answer(503, { "Retry-After": "1" }),
+      answer(200),
+    ]);
+
+    const heard = await refusalsDuring(load);
+
+    expect(heard).toEqual([
+      { url: TILE, status: 503, code: "elevation_preparing", retrying: true },
+      { url: TILE, status: 503, code: "tiles_busy", retrying: true },
+    ]);
+  });
+
+  it("says when a refused tile is given up", async () => {
+    const { load } = harness([answer(502, {}, "", "elevation_fetch_failed")]);
+
+    const heard = await refusalsDuring(load);
+
+    expect(heard).toEqual([{ url: TILE, status: 502, code: "elevation_fetch_failed", retrying: false }]);
+  });
+
+  it("has no code for a refusal that isn't the server's own envelope", async () => {
+    const { load } = harness([new Response("<html>Bad gateway</html>", { status: 502 })]);
+
+    const heard = await refusalsDuring(load);
+
+    expect(heard).toEqual([{ url: TILE, status: 502, code: null, retrying: false }]);
+  });
+
+  it("stops telling a listener once it has stopped listening", async () => {
+    const heard: TileRefusal[] = [];
+    const stop = onTileRefused((refusal) => heard.push(refusal));
+    stop();
+    const { load } = harness([answer(404, {}, "", "not_found")]);
+
+    await expect(load()).rejects.toMatchObject({ status: 404 });
+    expect(heard).toEqual([]);
+  });
+});
+
 describe("a tile that fails for another reason", () => {
   it("fails at once when the server is unavailable and names no wait", async () => {
     const { load, fetch, waits } = harness([answer(503)]);
@@ -142,9 +240,9 @@ describe("a tile that fails for another reason", () => {
   });
 
   it("fails at once on any other refusal", async () => {
-    const { load, fetch } = harness([answer(404)]);
+    const { load, fetch } = harness([answer(404, {}, "", "not_found")]);
 
-    await expect(load()).rejects.toMatchObject({ status: 404, url: TILE });
+    await expect(load()).rejects.toMatchObject({ status: 404, url: TILE, code: "not_found" });
     expect(fetch).toHaveBeenCalledTimes(1);
   });
 

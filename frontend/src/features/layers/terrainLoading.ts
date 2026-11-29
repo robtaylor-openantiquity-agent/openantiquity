@@ -6,38 +6,51 @@ import { useEffect } from "react";
 import { create } from "zustand";
 import { findView, type Meta } from "../../api/meta.js";
 import { isMapLive } from "../../map/MapPane.js";
+import { onTileRefused, type TileRefusal } from "../../map/patientTiles.js";
 import { useMapStore } from "../../map/store.js";
-import { DEM_SOURCE, viewSourceId } from "../../map/style.js";
+import { absoluteUrl, DEM_SOURCE, viewSourceId } from "../../map/style.js";
 
 /**
  * How long a terrain view may go on loading before the map says it is
  * being prepared. A cached tile arrives well within this. A first look at an
  * area waits for a source tile to be fetched and rendered, which takes 8 to
  * 18 seconds (Decision 0006, Consequences), and without a word that looks
- * like a black map.
+ * like a black map. A tile the server refuses says why at once, by its code
+ * (`refusal` below); this is for a slow tile that was not refused.
  */
 export const PREPARING_AFTER_MS = 1500;
 
-/**
- * Terrain tiles from this zoom up are drawn from the one-metre mirror, and
- * fetched when missing. Below it they come from the national 10 m composite
- * or, until that is built, only from tiles already mirrored, so much of a
- * zoomed-out view can be blank (docs/ARCHITECTURE.md, Terrain). `/meta`
- * says this as `terrain.fine_minzoom`; this is the fallback for a server that
- * doesn't.
- */
-export const TERRAIN_DETAIL_ZOOM = 13;
+/** What the server last said when it refused a tile of the terrain in view. */
+export interface TerrainRefusal {
+  code: string | null;
+  /** True while the tile waits to be asked for again, false once it is given up. */
+  retrying: boolean;
+}
 
 interface TerrainLoadingState {
   /** True while the terrain in view has been loading for longer than `PREPARING_AFTER_MS`. */
   preparing: boolean;
+  /**
+   * The latest refusal of a tile of the terrain in view. One being asked for
+   * again is forgotten once the terrain is in. One given up is kept until
+   * the map moves or another view is chosen, since its part of the map stays
+   * blank until then.
+   */
+  refusal: TerrainRefusal | null;
   setPreparing: (preparing: boolean) => void;
+  setRefusal: (refusal: TerrainRefusal | null) => void;
 }
 
 export const useTerrainLoading = create<TerrainLoadingState>()((set, get) => ({
   preparing: false,
+  refusal: null,
   setPreparing: (preparing) => {
     if (get().preparing !== preparing) set({ preparing });
+  },
+  setRefusal: (refusal) => {
+    const current = get().refusal;
+    const same = current?.code === refusal?.code && current?.retrying === refusal?.retrying;
+    if (!same) set({ refusal });
   },
 }));
 
@@ -49,14 +62,30 @@ export function terrainSourceOf(meta: Meta, viewId: string): string | null {
 }
 
 /**
+ * The start of every tile address of a terrain view, up to its first
+ * placeholder, absolute as the map asks for it. Null for a view that isn't
+ * terrain. A tile token that changes (`?v=`) comes after it.
+ */
+export function terrainTilePrefix(meta: Meta, viewId: string, origin: string): string | null {
+  const view = findView(meta, viewId);
+  if (view?.group !== "lidar") return null;
+  const template = view.type === "raking" ? meta.layers.dem.tiles[0] : view.tiles[0];
+  if (template === undefined) return null;
+  const absolute = absoluteUrl(template, origin);
+  const placeholder = absolute.indexOf("{");
+  return placeholder === -1 ? absolute : absolute.slice(0, placeholder);
+}
+
+/**
  * Watches the main map's terrain source. Once it has been loading for a
  * while, `useTerrainLoading` says so; when its tiles are in, or the map is
- * idle, it stops saying so.
+ * idle, it stops saying so. A refusal of one of its tiles is noted at once,
+ * with its code, whether the tile is being asked for again or was given up.
  */
 export function useTerrainLoadingOnMap(meta: Meta, main: MapLibreMap | null): void {
   useEffect(() => {
     if (!main || !isMapLive(main)) return;
-    const { setPreparing } = useTerrainLoading.getState();
+    const { setPreparing, setRefusal } = useTerrainLoading.getState();
     let timer: ReturnType<typeof setTimeout> | null = null;
     const watched = (event: MapDataEvent): boolean =>
       event.dataType === "source" && event.sourceId === terrainSourceOf(meta, useMapStore.getState().mainView);
@@ -64,7 +93,10 @@ export function useTerrainLoadingOnMap(meta: Meta, main: MapLibreMap | null): vo
       if (timer !== null) clearTimeout(timer);
       timer = null;
       setPreparing(false);
+      // A tile that was asked for again is in now. One given up still leaves its part blank.
+      if (useTerrainLoading.getState().refusal?.retrying) setRefusal(null);
     };
+    const forget = (): void => setRefusal(null);
     const onLoading = (event: MapDataEvent): void => {
       if (!watched(event) || timer !== null || useTerrainLoading.getState().preparing) return;
       timer = setTimeout(() => {
@@ -75,14 +107,27 @@ export function useTerrainLoadingOnMap(meta: Meta, main: MapLibreMap | null): vo
     const onData = (event: MapDataEvent): void => {
       if (watched(event) && event.dataType === "source" && event.isSourceLoaded) settle();
     };
+    const onRefused = ({ url, code, retrying }: TileRefusal): void => {
+      const prefix = terrainTilePrefix(meta, useMapStore.getState().mainView, window.location.origin);
+      if (prefix !== null && url.startsWith(prefix)) setRefusal({ code, retrying });
+    };
+    const stopListening = onTileRefused(onRefused);
+    const unsubscribe = useMapStore.subscribe((next, previous) => {
+      if (next.mainView !== previous.mainView) forget();
+    });
     main.on("dataloading", onLoading);
     main.on("sourcedata", onData);
     main.on("idle", settle);
+    main.on("movestart", forget);
     return () => {
+      stopListening();
+      unsubscribe();
       main.off("dataloading", onLoading);
       main.off("sourcedata", onData);
       main.off("idle", settle);
+      main.off("movestart", forget);
       settle();
+      forget();
     };
   }, [meta, main]);
 }

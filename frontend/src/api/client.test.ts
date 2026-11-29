@@ -63,6 +63,25 @@ describe("apiFetch", () => {
     expect(error).toMatchObject({ status: 404, code: "not_found", message: "No finding with that id." });
   });
 
+  it("carries the wait a refusal names in Retry-After, and none when it names none", async () => {
+    const busy = { error: { code: "rate_limited", message: "Slow down." } };
+    stubFetch(new Response(JSON.stringify(busy), { status: 429, headers: { "Retry-After": "12" } }));
+    expect(await apiFetch("/terrain/profile").catch((e: unknown) => e)).toMatchObject({
+      status: 429,
+      code: "rate_limited",
+      retryAfterMs: 12_000,
+    });
+
+    stubFetch(json(busy, 429));
+    expect(await apiFetch("/terrain/profile").catch((e: unknown) => e)).toMatchObject({ retryAfterMs: null });
+
+    // A date, or anything else that isn't a number of seconds, is no wait this can read.
+    stubFetch(
+      new Response(JSON.stringify(busy), { status: 503, headers: { "Retry-After": "Wed, 21 Oct 2026 07:28:00 GMT" } }),
+    );
+    expect(await apiFetch("/terrain/profile").catch((e: unknown) => e)).toMatchObject({ retryAfterMs: null });
+  });
+
   it("copes with an error that has no envelope", async () => {
     stubFetch(new Response("<html>Bad gateway</html>", { status: 502, statusText: "Bad Gateway" }));
     const error = await apiFetch("/meta").catch((e: unknown) => e);

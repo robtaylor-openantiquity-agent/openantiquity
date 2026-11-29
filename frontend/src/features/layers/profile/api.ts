@@ -1,4 +1,4 @@
-import { apiFetch } from "../../../api/client.js";
+import { ApiError, apiFetch } from "../../../api/client.js";
 import type { components, operations } from "../../../api/schema.js";
 import { type LngLat, lineLengthM, sampleCount } from "./line.js";
 
@@ -14,4 +14,28 @@ export function fetchProfile(points: readonly LngLat[], signal?: AbortSignal): P
     samples: sampleCount(lineLengthM(points)),
   };
   return apiFetch<ProfileOut>("/terrain/profile", { method: "POST", body, signal });
+}
+
+/**
+ * What a refusal that names a wait means, by its code: the server limits how
+ * many profiles one person asks for, can't read the elevation just now, or
+ * in development is still adding it. A profile refused so is asked for once
+ * more after the wait (`profileWait`).
+ */
+const PUT_OFF: Readonly<Record<string, { status: number; words: string }>> = {
+  rate_limited: { status: 429, words: "Too many height profiles have been asked for just now." },
+  elevation_unavailable: { status: 503, words: "The heights along this line can't be read just now." },
+  elevation_preparing: { status: 503, words: "The heights along this line are being added now." },
+};
+
+/** Why the server put a profile off, in a sentence, and the wait it named, or null for any other failure. */
+export function profileRefusal(error: unknown): { words: string; wait: number | null } | null {
+  if (!(error instanceof ApiError) || !Object.hasOwn(PUT_OFF, error.code)) return null;
+  const known = PUT_OFF[error.code];
+  return known?.status === error.status ? { words: known.words, wait: error.retryAfterMs } : null;
+}
+
+/** How long to wait before asking for a refused profile again, or null when asking again won't help. */
+export function profileWait(error: unknown): number | null {
+  return profileRefusal(error)?.wait ?? null;
 }

@@ -17,7 +17,12 @@ function answerPoints(): URL[] {
   harness.answer("/geo/point", (url) => {
     asked.push(url);
     const lon = Number(url.searchParams.get("lon"));
-    return json({ grid_ref: "SU 12275 42213", nation: "england", elevation: 100 + Math.round((lon + 1.83) * 1e5) });
+    return json({
+      grid_ref: "SU 12275 42213",
+      nation: "england",
+      elevation: 100 + Math.round((lon + 1.83) * 1e5),
+      elevation_status: "ready",
+    });
   });
   return asked;
 }
@@ -36,6 +41,10 @@ describe("the height in the status bar", () => {
     const last = asked.at(-1);
     expect(last?.searchParams.get("lon")).toBe("-1.82628");
     expect(last?.searchParams.get("lat")).toBe("51.17882");
+    expect(screen.getByTestId("status-height")).toHaveAttribute(
+      "title",
+      "Ground height under the pointer, in metres above sea level, from the one-metre LIDAR",
+    );
     expect(screen.getByTestId("status-gridref")).toHaveAttribute(
       "title",
       "Grid reference under the pointer: SU 12275 42213",
@@ -74,16 +83,56 @@ describe("the height in the status bar", () => {
     expect(screen.getByTestId("status-gridref")).toHaveTextContent(/^SU \d{3} \d{3}$/);
   });
 
-  it("shows a dash where the server has no height data", async () => {
-    harness.answer("/geo/point", () => json({ grid_ref: "SU 1 2", nation: "england", elevation: null }));
+  it("shows a dash where nothing has a height, and says why", async () => {
+    harness.answer("/geo/point", () =>
+      json({ grid_ref: "SU 1 2", nation: "england", elevation: null, elevation_status: "none" }),
+    );
     renderShell();
     const map = await mapReady();
     act(() => map.fire("mousemove", { lngLat: { lng: -1.8262771, lat: 51.1788152 } }));
     await rest();
     await waitFor(() =>
-      expect(screen.getByTestId("status-height")).toHaveAttribute("title", "No height data under the pointer"),
+      expect(screen.getByTestId("status-height")).toHaveAttribute(
+        "title",
+        "No height under the pointer. There is no one-metre LIDAR here at all.",
+      ),
     );
     expect(screen.getByTestId("status-height")).toHaveTextContent(heightText(null));
+  });
+
+  it.each([
+    ["not_mirrored", "The one-metre LIDAR here exists, but isn't in our copy of it yet."],
+    ["preparing", "The one-metre LIDAR here is being added to our copy now."],
+    ["failed", "The one-metre LIDAR here couldn't be read lately."],
+    ["none", "There is no one-metre LIDAR here at all."],
+  ])("shows a height that isn't from the one-metre LIDAR as approximate, when it is %s", async (status, why) => {
+    harness.answer("/geo/point", () =>
+      json({ grid_ref: "SU 1 2", nation: "england", elevation: 160.6, elevation_status: status }),
+    );
+    renderShell();
+    const map = await mapReady();
+    act(() => map.fire("mousemove", { lngLat: { lng: -1.8262771, lat: 51.1788152 } }));
+    await rest();
+    await waitFor(() => expect(screen.getByTestId("status-height")).toHaveTextContent("≈161 m"));
+    expect(screen.getByTestId("status-height")).toHaveAttribute(
+      "title",
+      `Approximate ground height under the pointer, from the coarser national overview. ${why}`,
+    );
+  });
+
+  it("shows a height as approximate, with no reason, when the server gives a status this build doesn't know", async () => {
+    harness.answer("/geo/point", () =>
+      json({ grid_ref: "SU 1 2", nation: "england", elevation: 160.6, elevation_status: "from_a_later_server" }),
+    );
+    renderShell();
+    const map = await mapReady();
+    act(() => map.fire("mousemove", { lngLat: { lng: -1.8262771, lat: 51.1788152 } }));
+    await rest();
+    await waitFor(() => expect(screen.getByTestId("status-height")).toHaveTextContent("≈161 m"));
+    expect(screen.getByTestId("status-height")).toHaveAttribute(
+      "title",
+      "Approximate ground height under the pointer, from the coarser national overview.",
+    );
   });
 
   it("asks nothing on a phone, where the bar has no room for a height", async () => {

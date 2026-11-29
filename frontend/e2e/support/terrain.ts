@@ -1,6 +1,7 @@
 import type { Page } from "@playwright/test";
 import { BORDER_COVERAGE } from "../../src/test/fixtures/coverage.js";
-import { apiRoute } from "./network.js";
+import { apiRoute, tilesRoute } from "./network.js";
+import { solidPng } from "./png.js";
 
 /**
  * Stand-in answers for the terrain tools: a height profile shaped like a
@@ -51,4 +52,57 @@ export async function serveBorderCoverage(page: Page): Promise<void> {
   await page.route(apiRoute("/terrain/coverage"), (route) =>
     route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify(BORDER_COVERAGE) }),
   );
+}
+
+/** The address the composite view's tiles have once `drawCompositeHere` has run: this site's own, as the backend's are. */
+export const OWN_COMPOSITE_TILES = "/tiles/lidar/composite/{z}/{x}/{y}.png?v=e2e";
+
+/**
+ * Give the fixture's composite view this site's own tile address, as the
+ * backend's catalogue does, in place of the outside hillshade fixture mode
+ * draws it from. Its tiles are then fetched through the patient protocol
+ * (`map/patientTiles.ts`), which a test can answer with refusals. The
+ * fixture module is changed as the dev server sends it, so the app is left
+ * as it is.
+ */
+export async function drawCompositeHere(page: Page): Promise<void> {
+  await page.route(/\/src\/test\/fixtures\/meta\.ts(?:\?.*)?$/, async (route) => {
+    const response = await route.fetch();
+    const patch = `\n;metaFixture.layers.views.find((view) => view.id === "composite").tiles = [${JSON.stringify(OWN_COMPOSITE_TILES)}];\n`;
+    await route.fulfill({ response, body: `${await response.text()}${patch}` });
+  });
+}
+
+/** How the server answers one composite tile: drawn, or refused with a status, a code and perhaps a wait. */
+export type TileAnswer = "drawn" | { status: number; code: string; retryAfter?: number };
+
+export interface TerrainTileLog {
+  /** The address of every composite tile asked for, once per ask. */
+  asked: string[];
+}
+
+const TERRAIN_TILE = solidPng(512, 512, [110, 110, 110]);
+
+/**
+ * Answer the composite view's own tiles (see `drawCompositeHere`) with
+ * `answer`, which is told how often that tile has been asked for, counting
+ * this ask, so a test can refuse a first ask and draw the next.
+ */
+export async function answerCompositeTiles(page: Page, answer: (asks: number) => TileAnswer): Promise<TerrainTileLog> {
+  const log: TerrainTileLog = { asked: [] };
+  await page.route(tilesRoute("/lidar/composite/"), (route) => {
+    const url = route.request().url();
+    log.asked.push(url);
+    const outcome = answer(log.asked.filter((asked) => asked === url).length);
+    if (outcome === "drawn") return route.fulfill({ status: 200, contentType: "image/png", body: TERRAIN_TILE });
+    const headers: Record<string, string> =
+      outcome.retryAfter === undefined ? {} : { "Retry-After": String(outcome.retryAfter) };
+    return route.fulfill({
+      status: outcome.status,
+      contentType: "application/json",
+      headers,
+      body: JSON.stringify({ error: { code: outcome.code, message: "Not now." } }),
+    });
+  });
+  return log;
 }

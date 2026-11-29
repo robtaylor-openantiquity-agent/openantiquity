@@ -2,6 +2,7 @@ import { act, screen, waitFor, within } from "@testing-library/react";
 import { userEvent } from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { RasterView } from "../../api/meta.js";
+import { loadPatiently } from "../../map/patientTiles.js";
 import { coordinateText } from "../../map/StatusBar.js";
 import { useMapStore } from "../../map/store.js";
 import { useMapTool } from "../../map/tool.js";
@@ -307,6 +308,61 @@ describe("the height profile", () => {
     expect(await screen.findByRole("slider", { name: "Height along the line" })).toBeInTheDocument();
   });
 
+  describe("a profile the server puts off", () => {
+    function putOff(status: number, code: string, retryAfter?: number): Response {
+      const answer = apiError(status, code, "Not now.");
+      if (retryAfter !== undefined) answer.headers.set("Retry-After", String(retryAfter));
+      return answer;
+    }
+
+    it.each([
+      [429, "rate_limited", "Too many height profiles have been asked for just now."],
+      [503, "elevation_unavailable", "The heights along this line can't be read just now."],
+      [503, "elevation_preparing", "The heights along this line are being added now."],
+    ])("says so when it is refused with %s %s, and asks again once after the wait", async (status, code, words) => {
+      const answers = [putOff(status, code, 1), json(profileAnswer(2))];
+      api.on("POST /terrain/profile", () => answers.shift() ?? json(profileAnswer(2)));
+      open("/profile?line=-1.9,51.4,-1.8,51.45");
+      await mapReady();
+      expect(await screen.findByText(`${words} Asking again in a second.`)).toBeInTheDocument();
+      expect(
+        await screen.findByRole("slider", { name: "Height along the line" }, { timeout: 3000 }),
+      ).toBeInTheDocument();
+      expect(api.callsTo("POST /terrain/profile")).toHaveLength(2);
+    });
+
+    it("offers Try again once the second ask is refused too, and asks no more on its own", async () => {
+      const user = userEvent.setup();
+      let failing = true;
+      api.on("POST /terrain/profile", () =>
+        failing ? putOff(503, "elevation_unavailable", 1) : json(profileAnswer(2)),
+      );
+      open("/profile?line=-1.9,51.4,-1.8,51.45");
+      await mapReady();
+      expect(
+        await screen.findByRole("heading", { name: "The heights couldn't be loaded" }, { timeout: 3000 }),
+      ).toBeInTheDocument();
+      expect(
+        screen.getByText("The heights along this line can't be read just now. Try again in a moment."),
+      ).toBeInTheDocument();
+      expect(api.callsTo("POST /terrain/profile")).toHaveLength(2);
+      await new Promise((resolve) => setTimeout(resolve, 1200));
+      expect(api.callsTo("POST /terrain/profile")).toHaveLength(2);
+
+      failing = false;
+      await user.click(screen.getByRole("button", { name: "Try again" }));
+      expect(await screen.findByRole("slider", { name: "Height along the line" })).toBeInTheDocument();
+    });
+
+    it("isn't asked again when the refusal names no wait", async () => {
+      api.on("POST /terrain/profile", () => putOff(503, "elevation_unavailable"));
+      open("/profile?line=-1.9,51.4,-1.8,51.45");
+      await mapReady();
+      expect(await screen.findByRole("heading", { name: "The heights couldn't be loaded" })).toBeInTheDocument();
+      expect(api.callsTo("POST /terrain/profile")).toHaveLength(1);
+    });
+  });
+
   it("lets the map have its clicks back when the panel closes", async () => {
     const user = userEvent.setup();
     open("/profile");
@@ -426,6 +482,107 @@ describe("coverage", () => {
     expect(await screen.findByText(/Preparing the terrain here/, {}, { timeout: 3000 })).toBeInTheDocument();
     act(() => map.fire("sourcedata", { dataType: "source", sourceId: "view-composite", isSourceLoaded: true }));
     expect(screen.queryByText(/Preparing the terrain/)).toBeNull();
+  });
+
+  describe("a refused terrain tile", () => {
+    /** The catalogue with its composite view's tiles drawn by this site, as the backend's are. */
+    const ownTerrain = {
+      ...metaFixture,
+      layers: {
+        ...metaFixture.layers,
+        views: metaFixture.layers.views.map((view) =>
+          view.id === "composite" ? { ...view, tiles: ["/tiles/lidar/composite/{z}/{x}/{y}.png?v=t1"] } : view,
+        ),
+      },
+    };
+    const tile = (path = "/tiles/lidar/composite/15/16198/10594.png?v=t1") => `${window.location.origin}${path}`;
+
+    /** Ask for one tile the way MapLibre does, with each answer in turn and waits that last until `release`. */
+    function ask(url: string, ...answers: Response[]): { release: () => void; done: Promise<unknown> } {
+      let release = () => {};
+      const waiting = new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      const fetch = vi.fn(async () => answers.shift() ?? new Response("png"));
+      const done = loadPatiently({ url }, new AbortController(), { fetch, wait: () => waiting, random: () => 0 }).catch(
+        () => undefined,
+      );
+      return { release, done };
+    }
+
+    function refusal(status: number, code: string, retryAfter?: number): Response {
+      const headers: Record<string, string> = retryAfter === undefined ? {} : { "Retry-After": String(retryAfter) };
+      return new Response(JSON.stringify({ error: { code, message: "Not now." } }), { status, headers });
+    }
+
+    beforeEach(() => {
+      api.on("GET /meta", () => json(ownTerrain));
+    });
+
+    it.each([
+      [503, "tiles_busy", 1, "The terrain server is busy."],
+      [429, "rate_limited", 2, "The map has asked for a lot of terrain at once."],
+      [503, "elevation_unavailable", 20, "Some of the terrain here can't be read just now."],
+      [503, "elevation_preparing", 20, "Preparing the terrain here…"],
+    ])("says so at once from a %s %s that is asked for again", async (status, code, wait, words) => {
+      open("/#m=15/51.4286/-1.8542/0/0&v=composite");
+      const map = await mapReady();
+      act(() => map.fire("dataloading", { dataType: "source", sourceId: "view-composite" }));
+      const asked = ask(tile(), refusal(status, code, wait));
+      const notice = await screen.findByTestId("coverage-notice");
+      expect(notice).toHaveTextContent(words);
+      expect(notice).toHaveTextContent("Asking again in a moment.");
+      // Once the tile is drawn and the terrain is in, there is nothing to say.
+      asked.release();
+      await asked.done;
+      act(() => map.fire("sourcedata", { dataType: "source", sourceId: "view-composite", isSourceLoaded: true }));
+      expect(screen.queryByText(words)).toBeNull();
+    });
+
+    it("says a tile that was given up is blank, until the map moves", async () => {
+      open("/#m=15/51.4286/-1.8542/0/0&v=composite");
+      const map = await mapReady();
+      await ask(tile(), refusal(503, "elevation_unavailable", 600)).done;
+      const notice = await screen.findByTestId("coverage-notice");
+      expect(notice).toHaveTextContent("Some of the terrain here can't be read just now.");
+      expect(notice).toHaveTextContent("Those parts are blank for now. Move the map to ask again.");
+      // The rest of the terrain coming in leaves it said.
+      act(() => map.fire("idle"));
+      expect(screen.getByText(/Those parts are blank for now/)).toBeInTheDocument();
+      act(() => map.fire("movestart"));
+      expect(screen.queryByText(/Those parts are blank for now/)).toBeNull();
+    });
+
+    it.each(["elevation_supply_refused", "elevation_credentials_missing"])(
+      "says plainly that this server can't fetch the terrain when it is refused as %s",
+      async (code) => {
+        open("/#m=15/51.4286/-1.8542/0/0&v=composite");
+        await mapReady();
+        await ask(tile(), refusal(503, code, 1)).done;
+        expect(await screen.findByTestId("coverage-notice")).toHaveTextContent(
+          "This server can't fetch the terrain it doesn't hold yet, so those parts stay blank.",
+        );
+      },
+    );
+
+    it("says nothing about a refused tile of another layer, or a refusal with no code it knows", async () => {
+      open("/#m=15/51.4286/-1.8542/0/0&v=composite");
+      await mapReady();
+      await ask(tile("/tiles/lidar/slope/15/16198/10594.png?v=t1"), refusal(503, "elevation_unavailable")).done;
+      await ask(tile(), new Response("Bad gateway", { status: 502 })).done;
+      await ask(tile(), refusal(503, "a_code_from_a_later_server")).done;
+      await new Promise((resolve) => setTimeout(resolve, 50));
+      expect(screen.queryByText(/can't be read|Asking again|Those parts|can't fetch/)).toBeNull();
+    });
+
+    it("forgets a refusal when another view is chosen", async () => {
+      open("/#m=15/51.4286/-1.8542/0/0&v=composite");
+      await mapReady();
+      await ask(tile(), refusal(503, "elevation_unavailable")).done;
+      expect(await screen.findByText(/can't be read just now/)).toBeInTheDocument();
+      act(() => useMapStore.getState().setMainView("slope"));
+      expect(screen.queryByText(/can't be read just now/)).toBeNull();
+    });
   });
 
   it("says that a zoomed-out view draws only places looked at closely", async () => {

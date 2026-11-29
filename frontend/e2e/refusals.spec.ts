@@ -1,0 +1,150 @@
+import type { Locator, Page } from "@playwright/test";
+import { openMap } from "./support/app.js";
+import { expect, test } from "./support/fixtures.js";
+import { apiRoute } from "./support/network.js";
+import { answerCompositeTiles, drawCompositeHere, serveProfile } from "./support/terrain.js";
+
+/**
+ * What the map and the height profile say when the server refuses terrain:
+ * a tile refused as the live site refuses one (too busy, over the rate
+ * limit, or elevation it can't read just now), and a profile put off with a
+ * wait. Fixture mode, with the composite view's tiles drawn by this site as
+ * the backend's are (`drawCompositeHere`). Every refusal shows in the
+ * console as a failed load, so only uncaught errors count against a test.
+ */
+
+test.use({ pageProblems: "page-errors" });
+
+const AVEBURY = "#m=16/51.4286/-1.851/0/0&v=composite&o=osm:80:h,records:100:h,findings:100:h";
+
+function notice(page: Page): Locator {
+  return page.getByTestId("coverage-notice");
+}
+
+test.describe("a refused terrain tile", () => {
+  test("says the server is busy while a tile it put off is asked for again, then draws it", async ({ page }) => {
+    await drawCompositeHere(page);
+    const log = await answerCompositeTiles(page, (asks) =>
+      asks === 1 ? { status: 503, code: "tiles_busy", retryAfter: 1 } : "drawn",
+    );
+    await openMap(page, `/?panel=none${AVEBURY}`);
+    await expect(notice(page)).toHaveText("The terrain server is busy. Asking again in a moment.");
+    // Each tile is asked for twice, once refused and once drawn, and then there is nothing to say.
+    await expect(page.locator(".fc-map__pane--main")).toHaveAttribute("data-map-idle", "true", { timeout: 20_000 });
+    await expect(notice(page)).toHaveCount(0);
+    const tiles = new Set(log.asked);
+    expect(log.asked.length).toBe(tiles.size * 2);
+  });
+
+  test("says so when the map has asked for terrain too quickly, and waits as it was told", async ({ page }) => {
+    await drawCompositeHere(page);
+    const log = await answerCompositeTiles(page, (asks) =>
+      asks === 1 ? { status: 429, code: "rate_limited", retryAfter: 2 } : "drawn",
+    );
+    const started = Date.now();
+    await openMap(page, `/?panel=none${AVEBURY}`);
+    await expect(notice(page)).toHaveText("The map has asked for a lot of terrain at once. Asking again in a moment.");
+    await expect(notice(page)).toHaveCount(0, { timeout: 20_000 });
+    expect(Date.now() - started).toBeGreaterThan(2000);
+    expect(log.asked.length).toBe(new Set(log.asked).size * 2);
+  });
+
+  test("says which parts are blank when the elevation can't be read, asks no more, and asks again once the map moves", async ({
+    page,
+  }) => {
+    await drawCompositeHere(page);
+    let unreadable = true;
+    const log = await answerCompositeTiles(page, () =>
+      unreadable ? { status: 503, code: "elevation_unavailable", retryAfter: 60 } : "drawn",
+    );
+    await openMap(page, `/?panel=none${AVEBURY}`);
+    await expect(notice(page)).toHaveText(
+      "Some of the terrain here can't be read just now. Those parts are blank for now. Move the map to ask again.",
+    );
+    // The server said a minute, which is past what a tile waits, so no tile is asked for again on its
+    // own. (The map gives a failing layer one second attempt of its own a few seconds later.)
+    expect(new Set(log.asked).size).toBe(log.asked.length);
+    await page.waitForTimeout(1000);
+    expect(new Set(log.asked).size).toBe(log.asked.length);
+    const asked = log.asked.length;
+
+    unreadable = false;
+    await page.locator(".fc-map__pane--main canvas").focus();
+    await page.keyboard.press("ArrowRight");
+    await expect(notice(page)).toHaveCount(0);
+    await expect.poll(() => log.asked.length).toBeGreaterThan(asked);
+  });
+});
+
+test.describe("a refused height profile", () => {
+  const LINE = "/profile?line=-1.8535,51.4286,-1.8495,51.4286";
+
+  /**
+   * How many profile requests reached the page with an answer. React's
+   * development checks mount the panel twice, and the first request is
+   * cancelled, so only those that finished are counted.
+   */
+  function answered(page: Page): { count: number } {
+    const tally = { count: 0 };
+    page.on("requestfinished", (request) => {
+      if (new URL(request.url()).pathname === "/api/v1/terrain/profile") tally.count += 1;
+    });
+    return tally;
+  }
+
+  function profilePanel(page: Page): Locator {
+    return page.locator(".fc-panel").filter({ has: page.getByRole("heading", { name: "Height profile", level: 2 }) });
+  }
+
+  test("says why it waits when the server limits it, asks again once after the wait, and draws it", async ({
+    page,
+  }) => {
+    const asked = answered(page);
+    await serveProfile(page);
+    await page.route(apiRoute("/terrain/profile"), (route) => {
+      if (asked.count > 0) return route.fallback();
+      return route.fulfill({
+        status: 429,
+        contentType: "application/json",
+        headers: { "Retry-After": "2" },
+        body: JSON.stringify({ error: { code: "rate_limited", message: "Too many requests." } }),
+      });
+    });
+    await openMap(page, `${LINE}${AVEBURY}`);
+    const profile = profilePanel(page);
+    await expect(
+      profile.getByText("Too many height profiles have been asked for just now. Asking again in 2 seconds."),
+    ).toBeVisible();
+    await expect(profile.getByRole("slider", { name: "Height along the line" })).toBeVisible();
+    expect(asked.count).toBe(2);
+  });
+
+  test("offers Try again when the elevation still can't be read after the one wait", async ({ page }) => {
+    let readable = false;
+    const asked = answered(page);
+    await serveProfile(page);
+    await page.route(apiRoute("/terrain/profile"), (route) => {
+      if (readable) return route.fallback();
+      return route.fulfill({
+        status: 503,
+        contentType: "application/json",
+        headers: { "Retry-After": "1" },
+        body: JSON.stringify({ error: { code: "elevation_unavailable", message: "Elevation isn't available." } }),
+      });
+    });
+    await openMap(page, `${LINE}${AVEBURY}`);
+    const profile = profilePanel(page);
+    await expect(profile.getByRole("heading", { name: "The heights couldn't be loaded" })).toBeVisible();
+    await expect(
+      profile.getByText("The heights along this line can't be read just now. Try again in a moment."),
+    ).toBeVisible();
+    expect(asked.count).toBe(2);
+    // Nothing more is asked on its own.
+    await page.waitForTimeout(1500);
+    expect(asked.count).toBe(2);
+
+    readable = true;
+    await profile.getByRole("button", { name: "Try again" }).click();
+    await expect(profile.getByRole("slider", { name: "Height along the line" })).toBeVisible();
+  });
+});

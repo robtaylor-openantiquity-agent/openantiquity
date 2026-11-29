@@ -343,6 +343,7 @@ test("a ground photo, a hidden comment and the nearest place", async ({ page }) 
         grid_ref: "SU 1025 6996",
         nation: "england",
         elevation: 160,
+        elevation_status: "ready",
         place: { name: "Avebury", kind: "village", distance_m: 640, source: null },
       }),
     }),

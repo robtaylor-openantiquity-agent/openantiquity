@@ -14,10 +14,23 @@
  * limits here run out. Then, and for any other failure, the tile fails as it
  * would have.
  *
+ * The refusal's code says what is wrong, and is read from its error
+ * envelope. A 503 or a 429 that names a `Retry-After` is asked for again:
+ * `tiles_busy`, `rate_limited`, `elevation_unavailable` while the server
+ * remembers a failed read, and in development `elevation_preparing`. Two
+ * codes never are, whatever they name, because asking again won't help
+ * until someone puts the elevation supply right. A tile is never asked for
+ * sooner than the server said. Each refusal is told to `onTileRefused`
+ * listeners, so the map can say what is happening (Decision 0016 is why
+ * the server answers at once rather than waiting).
+ *
  * The protocol is registered once, where the app starts (`tileProtocol.ts`).
  * Until it is, addresses are left as they are and MapLibre fetches them
  * itself, so a map made without it still draws.
  */
+
+import { retryAfterMs } from "../api/client.js";
+import { isRecord } from "../api/guards.js";
 
 /** Put before a tile address's own scheme, so `patient+https` is the protocol MapLibre looks up. */
 const PREFIX = "patient+";
@@ -34,6 +47,11 @@ const MIN_WAIT_MS = 1000;
 const BACK_OFF = 0.5;
 /** The most that is added to a wait at random, so a screenful of tiles doesn't come back all at once. */
 const JITTER_MS = 400;
+
+/** Refusals that are asked again when they name a wait: the server is busy, limiting, or still working. */
+const RETRIED_STATUSES: ReadonlySet<number> = new Set([429, 503]);
+/** Refusals that asking again won't mend, which are never asked again whatever wait they name. */
+const NEVER_RETRIED: ReadonlySet<string> = new Set(["elevation_supply_refused", "elevation_credentials_missing"]);
 
 /** The tiles the server draws on its tile workers, which are the ones it may put off (`api/tiles.py`). */
 const DRAWN_PATHS = ["/tiles/lidar/", "/tiles/dem/"] as const;
@@ -83,10 +101,15 @@ function sleep(ms: number, signal: AbortSignal): Promise<void> {
   });
 }
 
-/** The server's `Retry-After` in milliseconds, or null when it named no wait this can read. */
-function retryAfterMs(response: Response): number | null {
-  const seconds = Number(response.headers.get("Retry-After"));
-  return Number.isFinite(seconds) && seconds >= 0 && response.headers.has("Retry-After") ? seconds * 1000 : null;
+/** The code in a refusal's error envelope, such as `tiles_busy`, or null when it has none. The body is read. */
+async function refusalCode(response: Response): Promise<string | null> {
+  try {
+    const payload: unknown = await response.json();
+    const error = isRecord(payload) && isRecord(payload.error) ? payload.error : undefined;
+    return typeof error?.code === "string" && error.code !== "" ? error.code : null;
+  } catch {
+    return null;
+  }
 }
 
 /** A tile the server refused, with the fields MapLibre's own request error has and its listeners read. */
@@ -95,14 +118,36 @@ export class TileRefusedError extends Error {
     readonly status: number,
     readonly statusText: string,
     readonly url: string,
+    /** The code from the refusal's error envelope, or null when it had none. */
+    readonly code: string | null = null,
   ) {
-    super(`Tile refused (${status}): ${url}`);
+    super(`Tile refused (${status}${code ? ` ${code}` : ""}): ${url}`);
     this.name = "TileRefusedError";
   }
 }
 
-function failure(response: Response, url: string): TileRefusedError {
-  return new TileRefusedError(response.status, response.statusText, url);
+/** One refusal of one tile: what the server said, and whether the tile is being asked for again. */
+export interface TileRefusal {
+  url: string;
+  status: number;
+  code: string | null;
+  /** True while the tile waits to be asked for again, false once it is given up. */
+  retrying: boolean;
+}
+
+type RefusalListener = (refusal: TileRefusal) => void;
+const refusalListeners = new Set<RefusalListener>();
+
+/** Call `listener` with every refusal of a patient tile. Returns a function that stops listening. */
+export function onTileRefused(listener: RefusalListener): () => void {
+  refusalListeners.add(listener);
+  return () => {
+    refusalListeners.delete(listener);
+  };
+}
+
+function tell(refusal: TileRefusal): void {
+  for (const listener of [...refusalListeners]) listener(refusal);
 }
 
 /** Fetch one tile, asking again while the server says it is busy. The shape MapLibre's `addProtocol` wants. */
@@ -126,13 +171,21 @@ export async function loadPatiently(
         expires: response.headers.get("Expires"),
       };
     }
-    const named = response.status === 503 ? retryAfterMs(response) : null;
-    if (named === null || attempt >= MAX_TRIES) throw failure(response, url);
-    const longer = Math.max(named, MIN_WAIT_MS) * (1 + BACK_OFF * (attempt - 1));
-    const pause = Math.min(longer + random() * JITTER_MS, MAX_WAIT_MS - waited);
-    if (pause <= 0) throw failure(response, url);
-    // The body isn't read, so it is let go before the wait.
-    await response.body?.cancel();
+    const { status } = response;
+    const code = await refusalCode(response);
+    const named =
+      RETRIED_STATUSES.has(status) && !(code !== null && NEVER_RETRIED.has(code))
+        ? retryAfterMs(response.headers.get("Retry-After"))
+        : null;
+    const longer = named === null ? null : Math.max(named, MIN_WAIT_MS) * (1 + BACK_OFF * (attempt - 1));
+    const left = MAX_WAIT_MS - waited;
+    // Never asked for sooner than the server said: a wait past what is left gives the tile up now.
+    if (longer === null || attempt >= MAX_TRIES || longer > left) {
+      tell({ url, status, code, retrying: false });
+      throw new TileRefusedError(status, response.statusText, url, code);
+    }
+    const pause = Math.min(longer + random() * JITTER_MS, left);
+    tell({ url, status, code, retrying: true });
     await wait(pause, signal);
     waited += pause;
   }
