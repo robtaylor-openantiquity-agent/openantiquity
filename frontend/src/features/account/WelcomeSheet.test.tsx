@@ -3,6 +3,7 @@ import { userEvent } from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { type ApiRoutes, apiError, routeApi } from "../../test/apiRoutes.js";
 import { meFixture, newcomerFixture } from "../../test/fixtures/me.js";
+import { metaFixture } from "../../test/fixtures/meta.js";
 import { json, renderShell, setUpShellTests } from "../../test/shellHarness.js";
 import { resetDraftsForTests } from "../drafts/store.js";
 import { useAccountUi } from "./requireAccount.js";
@@ -34,7 +35,11 @@ describe("the welcome sheet", () => {
     expect(w.getByRole("radiogroup", { name: "How old are you?" })).toBeInTheDocument();
     expect(w.getAllByRole("radio").map((radio) => radio.textContent)).toEqual(["Under 16", "16 or 17", "18 or over"]);
     expect(w.getByRole("checkbox", { name: "I accept the contributor terms" })).not.toBeChecked();
-    expect(w.getByText(/published under CC BY 4\.0/)).toBeInTheDocument();
+    expect(w.getByText(/What you add is public and published under/)).toBeInTheDocument();
+    // The licence is linked through the address /meta gives, in another tab.
+    const licence = w.getByRole("link", { name: /^CC BY 4\.0 ?\(opens in a new tab\)$/ });
+    expect(licence).toHaveAttribute("href", metaFixture.app.contribution_licence_url);
+    expect(licence).toHaveAttribute("target", "_blank");
     // The only fields are the handle and the terms box. The bands are buttons.
     expect(sheet.querySelectorAll("input, textarea, select")).toHaveLength(2);
   });

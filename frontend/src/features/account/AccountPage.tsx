@@ -22,6 +22,7 @@ import { Notice } from "./Notice.js";
 import { useAccountUi } from "./requireAccount.js";
 import { signedIn, signedOut, useSession } from "./session.js";
 import "./account.css";
+import { Licence } from "../about/notices.js";
 
 const MAX_BIO = 1000;
 const MAX_DISPLAY_NAME = 60;
@@ -159,7 +160,11 @@ function DeleteAccount() {
   const [open, setOpen] = useState(false);
   const [busy, setBusy] = useState(false);
   const [discardDrafts, setDiscardDrafts] = useState(true);
-  const licence = meta.data?.app.contribution_licence ?? "an open licence";
+  const licence = meta.data ? (
+    <Licence meta={meta.data} words={meta.data.app.contribution_licence} />
+  ) : (
+    "an open licence"
+  );
 
   async function remove(): Promise<void> {
     setBusy(true);

@@ -3,6 +3,7 @@ import { userEvent } from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { type ApiRoutes, apiError, routeApi } from "../../test/apiRoutes.js";
 import { meFixture, newcomerFixture } from "../../test/fixtures/me.js";
+import { metaFixture } from "../../test/fixtures/meta.js";
 import { json, renderShell, setUpShellTests } from "../../test/shellHarness.js";
 import {
   DRAFTS_STORAGE_KEY,
@@ -217,7 +218,11 @@ describe("the account page", () => {
     await userEvent.click(await p.findByRole("button", { name: "Delete my account" }));
     const dialog = await screen.findByRole("dialog", { name: "Delete your account?" });
     expect(within(dialog).getByText(/credited to “Former member”/)).toBeInTheDocument();
-    expect(within(dialog).getByText(/published under CC BY 4\.0/)).toBeInTheDocument();
+    expect(within(dialog).getByText(/They were published under/)).toBeInTheDocument();
+    expect(within(dialog).getByRole("link", { name: /^CC BY 4\.0 ?\(opens in a new tab\)$/ })).toHaveAttribute(
+      "href",
+      metaFixture.app.contribution_licence_url,
+    );
     expect(within(dialog).getByText(/can't be undone/)).toBeInTheDocument();
     expect(api.callsTo("DELETE /auth/me")).toEqual([]);
 

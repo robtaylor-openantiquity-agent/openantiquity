@@ -15,6 +15,7 @@ import { Notice } from "./Notice.js";
 import { useAccountUi } from "./requireAccount.js";
 import { signedIn, signedOut, useSession } from "./session.js";
 import "./account.css";
+import { Licence } from "../about/notices.js";
 
 const UNDER_16 = "under_16";
 
@@ -211,8 +212,8 @@ function WelcomeForm({ me, meta }: { me: Me; meta: Meta }) {
               I accept the contributor terms
             </label>
             <p className="fc-field__hint" id="welcome-terms-hint">
-              What you add is public and published under {meta.app.contribution_licence}, so anyone may reuse it with
-              credit. If you leave, it stays on the map, credited to “Former member”.{" "}
+              What you add is public and published under <Licence meta={meta} words={meta.app.contribution_licence} />,
+              so anyone may reuse it with credit. If you leave, it stays on the map, credited to “Former member”.{" "}
               <a
                 href={safeLinkHref(meta.auth.terms?.url) ?? TERMS_FALLBACK_URL}
                 target="_blank"
