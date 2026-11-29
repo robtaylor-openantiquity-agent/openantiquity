@@ -35,7 +35,8 @@ interface TerrainLoadingState {
    * again is forgotten once the terrain is in, or the map moves. One given
    * up leaves its part of the map blank, so it is kept until another view is
    * chosen, or the map has moved and the terrain then drawn has come in with
-   * none of it refused.
+   * none of it refused. A refusal being asked for again never replaces one
+   * given up.
    */
   refusal: TerrainRefusal | null;
   setPreparing: (preparing: boolean) => void;
@@ -50,6 +51,8 @@ export const useTerrainLoading = create<TerrainLoadingState>()((set, get) => ({
   },
   setRefusal: (refusal) => {
     const current = get().refusal;
+    // A tile given up leaves its part blank however the others fare, so one asked for again never replaces it.
+    if (refusal?.retrying && current !== null && !current.retrying) return;
     const same = current?.code === refusal?.code && current?.retrying === refusal?.retrying;
     if (!same) set({ refusal });
   },

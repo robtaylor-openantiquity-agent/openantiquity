@@ -567,6 +567,23 @@ describe("coverage", () => {
       expect(screen.queryByText(/Those parts are blank for now/)).toBeNull();
     });
 
+    it("keeps saying a tile was given up while another is asked for again, and after that one is drawn", async () => {
+      open("/#m=15/51.4286/-1.8542/0/0&v=composite");
+      const map = await mapReady();
+      await ask(tile(), refusal(503, "elevation_unavailable", 600)).done;
+      const notice = await screen.findByTestId("coverage-notice");
+      expect(notice).toHaveTextContent("Those parts are blank for now.");
+      const other = ask(tile("/tiles/lidar/composite/15/16199/10594.png?v=t1"), refusal(503, "tiles_busy", 1));
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      expect(screen.getByTestId("coverage-notice")).toHaveTextContent("Those parts are blank for now.");
+      expect(screen.queryByText(/Asking again in a moment/)).toBeNull();
+      other.release();
+      await other.done;
+      act(() => map.fire("sourcedata", { dataType: "source", sourceId: "view-composite", isSourceLoaded: true }));
+      act(() => map.fire("idle"));
+      expect(screen.getByTestId("coverage-notice")).toHaveTextContent("Some of the terrain here can't be read just now.");
+    });
+
     it.each(["elevation_supply_refused", "elevation_credentials_missing"])(
       "says plainly that this server can't fetch the terrain when it is refused as %s",
       async (code) => {
