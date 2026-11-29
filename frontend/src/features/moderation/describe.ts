@@ -7,7 +7,7 @@
  */
 
 import type { Meta } from "../../api/meta.js";
-import { labelOf, levelLabel, lowerFirst } from "../finding/describe.js";
+import { labelOf, levelWord } from "../finding/describe.js";
 import { pointWords } from "../people/describe.js";
 import { roleWords } from "../people/roles.js";
 import type { Action, ActionKind, Report, Target, TargetKind } from "./api.js";
@@ -66,15 +66,6 @@ const VERBS: Record<ActionKind, string> = {
 
 function text(value: unknown): string | null {
   return typeof value === "string" ? value : null;
-}
-
-/**
- * A level inside a sentence, as `/meta` names it: "protected". A level
- * `/meta` doesn't list, kept in the log from another version, is shown by its
- * code, spaced.
- */
-function levelWord(meta: Meta, level: string): string {
-  return lowerFirst(levelLabel(meta, level));
 }
 
 /** What changed, from the action's data: "from Member to Trusted member", "from protected to open". */

@@ -170,13 +170,18 @@ export function levelLabel(meta: Meta, level: string): string {
   return labelOf(meta.vocab.sensitivity_levels, level);
 }
 
+/** A level's name inside a sentence, such as "protected", in `/meta`'s words or made from its code. */
+export function levelWord(meta: Meta, level: string): string {
+  return lowerFirst(levelLabel(meta, level));
+}
+
 /**
  * "It's protected now. Only people who have signed in see its exact place…",
  * in `/meta`'s words. A level `/meta` doesn't list is named, and nothing more is said.
  */
 export function levelNow(meta: Meta, level: string): string {
   const words = sensitivityLevel(meta, level);
-  const now = `It's ${lowerFirst(levelLabel(meta, level))} now.`;
+  const now = `It's ${levelWord(meta, level)} now.`;
   return words ? `${now} ${words.who_sees}` : now;
 }
 

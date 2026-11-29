@@ -3,7 +3,6 @@ import { useRef, useState } from "react";
 import { useNavigate } from "react-router";
 import type { Meta } from "../../api/meta.js";
 import { Button } from "../../ui/Button.js";
-import { ChipGroup } from "../../ui/Chip.js";
 import { Dialog } from "../../ui/Dialog.js";
 import { Field } from "../../ui/Field.js";
 import { toast } from "../../ui/toastStore.js";
@@ -15,9 +14,10 @@ import { savedPath } from "../mark/ChangeShapePanel.js";
 import { changeShapePath, suggestPath } from "../mark/editingKey.js";
 import { removeMarkingPath } from "../moderation/paths.js";
 import { changeSensitivity, exportUrl, lowerSensitivity, updateFinding, withdrawFinding } from "./api.js";
-import { levelLabel, levelNow, sensitivityLevel, shownClass, type ViewerPosition } from "./describe.js";
+import { levelNow, shownClass, type ViewerPosition } from "./describe.js";
 import { reasonOf, toastFailure } from "./feedback.js";
 import { OfferDialog, OfferStanding } from "./Keeping.js";
+import { LevelChooser } from "./LevelChooser.js";
 import { type PositionField, positionFields, positionWords } from "./positionInText.js";
 import type { FindingDetail, FindingUpdate } from "./types.js";
 
@@ -231,14 +231,7 @@ function RaiseDialog({
       }
     >
       <div className="fc-dialog-form">
-        <p>{levelNow(meta, finding.sensitivity)}</p>
-        <ChipGroup
-          label="New level"
-          value={level}
-          onChange={(value) => setLevel(value as Sensitivity)}
-          options={above.map((id) => ({ id, label: levelLabel(meta, id) }))}
-        />
-        {level ? <p>{sensitivityLevel(meta, level)?.who_sees}</p> : null}
+        <LevelChooser meta={meta} now={finding.sensitivity} choices={above} chosen={level} onChoose={setLevel} />
         <p className="fc-finding__hint">Only a moderator can lower it again.</p>
       </div>
     </Dialog>
@@ -301,14 +294,7 @@ function LowerDialog({
       }
     >
       <div className="fc-dialog-form">
-        <p>{levelNow(meta, finding.sensitivity)}</p>
-        <ChipGroup
-          label="New level"
-          value={level}
-          onChange={(value) => setLevel(value as Sensitivity)}
-          options={below.map((id) => ({ id, label: levelLabel(meta, id) }))}
-        />
-        {level ? <p>{sensitivityLevel(meta, level)?.who_sees}</p> : null}
+        <LevelChooser meta={meta} now={finding.sensitivity} choices={below} chosen={level} onChoose={setLevel} />
         <Field label="Why" hint="Kept in the moderation log, which only moderators read." error={problem ?? undefined}>
           {(control) => (
             <textarea

@@ -5,7 +5,7 @@
  */
 
 import type { FindReporting, Meta } from "../../api/meta.js";
-import { levelLabel, lowerFirst, sensitivityLevel } from "../finding/describe.js";
+import { levelWord, sensitivityLevel } from "../finding/describe.js";
 
 /**
  * Who will see exactly where a new finding of this class is, in `/meta`'s
@@ -17,7 +17,7 @@ export function sensitivityNotice(meta: Meta, featureClass: string | null): stri
   const level = meta.vocab.feature_classes.find((candidate) => candidate.id === featureClass)?.sensitivity;
   const lowest = meta.vocab.sensitivity_levels[0]?.id;
   if (level === undefined || lowest === undefined || level === lowest) return null;
-  const starts = `Findings like this start ${lowerFirst(levelLabel(meta, level))}.`;
+  const starts = `Findings like this start ${levelWord(meta, level)}.`;
   const words = sensitivityLevel(meta, level);
   return words ? `${starts} ${words.who_sees}` : starts;
 }
