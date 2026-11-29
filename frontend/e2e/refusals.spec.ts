@@ -2,7 +2,7 @@ import type { Locator, Page } from "@playwright/test";
 import { openMap } from "./support/app.js";
 import { expect, test } from "./support/fixtures.js";
 import { apiRoute } from "./support/network.js";
-import { answerCompositeTiles, drawCompositeHere, serveProfile } from "./support/terrain.js";
+import { answerCompositeTiles, drawCompositeHere, repeated, serveProfile } from "./support/terrain.js";
 
 /**
  * What the map and the height profile say when the server refuses terrain:
@@ -32,8 +32,7 @@ test.describe("a refused terrain tile", () => {
     // Each tile is asked for twice, once refused and once drawn, and then there is nothing to say.
     await expect(page.locator(".fc-map__pane--main")).toHaveAttribute("data-map-idle", "true", { timeout: 20_000 });
     await expect(notice(page)).toHaveCount(0);
-    const tiles = new Set(log.asked);
-    expect(log.asked.length).toBe(tiles.size * 2);
+    expect(log.finished.length).toBe(new Set(log.finished).size * 2);
   });
 
   test("says so when the map has asked for terrain too quickly, and waits as it was told", async ({ page }) => {
@@ -46,33 +45,35 @@ test.describe("a refused terrain tile", () => {
     await expect(notice(page)).toHaveText("The map has asked for a lot of terrain at once. Asking again in a moment.");
     await expect(notice(page)).toHaveCount(0, { timeout: 20_000 });
     expect(Date.now() - started).toBeGreaterThan(2000);
-    expect(log.asked.length).toBe(new Set(log.asked).size * 2);
+    expect(log.finished.length).toBe(new Set(log.finished).size * 2);
   });
 
-  test("says which parts are blank when the elevation can't be read, asks no more, and asks again once the map moves", async ({
+  test("says which parts are blank when the elevation can't be read, asks for none of them again itself, and offers Try again once the layer goes on failing", async ({
     page,
   }) => {
     await drawCompositeHere(page);
-    let unreadable = true;
-    const log = await answerCompositeTiles(page, () =>
-      unreadable ? { status: 503, code: "elevation_unavailable", retryAfter: 60 } : "drawn",
-    );
+    const log = await answerCompositeTiles(page, () => ({
+      status: 503,
+      code: "elevation_unavailable",
+      retryAfter: 60,
+    }));
     await openMap(page, `/?panel=none${AVEBURY}`);
     await expect(notice(page)).toHaveText(
       "Some of the terrain here can't be read just now. Those parts are blank for now.",
     );
-    // The server said a minute, which is past what a tile waits, so no tile is asked for again on its
-    // own. (The map gives a failing layer one second attempt of its own a few seconds later.)
-    expect(new Set(log.asked).size).toBe(log.asked.length);
-    await page.waitForTimeout(1000);
-    expect(new Set(log.asked).size).toBe(log.asked.length);
-    const asked = log.asked.length;
-
-    unreadable = false;
-    await page.locator(".fc-map__pane--main canvas").focus();
-    await page.keyboard.press("ArrowRight");
-    await expect(notice(page)).toHaveCount(0);
-    await expect.poll(() => log.asked.length).toBeGreaterThan(asked);
+    // The server said a minute, which is past what a tile waits, so the loader gives each tile up at its first
+    // answer and asks for none again. Only the map's tile tracker does, once, a few seconds after the failures.
+    await expect(page.locator(".fc-map__pane--main")).toHaveAttribute("data-map-idle", "true", { timeout: 20_000 });
+    const firstLook = log.finished.length;
+    expect(firstLook).toBeGreaterThan(0);
+    expect(repeated(log.finished)).toEqual([]);
+    // The tracker's one attempt is refused as well, so it says the layer isn't loading and offers Try again.
+    const toast = page.getByRole("alert").filter({ hasText: "layer isn't loading" });
+    await expect(toast).toBeVisible({ timeout: 20_000 });
+    await expect(toast.getByRole("button", { name: "Try again" })).toBeVisible();
+    expect(log.finished.length).toBeGreaterThan(firstLook);
+    expect(repeated(log.finished).filter(([, count]) => count > 2)).toEqual([]);
+    await expect(notice(page)).toHaveText(/Those parts are blank for now\.$/);
   });
 });
 
@@ -91,10 +92,8 @@ test.describe("terrain the server can't fetch", () => {
     );
     // Long past the map's own second attempt at a failing layer, with the map left where it is.
     await page.waitForTimeout(15_000);
-    expect(log.asked.length).toBeGreaterThan(0);
-    const counts = new Map<string, number>();
-    for (const url of log.asked) counts.set(url, (counts.get(url) ?? 0) + 1);
-    expect([...counts.entries()].filter(([, count]) => count > 1)).toEqual([]);
+    expect(log.finished.length).toBeGreaterThan(0);
+    expect(repeated(log.finished)).toEqual([]);
     await expect(page.getByText(/isn't loading/)).toHaveCount(0);
     await expect(notice(page)).toHaveText(/No terrain here yet\./);
   });

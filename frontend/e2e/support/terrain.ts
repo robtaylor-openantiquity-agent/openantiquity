@@ -77,8 +77,21 @@ export async function drawCompositeHere(page: Page): Promise<void> {
 export type TileAnswer = "drawn" | { status: number; code: string; retryAfter?: number };
 
 export interface TerrainTileLog {
-  /** The address of every composite tile asked for, once per ask. */
+  /** The address of every composite tile asked for, once per ask, including asks the map cancelled. */
   asked: string[];
+  /**
+   * The address of every composite tile whose ask was answered and reached
+   * the page. An ask the map cancelled and made again is counted once, so
+   * this is what to count when asking how often a tile was asked for.
+   */
+  finished: string[];
+}
+
+/** The addresses in `urls` that appear more than once, with how often. */
+export function repeated(urls: readonly string[]): Array<[string, number]> {
+  const counts = new Map<string, number>();
+  for (const url of urls) counts.set(url, (counts.get(url) ?? 0) + 1);
+  return [...counts.entries()].filter(([, count]) => count > 1);
 }
 
 const TERRAIN_TILE = solidPng(512, 512, [110, 110, 110]);
@@ -89,7 +102,10 @@ const TERRAIN_TILE = solidPng(512, 512, [110, 110, 110]);
  * this ask, so a test can refuse a first ask and draw the next.
  */
 export async function answerCompositeTiles(page: Page, answer: (asks: number) => TileAnswer): Promise<TerrainTileLog> {
-  const log: TerrainTileLog = { asked: [] };
+  const log: TerrainTileLog = { asked: [], finished: [] };
+  page.on("requestfinished", (request) => {
+    if (new URL(request.url()).pathname.startsWith("/tiles/lidar/composite/")) log.finished.push(request.url());
+  });
   await page.route(tilesRoute("/lidar/composite/"), (route) => {
     const url = route.request().url();
     log.asked.push(url);
