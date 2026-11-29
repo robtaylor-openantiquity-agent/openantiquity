@@ -1,4 +1,4 @@
-# Handoff — Interface sync and verification (wave f3 is on `main`; WS9's documents still to do)
+# Handoff — Interface sync and verification (wave f3 is live; WS9's documents still to do)
 
 **Created:** 2026-11-12
 **Updated:** 2026-11-29
@@ -15,9 +15,9 @@ See docs/handoff-discipline.md for the migration table.
 
 ## Goal & next-up
 
-**Goal of this session:** run wave f3 of the interface work and land it. It is on `main` as of 2026-11-29 and not yet on the live site.
+**Goal of this session:** run wave f3 of the interface work and land it. It is on `main` and on the live site since 2026-11-29.
 
-**Next session should pick up:** the deploy if it hasn't been done (follow-up 1), then WS9's documents (follow-up 2).
+**Next session should pick up:** WS9's documents (follow-up 1).
 
 **Verification command:**
 
@@ -25,7 +25,7 @@ See docs/handoff-discipline.md for the migration table.
 git status --short && git log --oneline -1 && git worktree list
 # Expect: clean, and no worktree named f3-sync
 curl -s https://openantiquity.org/api/v1/meta | python3 -c "import json,sys; print(json.load(sys.stdin)['app']['commit'])"
-# Expect: the commit of main that holds wave f3, once follow-up 1 is done. 32f62d6 is the release before it
+# Expect: a3f5eed60af06e4794d5ede9b7316ef9497ec250, the release that holds wave f3, or a later commit of main
 docker compose -f infra/docker-compose.yml up -d db
 cd backend && uv run pytest -q
 # Expect: 6319 passed, 5 skipped, 1 deselected, in about twelve minutes
@@ -48,6 +48,7 @@ Port 8000 on this machine belongs to an unrelated service: never use it for the 
 - Wave f3 ran as one workflow of seven agents in one worktree: four builders in turn, two reviewers, one fix pass. Four more Opus reviewers then read its whole diff for reuse, needless complexity, wasted requests and fixes at the wrong depth, and a second fix pass acted on what they found. It changed the interface and `docs/ARCHITECTURE.md` only.
 - The interface now reads from the API what it used to keep copies of. `CHANGELOG.md` says what that means for a reader, and WS7 in the plan says what was adopted.
 - Before the wave landed, its parsers were run over the live site's own `/meta` and `/geo/point` answers, and they accept them.
+- It was released on 2026-11-29 as `a3f5eed`, with the weekly refresh ([the hosting handoff](hosting-on-fly-handoff.md)). The live map and the guide were each loaded once afterwards in a browser: both drew with no error, and the guide's ladder gives the server's numbers.
 
 Three things changed that the owner may want a say in:
 
@@ -57,11 +58,7 @@ Three things changed that the owner may want a say in:
 
 ## Open follow-ups (priority-ordered)
 
-### 1. Deploy wave f3 (minutes)
-
-Deploy the web app with `deploy.yml`, then the jobs image's `build` and `schedule` in the same sitting ([the hosting handoff](hosting-on-fly-handoff.md)). Don't deploy before the refresh check of 2026-11-29 has been read on that thread, so that the check is of one release. Afterwards the live site's `/meta` gives the new commit, and this follow-up and the first line of the goal come out of this file.
-
-### 2. WS9's documents (a day)
+### 1. WS9's documents (a day)
 
 [`v1-england.md`](../plans/v1-england.md), WS9. The security review is done. Left:
 
@@ -70,7 +67,7 @@ Deploy the web app with `deploy.yml`, then the jobs image's `build` and `schedul
 - An end-to-end run of the whole loop on a clean database.
 - `CHANGELOG.md` and the plan brought up to date.
 
-### 3. A small backend track for what the interface still holds (a day)
+### 2. A small backend track for what the interface still holds (a day)
 
 Wave f3 changed no backend code. The interface still decides or words these itself because no route gives them. Each is a candidate for the API, in rough order of worth:
 
@@ -86,7 +83,7 @@ Wave f3 changed no backend code. The interface still decides or words these itse
 - **Words with no route:** the kinds of helper in Help wanted and each strand's name, the names of roles, of moderation actions and of what they act on, and the words for a stance, an outcome and a kind of credit.
 - A comment in `schemas/activity.py` says a vote's ladder step names its item. It doesn't: `evidence_id` is null for a vote.
 
-### 4. Interface leftovers the wave turned up (hours)
+### 3. Interface leftovers the wave turned up (hours)
 
 - Dates are formatted in local time on a record's page and in investigations, and in UTC on a finding's page. West of Greenwich a date with no time can show a day early.
 - With every terrain tile in view refused and the street overlay off, the map is black apart from the notice. The default layers include the streets.
@@ -97,7 +94,7 @@ Wave f3 changed no backend code. The interface still decides or words these itse
 - The shots spec for investigations, "the lists", failed once with two "Accept" buttons and passed in the runs either side. The in-memory stand-in looks shared between parallel tests. CI doesn't run shots.
 - Form screenshots scroll 4 to 16 pixels differently from run to run, so they can't be compared exactly.
 
-### 5. Upstream reports (minutes each)
+### 4. Upstream reports (minutes each)
 
 - [libgeos/geos#1604](https://github.com/libgeos/geos/issues/1604) was closed on 2026-11-13 as fixed by [pull request 1607](https://github.com/libgeos/geos/pull/1607). The project still ships GEOS 3.14.1, which has the fault. `check_shape` in `schemas/shapes.py` and `without_empty_parts` in `ingest/base.py` keep such a shape from GEOS whatever version is installed, and stay.
 - Not filed: the abort in LERC when `pyogrio`'s GDAL loads before `rasterio`'s (`ingest/adapters/ogr.py` works round it, and `tests/ingest/adapters/test_ogr.py` reproduces it). It needs reducing to a few lines without this project's code first. The owner wants upstream bugs reported.
@@ -122,10 +119,9 @@ Wave f3 changed no backend code. The interface still decides or words these itse
 
 ## Migration note
 
-- Follow-up 1 → nothing to keep once the release is recorded in the hosting handoff
-- Follow-up 2 → the area docs themselves, and WS9's status
-- Follow-up 3 → the plan, as a small backend track, or an issue each
-- Follow-up 4 → an issue each, or the area doc for the map and for records under Implementation status
-- Follow-up 5 → a comment beside each workaround, and nothing else
+- Follow-up 1 → the area docs themselves, and WS9's status
+- Follow-up 2 → the plan, as a small backend track, or an issue each
+- Follow-up 3 → an issue each, or the area doc for the map and for records under Implementation status
+- Follow-up 4 → a comment beside each workaround, and nothing else
 - Critical context → the area docs for accounts, drafts, the interface and testing
 - Then `git rm docs/handoffs/interface-sync-and-verification-handoff.md` in the migration commit

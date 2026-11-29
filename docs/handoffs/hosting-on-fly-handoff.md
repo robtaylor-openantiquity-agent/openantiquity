@@ -14,9 +14,9 @@ See docs/handoff-discipline.md for the migration table.
 
 ## Goal & next-up
 
-**Goal of this thread:** move the deployment from Google Cloud to Fly.io (Decision 0018). On 2026-11-12 steps 1 to 11 of the runbook were carried out. The web app runs on Fly and answers on `openantiquity.org`, with Managed Postgres, the whole elevation mirror and the national overview, and it draws terrain. The hourly machine runs, and its first nightly refresh, on 2026-11-13, loaded every bulk source but two. From 2026-11-21 to 2026-11-24 the nightly refresh failed, because the machine's volume was full. The fix is on the hourly machine since 2026-11-24, and the refresh of 2026-11-25 completed on it: all 13 sources that were due refreshed, and the volume went from 9,437 MB used to 5,237. Since 2026-11-27 the site reports how the refresh is going, and a scheduled workflow raises a GitHub issue when it is behind (Decision 0044). The deploy workflow has its token since the same day and has deployed the web app twice (step 12). OpenStreetMap and Google sign-in are on, and the owner has signed in the whole way with each.
+**Goal of this thread:** move the deployment from Google Cloud to Fly.io (Decision 0018). On 2026-11-12 steps 1 to 11 of the runbook were carried out. The web app runs on Fly and answers on `openantiquity.org`, with Managed Postgres, the whole elevation mirror and the national overview, and it draws terrain. The hourly machine runs, and its first nightly refresh, on 2026-11-13, loaded every bulk source but two. From 2026-11-21 to 2026-11-24 the nightly refresh failed, because the machine's volume was full. The fix is on the hourly machine since 2026-11-24, and the refresh of 2026-11-25 completed on it: all 13 sources that were due refreshed, and the volume went from 9,437 MB used to 5,237. Since 2026-11-27 the site reports how the refresh is going, and a scheduled workflow raises a GitHub issue when it is behind (Decision 0044). The refresh of 2026-11-29 was the first to be written down, and that morning's check closed the one issue raised, a false alarm. Every source is refreshed weekly since the same morning. The deploy workflow has its token since 2026-11-27 and has deployed the web app three times (step 12). OpenStreetMap and Google sign-in are on, and the owner has signed in the whole way with each.
 
-**Next session should pick up:** follow-up 1 first, which is to see the first refresh to be written down, on 2026-11-29, close issue 23. Once it has, lengthen the nightly sources' interval, as that follow-up says. Then 2 and 3, which wait on the owner. Do every cloud step in the main session: sub-agents and workflow agents don't touch Fly, Google or Gandi and don't read `.env`.
+**Next session should pick up:** the two reads in follow-up 1 that haven't been made, of a night with nothing due and of the weekly sources coming due again. Each takes minutes. Then 2 and 3, which wait on the owner. Do every cloud step in the main session: sub-agents and workflow agents don't touch Fly, Google or Gandi and don't read `.env`.
 
 **Verification command:**
 
@@ -28,20 +28,20 @@ cd backend && uv run pytest -q tests/infra tests/test_config.py tests/test_stora
 fly apps list --org openantiquity
 # Expect: openantiquity and openantiquity-jobs alone
 fly machine list --app openantiquity
-# Expect: three machines in lhr, shared-cpu-2x with 2 GB, stopped, suspended or started, on the image of commit 32f62d6 or later
+# Expect: three machines in lhr, shared-cpu-2x with 2 GB, stopped, suspended or started, on the image of commit a3f5eed or later
 fly ips list --app openantiquity
 # Expect: the private address, the shared IPv4 address 66.241.124.216 and the IPv6 address 2a09:8280:1::1fe:8e38:0
 fly machine list --app openantiquity-jobs
-# Expect: one machine, `due`, stopped, on the image of commit 32f62d6, with the schedule hourly and the volume jobs_var at /data
+# Expect: one machine, `due`, stopped, on the image of commit a3f5eed, with the schedule hourly and the volume jobs_var at /data
 curl -s https://openantiquity.org/api/v1/sources/refresh-state
-# Expect: the refresh `current` and every source `current`, once the refresh of 2026-11-29 has finished
+# Expect: the refresh `current` and every source `current`
 gh issue list --label refresh-failed --state open
-# Expect: none, once the check of 2026-11-29 has run at 10:23 UTC
+# Expect: none
 fly mpg list --org openantiquity
 # Expect: the cluster openantiquity, d2gznoqz2n8opkm8, ready, attached to both apps
 fly storage list --org openantiquity
 # Expect: openantiquity-elevation, openantiquity-cache and openantiquity-photos
-uv run infra/fly_jobs.py --commit 32f62d65a8a0eee14f12157456e13da7679604e8 run fieldclub-terrain info
+uv run infra/fly_jobs.py --commit a3f5eed60af06e4794d5ede9b7316ef9497ec250 run fieldclub-terrain info
 fly logs --app openantiquity-jobs --no-tail | grep -e mirrored -e overview
 # Expect: mirrored 5877 tiles (100.00%), and overview c2a8a0e49f2f, 5877 tiles
 ```
@@ -85,27 +85,25 @@ The last pair names the jobs image that exists. `fly_jobs.py` looks for the imag
 | `0f33f0f` | A download removes the copy it replaces before it fetches, and what it fetched when the disk fills | Decision 0043, the owner's choice of remedy for the full volume. Jobs code alone |
 | `53493cf` | The deploy workflow asks `/healthz` as its last step | The commit the hourly machine runs since 21:54 UTC on 2026-11-24. One source was run from its image first, on a machine of its own, and completed. The web app wasn't deployed and still runs `4aba94d`: nothing it serves changed |
 | `3ef1c7f` | Step 12 is recorded: the deploy workflow's environment and token | Made on 2026-11-27 at the owner's word: the environment `production`, limited to `main`, and a 90-day deploy token for the web app alone, which expires on 2027-02-25. The workflow's first run deployed `73f6f46`, and every step passed, the last one that wakes a machine among them |
-| `32f62d6` | The refresh writes down each of its runs, the site reports how it is going, and a scheduled workflow raises an issue when it is behind | Decision 0044, at the owner's asking. The commit the web app runs since 2026-11-27 and the hourly machine since 19:05 UTC on 2026-11-28. Its release added the table `refresh_runs`. The deploy workflow deployed it |
+| `32f62d6` | The refresh writes down each of its runs, the site reports how it is going, and a scheduled workflow raises an issue when it is behind | Decision 0044, at the owner's asking. The commit the web app ran from 2026-11-27 and the hourly machine from 19:05 UTC on 2026-11-28, both until 2026-11-29. Its release added the table `refresh_runs`. The deploy workflow deployed it |
+| `56dd185` | Wave f3: the interface reads from the API what it kept copies of | The interface and documents only. Released with the next row. [The interface handoff](interface-sync-and-verification-handoff.md) says what changed |
+| `a3f5eed` | Every source is refreshed weekly | The commit the web app and the hourly machine run since 2026-11-29. The deploy workflow deployed it between 10:41 and 10:44 UTC, and the hourly machine was moved at 10:44. Its release changed nothing in the schema. It was merged only after that night's refresh was seen written down and the scheduled check had closed issue 23 |
 
 ## Open follow-ups (priority-ordered)
 
-### 1. See the first refresh to be written down close issue 23 (minutes)
+### 1. What the refresh's first weeks left (minutes to hours each)
 
-The refresh check went live on 2026-11-27 (Decision 0044, and `infra/README.md`, "What to watch"). Tried by hand that evening, it opened issue 22 while no refresh had been written down, and closed it once one had.
+The refresh check is seen working (Decision 0044, and `infra/README.md`, "What to watch"). The refresh of 2026-11-29 was the first to be written down. It ran from 03:41 to 05:26 UTC and left all 30 sources current. The scheduled check at 10:26 UTC that morning closed issue 23, the false alarm of the day before, with the workflow's own comment. The row that a refresh stopped by hand had left on 2026-11-28 cleared with it: `he-aim-monument-extents` was refreshed at 04:43 UTC.
 
-The release wasn't finished that evening. The hourly machine stayed on the image of `53493cf` until 19:05 UTC on 2026-11-28, so the refresh of 2026-11-28 ran as usual and wasn't written down. The first scheduled check, at 10:25 UTC that morning, opened issue 23, which is a false alarm and has a comment that says so. All 30 sources were current.
+Every source is refreshed weekly since the same morning. The owner asked for it on 2026-11-28 ("archeological records probably don't change very often") and chose a week for all of them, with none kept nightly. The refresh fetches each source a week after its last good run, where thirteen were fetched every night: the National Heritage List layers, the conservation areas, Pleiades, XRONOS, RIB and the Roman roads. A file a run kept is still reused for a day and no longer, so a run that failed on what it fetched reads a new file the next night. The job itself stays nightly and is written down each night, which is what the check counts on.
 
-The refresh the machine starts at about 03:41 UTC on 2026-11-29 is the first to be written down, and the check at 10:23 UTC that morning should close issue 23. Read all three:
+Not yet seen, and worth one look each:
 
-- `curl -s https://openantiquity.org/api/v1/sources/refresh-state`: the refresh `current`, started in the hour of 03:00 on 2026-11-29 and finished, and every source `current`.
-- `gh issue list --label refresh-failed --state all`: 23 closed, with the workflow's comment.
-- `gh run list --workflow refresh-check.yml`: a successful run with the event `schedule` on 2026-11-29.
-
-Left in the database on the evening of 2026-11-28, and expected to clear at that refresh: a refresh started by hand at 19:05 UTC found `he-aim-monument-extents` due, a run of about an hour, and was stopped after four minutes, because `fly_jobs.py run` gives a command one hour. Its `refresh_runs` row has no end, and that source's `ingest_runs` row is `running`, so the report gives the source as failed from about 01:20 UTC until the night's refresh runs it again.
+- A night with nothing due. By the report's dates no source is due on 2026-11-30, so that night's refresh should be written down within a minute of starting, and the morning's check should raise nothing. `select * from refresh_runs order by id desc limit 7` from a started web machine shows the refreshes (`infra/README.md`, "What to watch").
+- The weekly sources coming due again. A source is due once a week has passed since its last good run ended, and the refresh has started at the same minute each night. So `he-aim-detailed-mapping` is due on the night of 2026-12-03, and the 24 sources refreshed on 2026-11-29 on the night of 2026-12-07, the eighth after. The Roman roads and XRONOS finished within a minute of that refresh starting, and may come due a night earlier.
 
 What this left:
 
-- The owner wants the sources refreshed less often, once the check is seen working (2026-11-28: "archeological records probably don't change very often"). Asked whether any should stay nightly, the scheduled monuments for one, the owner chose a week for all of them. The change is written and reviewed on the branch `weekly-refresh` and waits as a pull request. With it the refresh fetches each source a week after its last good run, where thirteen were fetched every night: the National Heritage List layers, the conservation areas, Pleiades, XRONOS, RIB and the Roman roads. A file a run kept is still reused for a day and no longer, so a run that failed on what it fetched reads a new file the next night. Merge and release it only after the read above shows the check working: the web app by `deploy.yml`, then `build` and `schedule` in the same sitting. The thirteen are then next due on the eighth night after their last run. The job itself stays nightly. It takes seconds when nothing is due, and the check counts on a refresh being written down each night and reads each source's own interval, so it needs no change.
 - Seen in the review of that change and left as it is: `os-open-names`, the two ONS boundary sources and `portsmouth-gb1900-gazetteer` reuse a kept file for as long as their refresh interval, 30 or 180 days. A run of one of them that failed on what it fetched would read the same file every night until the file is removed by hand or grows that old.
 - `fly_jobs.py` has no job for a refresh by hand with the six hours a refresh gets. `run fieldclub-jobs refresh-sources` has one hour, which is enough only when no long source is due. A `refresh` job beside `ingest` would be a few lines and a test.
 - The deploy token expires on 2027-02-25 (`infra/README.md`, step 12).
@@ -119,7 +117,7 @@ Also seen in the runs of 2026-11-13 to 2026-11-25:
 - A night that refreshes `he-aim-detailed-mapping` is a long one. On 2026-11-25 the refresh ran from 03:41 to 05:52 UTC, about an hour and a half of it on that source and half an hour on `he-nhle-listed-buildings-points`. The machine's command allows six hours.
 - One empty `.part.json` note is left on the volume, in `he-nhle-protected-wreck-sites`, from the nights that failed. That source was run on 2026-11-24 on a machine of its own, to try the new image, so its folder on the volume wasn't touched. An empty note holds no room and is read as no note, and the source's next refresh on the volume removes it.
 
-To run a source by hand: `uv run infra/fly_jobs.py --commit 32f62d65a8a0eee14f12157456e13da7679604e8 ingest <key>`, which downloads afresh on a disk of its own and doesn't touch the volume.
+To run a source by hand: `uv run infra/fly_jobs.py --commit a3f5eed60af06e4794d5ede9b7316ef9497ec250 ingest <key>`, which downloads afresh on a disk of its own and doesn't touch the volume.
 
 The hourly machine `due` wasn't started by its schedule at 22:41 or 23:41 on 2026-11-12, after it was first moved to a new image. That was seen once and the reason isn't known, so `schedule` now starts it once after updating it, and it has run every hour since. After the move to `53493cf` its schedule started it at 22:41 UTC on 2026-11-24, the first hour after. Starting it by hand to read the volume, at 06:18 UTC on 2026-11-25, didn't put the schedule off: it started again at 06:41.
 
