@@ -22,7 +22,6 @@ export type Role = Schemas["InvestigationRole"];
 export type Visibility = Schemas["Visibility"];
 export type Scope = Schemas["Scope"];
 export type SavedView = Schemas["SavedView"];
-export type ReferenceData = Schemas["ReferenceData"];
 export type ProfileData = Schemas["ProfileData"];
 export type Unavailable = Schemas["Unavailable"];
 export type ExportFormat = "geojson" | "csv" | "html";

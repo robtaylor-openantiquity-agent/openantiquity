@@ -14,7 +14,6 @@ export type RecordPage = Schemas["RecordPage"];
 export type SourceRef = Schemas["SourceRef"];
 export type LiveSourceOut = Schemas["LiveSource"];
 export type LiveFormat = Schemas["LiveFormat"];
-export type LinkShows = Schemas["LinkShows"];
 export type ContextLink = Schemas["ContextLink"];
 export type ContextLinks = Schemas["ContextLinks"];
 export type LinkedFinding = Schemas["LinkedFinding"];

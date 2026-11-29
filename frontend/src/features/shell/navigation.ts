@@ -96,10 +96,6 @@ export function isModeActive(mode: Mode, pathname: string): boolean {
   );
 }
 
-export function activeMode(pathname: string): Mode | undefined {
-  return [...MODES, ...REFERENCE].find((mode) => isModeActive(mode, pathname));
-}
-
 /**
  * The query string `search` with the `panel` parameter set to `panel`, or
  * taken out when `panel` is null. Everything else in it is kept, so a panel

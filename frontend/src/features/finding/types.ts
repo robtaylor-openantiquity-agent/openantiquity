@@ -8,9 +8,7 @@ import type { components } from "../../api/schema.js";
 type Schemas = components["schemas"];
 
 export type { FindingDetail } from "../findings/types.js";
-export type Assessment = Schemas["AssessmentOut"];
 export type NextStep = Schemas["NextStepOut"];
-export type NextStepCode = Schemas["NextStepCode"];
 export type Evidence = Schemas["EvidenceOut"];
 export type EvidenceIn = Schemas["EvidenceIn"];
 export type EvidenceKindId = Schemas["EvidenceKind"];
@@ -38,7 +36,6 @@ export type ObservationDetailIn = Schemas["ObservationDetailIn"];
 /** Whether this viewer may do something, and if not, the code the route would refuse with. */
 export type ActionOut = Schemas["ActionOut"];
 export type Comparison = Schemas["ComparisonOut"];
-export type Tallies = Schemas["Tallies"];
 export type Comment = Schemas["CommentOut"];
 export type CommentPage = Schemas["Page_CommentOut_"];
 export type FindingUpdate = Schemas["FindingUpdate"];
@@ -47,12 +44,9 @@ export type SuggestedRecord = Schemas["SuggestedRecord"];
 export type RecordSummary = Schemas["RecordSummary"];
 export type RecordPage = Schemas["RecordPage"];
 export type RecordOut = Schemas["RecordOut"];
-export type Media = Schemas["MediaOut"];
 /** A change to a marking's shape someone other than its keeper proposed, sent only to signed-in members. */
 export type ShapeSuggestion = Schemas["SuggestionOut"];
 export type SuggestionIn = Schemas["SuggestionIn"];
-/** The standing offer of a marking's keeping, sent to its keeper, the person offered and moderators. */
-export type KeepingOffer = Schemas["KeepingOut"];
 
 /** The three answers to a second look, in the order they are offered. */
 export const ANSWERS = ["yes", "unsure", "no"] as const satisfies readonly Visible[];

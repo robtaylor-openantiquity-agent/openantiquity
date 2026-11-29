@@ -1,5 +1,4 @@
 import type { Page } from "@playwright/test";
-import type { Me } from "../../src/features/account/api.js";
 import {
   ADA,
   FakeInvestigations,
@@ -9,11 +8,6 @@ import {
 } from "../../src/test/fixtures/investigations.js";
 
 export { ADA, GUS, MARY };
-
-/** A signed-in person as an investigation names them. */
-export function publicUser(me: Me) {
-  return { handle: me.handle, display_name: me.display_name, role: me.role };
-}
 
 const ROUTE = /^https?:\/\/localhost(?::\d+)?\/api\/v1(\/investigations(?:\/[^?#]*)?)(?:\?|$)/;
 

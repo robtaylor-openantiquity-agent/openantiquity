@@ -24,12 +24,8 @@ export type FindingCreate = Schemas["FindingCreate"];
 export type FindingPage = Schemas["Page_FindingSummary_"];
 export type ViewState = Schemas["ViewState"];
 export type GeoJSONGeometry = Schemas["GeoJSONGeometry"];
-/** A finding's position as this viewer may see it. */
-export type FindingLocation = Schemas["Location"];
 export type FeatureClassId = Schemas["FeatureClass"];
 export type PeriodId = Schemas["Period"];
-export type TierId = Schemas["Tier"];
-export type StateId = Schemas["FindingState"];
 
 /** Every level, lowest first. The schema's union, checked against this list by the compiler. */
 export const SENSITIVITIES = ["open", "protected"] as const satisfies readonly Sensitivity[];

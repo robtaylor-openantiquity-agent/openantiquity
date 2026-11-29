@@ -13,9 +13,7 @@ import type { components } from "../../api/schema.js";
 type Schemas = components["schemas"];
 
 export type Profile = Schemas["ProfileOut"];
-export type ProfileCounts = Schemas["ProfileCounts"];
 export type Contribution = Schemas["ContributionOut"];
-export type ContributionKind = Schemas["ContributionKind"];
 export type ContributionPage = Schemas["Page_ContributionOut_"];
 export type Point = Schemas["PointOut"];
 export type PointPage = Schemas["Page_PointOut_"];
