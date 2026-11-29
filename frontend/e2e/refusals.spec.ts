@@ -59,7 +59,7 @@ test.describe("a refused terrain tile", () => {
     );
     await openMap(page, `/?panel=none${AVEBURY}`);
     await expect(notice(page)).toHaveText(
-      "Some of the terrain here can't be read just now. Those parts are blank for now. Move the map to ask again.",
+      "Some of the terrain here can't be read just now. Those parts are blank for now.",
     );
     // The server said a minute, which is past what a tile waits, so no tile is asked for again on its
     // own. (The map gives a failing layer one second attempt of its own a few seconds later.)

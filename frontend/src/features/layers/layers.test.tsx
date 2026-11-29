@@ -544,8 +544,10 @@ describe("coverage", () => {
       const map = await mapReady();
       await ask(tile(), refusal(503, "elevation_unavailable", 600)).done;
       const notice = await screen.findByTestId("coverage-notice");
-      expect(notice).toHaveTextContent("Some of the terrain here can't be read just now.");
-      expect(notice).toHaveTextContent("Those parts are blank for now. Move the map to ask again.");
+      // Moving the map doesn't ask again for a failed tile still in view, so the words don't offer it.
+      expect(notice).toHaveTextContent(
+        /^Some of the terrain here can't be read just now\. Those parts are blank for now\.$/,
+      );
       // The rest of the terrain coming in leaves it said.
       act(() => map.fire("idle"));
       expect(screen.getByText(/Those parts are blank for now/)).toBeInTheDocument();
@@ -581,7 +583,9 @@ describe("coverage", () => {
       await other.done;
       act(() => map.fire("sourcedata", { dataType: "source", sourceId: "view-composite", isSourceLoaded: true }));
       act(() => map.fire("idle"));
-      expect(screen.getByTestId("coverage-notice")).toHaveTextContent("Some of the terrain here can't be read just now.");
+      expect(screen.getByTestId("coverage-notice")).toHaveTextContent(
+        "Some of the terrain here can't be read just now.",
+      );
     });
 
     it.each(["elevation_supply_refused", "elevation_credentials_missing"])(

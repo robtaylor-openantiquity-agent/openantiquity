@@ -40,8 +40,7 @@ export function refusalWords(refusal: TerrainRefusal): ReactNode {
   if (lead === undefined) return null;
   return (
     <>
-      <strong>{lead}</strong>{" "}
-      {refusal.retrying ? "Asking again in a moment." : "Those parts are blank for now. Move the map to ask again."}
+      <strong>{lead}</strong> {refusal.retrying ? "Asking again in a moment." : "Those parts are blank for now."}
     </>
   );
 }
