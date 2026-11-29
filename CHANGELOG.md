@@ -77,6 +77,17 @@ OpenAntiquity has been live at openantiquity.org since 12 November 2026. This is
 - Anything that looks wrong has a Report button. Moderators see reports in one place, and everything a moderator does is logged.
 - A ground photo is shown to everyone only after a moderator, archaeologist or trusted member has approved it.
 - A guide shows how to read LIDAR, with real earthworks beside the modern things that look like them, and the about page gives the terms, the privacy notice and how to ask for something to be taken down. Those four notices are drafts until they have been checked.
+- The height beside the grid reference is shown with "≈" when it comes from the far-out overview and not from the one-metre survey. Rest the pointer on it and it says why.
+- When terrain can't be drawn, the map says why: the server is busy and the map is asking again, or part of the terrain can't be read just now and stays blank. Terrain the server puts off is asked for again after the wait the server names, and no sooner.
+- A height profile the server puts off says why, tries once more after the wait it was given, and then offers "Try again".
+- A finding's timeline lists every step it has taken on the ladder, up or down, by date. A step that a visit, a survey or a new record caused is shown on that entry.
+- A finding saved without a title is named from what it looks like and the square it is in, and the name follows it when you move it. A line or a shape could be named for the wrong square before.
+- The guide gives the ladder's numbers: how much each kind of member's answer weighs, and what each step needs.
+- Help wanted counts each kind of work exactly, where it used to say "or more".
+- "Open elsewhere" says what the tags on its links mean. Credits in the status bar and beside a record use each source's short form.
+- A handle that is refused says why.
+- The terms, the about page and the welcome step link the licence your contributions are under, and the notices say how to reach the project.
+- Moderators can look up a banned or a deleted account. The lookup offers the roles, the ban or the lifting of one that the server allows for that person, and says why it doesn't offer the rest. A ban is given from the lookup: a reported person's card and each "Could be trusted" card link to it.
 
 ### Changed
 
@@ -103,6 +114,10 @@ For whoever runs the service, as it moves to Fly.io (Decision 0018):
 - The settings refuse a mirror and national overview folder that are the same or one inside the other, and an overview build removes only its own build files.
 - A misnamed or missing bucket is now an error at the first read or write, instead of an empty folder or an elevation lock that waits and then says "being prepared".
 - `infra/jobs/mirror_shard.py` takes the shares to run as `--shares 4 --share N`, one or more, in place of Cloud Run's task variables.
+- The interface takes from `/meta` what it used to keep copies of: the sensitivity levels' words, the link vocabulary, each next step's label and description, which evidence kinds are follow-ups, the ladder's numbers, the licence address and the contact. It refuses a `/meta` that lacks any of them, after asking for it once more past the browser's cache.
+- The moderators' member lookup asks `GET /mod/users/{handle}` what may be done to a person and offers only that. The interface no longer holds the rules for roles and bans.
+- The interface sends no title with a new finding when none was typed, so the server names it and renames it when it moves.
+- A terrain tile refused with 429 is asked for again as one refused with 503 is, after the wait the server names. In development, a tile refused because the elevation supply isn't set up is drawn blank and asked for once, and the map says why.
 
 ### Added
 
