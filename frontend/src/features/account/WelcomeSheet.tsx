@@ -10,7 +10,7 @@ import { Dialog } from "../../ui/Dialog.js";
 import { Field } from "../../ui/Field.js";
 import { toast } from "../../ui/toastStore.js";
 import { type AgeBand, accountKeys, completeWelcome, deleteMe, fetchHandleSuggestion, type Me } from "./api.js";
-import { HANDLE_HELD_BACK, HANDLE_MAX_LENGTH, HANDLE_PATTERN, HANDLE_RULE, HANDLE_RULE_MESSAGE } from "./handles.js";
+import { HANDLE_MAX_LENGTH, HANDLE_PATTERN, HANDLE_RULE, HANDLE_RULE_MESSAGE } from "./handles.js";
 import { Notice } from "./Notice.js";
 import { useAccountUi } from "./requireAccount.js";
 import { signedIn, signedOut, useSession } from "./session.js";
@@ -41,10 +41,10 @@ function errorsFrom(error: unknown): Errors {
   switch (error.code) {
     case "handle_taken":
       return { handle: "Someone already has that name. Try another, or press “Suggest another”." };
+    // The server says why in each case: a reserved name, one held back, or one that breaks the rule.
     case "invalid_handle":
-      return { handle: `That name can't be used. ${HANDLE_RULE_MESSAGE}` };
     case "handle_held_back":
-      return { handle: HANDLE_HELD_BACK };
+      return { handle: error.message };
     case "below_minimum_age":
       return { band: error.message };
     case "terms_not_accepted":

@@ -103,6 +103,33 @@ describe("the account page", () => {
     expect(await screen.findByText(/Your changes weren't saved/)).toBeInTheDocument();
   });
 
+  it.each([
+    ["a reserved handle", 422, "invalid_handle", "That name is reserved. Please choose another."],
+    [
+      "a handle held back",
+      409,
+      "handle_held_back",
+      "Someone gave up that name recently, so it isn't free yet. Please choose another.",
+    ],
+  ])("says what the server says of %s, beside the handle", async (_, status, code, message) => {
+    const { p } = await openAccount(meFixture(), { "PATCH /auth/me": () => apiError(status, code, message) });
+    const handle = await p.findByLabelText("Handle");
+    await userEvent.clear(handle);
+    await userEvent.type(handle, "Admin");
+    await userEvent.click(p.getByRole("button", { name: "Save changes" }));
+    await waitFor(() => expect(handle).toHaveAccessibleDescription(expect.stringContaining(message)));
+  });
+
+  it("checks a handle's pattern before sending it", async () => {
+    const { api, p } = await openAccount(meFixture());
+    const handle = await p.findByLabelText("Handle");
+    await userEvent.clear(handle);
+    await userEvent.type(handle, "9lives");
+    await userEvent.click(p.getByRole("button", { name: "Save changes" }));
+    expect(handle).toHaveAccessibleDescription(/A name is 3 to 30 letters/);
+    expect(api.callsTo("PATCH /auth/me")).toHaveLength(0);
+  });
+
   it("keeps the bio closed until the welcome step is done", async () => {
     const { p } = await openAccount(newcomerFixture());
     // The welcome sheet offers itself; close it to look at the page.

@@ -284,6 +284,42 @@ test("completes the welcome sheet by keyboard alone", async ({ page }) => {
   expect(welcomes).toEqual([{ age_band: "18_plus", accept_terms: true }]);
 });
 
+test.describe("a handle the server refuses", () => {
+  // The browser logs the refused request as an error, which here is the point.
+  test.use({ pageProblems: "page-errors" });
+
+  test("says, in the server's words, that a name is reserved, and joins with another", async ({ page }) => {
+    const session = await fakeSession(page, newcomerFixture());
+    const welcomes: Array<Record<string, unknown>> = [];
+    await page.route(apiRoute("/auth/welcome"), (route) => {
+      const body = route.request().postDataJSON() as Record<string, unknown>;
+      welcomes.push(body);
+      if (body.handle === "Admin") {
+        const error = { code: "invalid_handle", message: "That name is reserved. Please choose another." };
+        return route.fulfill({ status: 422, contentType: "application/json", body: JSON.stringify({ error }) });
+      }
+      session.set(meWith({ handle: String(body.handle) }));
+      return route.fulfill({ contentType: "application/json", body: JSON.stringify(meWith()) });
+    });
+    await openMap(page, "/");
+    const sheet = page.getByRole("dialog", { name: "Welcome to OpenAntiquity" });
+    const handle = sheet.getByLabel("Your name on the map");
+    await handle.fill("Admin");
+    await sheet.getByRole("radio", { name: "18 or over" }).click();
+    await sheet.getByRole("checkbox", { name: "I accept the contributor terms" }).check();
+    await sheet.getByRole("button", { name: "Join OpenAntiquity" }).click();
+    await expect(handle).toHaveAttribute("aria-invalid", "true");
+    await expect(handle).toHaveAccessibleDescription(/That name is reserved\. Please choose another\./);
+    await expect(sheet).toBeVisible();
+    await expectSheetFits(page, "Welcome to OpenAntiquity");
+
+    await handle.fill("FlintKnapper9");
+    await sheet.getByRole("button", { name: "Join OpenAntiquity" }).click();
+    await expect(sheet).toBeHidden();
+    expect(welcomes.map((body) => body.handle)).toEqual(["Admin", "FlintKnapper9"]);
+  });
+});
+
 test("turns away someone under 16 without storing anything", async ({ page }) => {
   const session = await fakeSession(page, newcomerFixture());
   const calls: string[] = [];

@@ -17,7 +17,7 @@ import { NotificationsSection } from "../notifications/NotificationsSection.js";
 import { useDocumentTitle } from "../placeholders.js";
 import { PanelFrame } from "../shell/PanelFrame.js";
 import { accountKeys, deleteMe, logout, logoutEverywhere, type Me, type MeUpdate, updateMe } from "./api.js";
-import { HANDLE_HELD_BACK, HANDLE_MAX_LENGTH, HANDLE_PATTERN, HANDLE_RULE, HANDLE_RULE_MESSAGE } from "./handles.js";
+import { HANDLE_MAX_LENGTH, HANDLE_PATTERN, HANDLE_RULE, HANDLE_RULE_MESSAGE } from "./handles.js";
 import { Notice } from "./Notice.js";
 import { useAccountUi } from "./requireAccount.js";
 import { signedIn, signedOut, useSession } from "./session.js";
@@ -79,11 +79,11 @@ function ProfileForm({ me }: { me: Me }) {
     } catch (error) {
       client.setQueryData(accountKeys.me, before);
       const code = error instanceof ApiError ? error.code : "";
+      const message = error instanceof ApiError ? error.message : "";
       if (code === "handle_taken") setErrors({ handle: "Someone already has that name. Please choose another." });
-      else if (code === "handle_held_back") setErrors({ handle: HANDLE_HELD_BACK });
-      else if (code === "invalid_handle") setErrors({ handle: `That name can't be used. ${HANDLE_RULE_MESSAGE}` });
-      else if (code === "invalid_display_name")
-        setErrors({ display_name: error instanceof ApiError ? error.message : "" });
+      // The server says why: a reserved name, one held back, or one that breaks the rule.
+      else if (code === "handle_held_back" || code === "invalid_handle") setErrors({ handle: message });
+      else if (code === "invalid_display_name") setErrors({ display_name: message });
       toast(`Your changes weren't saved. ${error instanceof Error ? error.message : ""}`.trim(), { kind: "error" });
     }
   }

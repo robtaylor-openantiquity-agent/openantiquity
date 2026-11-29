@@ -91,14 +91,25 @@ describe("the welcome sheet", () => {
     });
   });
 
-  it("explains a handle that isn't allowed", async () => {
-    const { w } = await openWelcome({ "POST /auth/welcome": () => apiError(422, "invalid_handle", "Reserved.") });
+  it.each([
+    ["a reserved handle", 422, "invalid_handle", "That name is reserved. Please choose another."],
+    [
+      "a handle held back",
+      409,
+      "handle_held_back",
+      "Someone gave up that name recently, so it isn't free yet. Please choose another.",
+    ],
+  ])("says what the server says of %s, beside the handle", async (_, status, code, message) => {
+    const { w } = await openWelcome({ "POST /auth/welcome": () => apiError(status, code, message) });
     await userEvent.clear(w.getByLabelText("Your name on the map"));
     await userEvent.type(w.getByLabelText("Your name on the map"), "admin");
     await userEvent.click(w.getByRole("radio", { name: "18 or over" }));
     await userEvent.click(w.getByRole("checkbox", { name: "I accept the contributor terms" }));
     await userEvent.click(w.getByRole("button", { name: "Join OpenAntiquity" }));
-    expect(await w.findByText(/That name can't be used/)).toBeInTheDocument();
+    await waitFor(() =>
+      expect(w.getByLabelText("Your name on the map")).toHaveAccessibleDescription(expect.stringContaining(message)),
+    );
+    expect(w.getByLabelText("Your name on the map")).toHaveAttribute("aria-invalid", "true");
   });
 
   it("turns away someone under 16 kindly, and stores nothing", async () => {
