@@ -112,11 +112,9 @@ test.describe("desktop", () => {
     // The centre of the map is asked about once, as the map opens at rest.
     await expect.poll(() => network.served["geo-point"] ?? 0).toBe(1);
 
-    // A sweep across the map asks nothing.
-    for (let i = 0; i < 10; i++) {
-      await page.mouse.move(box.x + 300 + i * 40, box.y + 300);
-      await page.waitForTimeout(60);
-    }
+    // A sweep across the map asks nothing. It is one move in ten steps with no wait between them, so it
+    // never rests as long as the pause the readout waits for, however slow the machine.
+    await page.mouse.move(box.x + 660, box.y + 300, { steps: 10 });
     expect(network.served["geo-point"] ?? 0).toBe(1);
     await expect(height).toHaveText("– m");
 

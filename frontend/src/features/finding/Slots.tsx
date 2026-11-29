@@ -2,10 +2,9 @@ import type { ReportTarget } from "../reports/api.js";
 import { ReportButton } from "../reports/ReportButton.js";
 
 /**
- * Places on a finding's page that a later wave fills. Each is rendered where
- * its content belongs and draws nothing until it is built, so the page's
- * layout doesn't move when it arrives. The mentions and the follow-up
- * timeline, which had places here, are in `features/mentions/` and `timeline/`.
+ * The report button's place on a finding's page. This file once held places
+ * for parts of the page built later. The mentions and the follow-up timeline
+ * that had places here are now in `features/mentions/` and `timeline/`.
  */
 
 /**
