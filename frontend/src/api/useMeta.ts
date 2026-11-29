@@ -1,18 +1,31 @@
 import { type UseQueryResult, useQuery } from "@tanstack/react-query";
 import { apiFetch, isTransient } from "./client.js";
-import { type Meta, parseMeta } from "./meta.js";
+import { type Meta, MetaError, parseMeta } from "./meta.js";
 
 export const META_QUERY_KEY = ["meta"] as const;
 
 export const USE_FIXTURES = import.meta.env.VITE_USE_FIXTURES === "1";
 
+/**
+ * Fetch and check `/meta`. `index.html` is never cached but `/meta` may be
+ * kept for five minutes, so just after a deploy the browser can hand the new
+ * interface the old server's copy, which `parseMeta` refuses. A copy it
+ * refuses is therefore asked for once more past the browser's cache, and
+ * only a second refusal fails. A request that fails isn't asked again here.
+ */
 export async function fetchMeta(signal?: AbortSignal): Promise<Meta> {
   if (USE_FIXTURES) {
     // Loaded on demand so the fixture stays out of a normal build.
     const { metaFixture } = await import("../test/fixtures/meta.js");
     return parseMeta(metaFixture);
   }
-  return parseMeta(await apiFetch<unknown>("/meta", { signal }));
+  const cached = await apiFetch<unknown>("/meta", { signal });
+  try {
+    return parseMeta(cached);
+  } catch (error) {
+    if (!(error instanceof MetaError)) throw error;
+    return parseMeta(await apiFetch<unknown>("/meta", { signal, cache: "reload" }));
+  }
 }
 
 /** How long to wait before the one automatic second attempt. */

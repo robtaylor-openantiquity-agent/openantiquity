@@ -423,15 +423,13 @@ describe("Shell", () => {
   });
 
   it("refuses a /meta document it cannot build a map from", async () => {
-    harness
-      .fetchMock()
-      .mockImplementationOnce(
-        async () => new Response(JSON.stringify({ ...metaFixture, layers: { ...metaFixture.layers, views: [] } })),
-      );
+    const broken = async () =>
+      new Response(JSON.stringify({ ...metaFixture, layers: { ...metaFixture.layers, views: [] } }));
+    harness.fetchMock().mockImplementationOnce(broken).mockImplementationOnce(broken);
     renderShell();
     const alert = await screen.findByRole("alert");
     expect(alert).toHaveTextContent('Unexpected /meta document: "layers.views" is empty');
-    // A malformed document will not get better, so it is not fetched twice.
-    expect(harness.requestsTo("/meta")).toBe(1);
+    // It is asked for once more past the browser's cache, which may hold an older copy, and then no more.
+    expect(harness.requestsTo("/meta")).toBe(2);
   });
 });

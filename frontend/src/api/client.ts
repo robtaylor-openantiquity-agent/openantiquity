@@ -118,6 +118,8 @@ export interface ApiRequest {
   /** Sent as it is, with its own type, in place of `body`: an image for `POST /media`. */
   file?: Blob;
   signal?: AbortSignal;
+  /** How the request uses the browser's HTTP cache, such as `reload` to bypass it. Left to the browser when unset. */
+  cache?: RequestCache;
   /**
    * Statuses the caller expects and handles, such as 401 when asking who is
    * signed in. They are thrown as ever, but not kept for a problem report.
@@ -213,6 +215,7 @@ async function send<T>(method: NonNullable<ApiRequest["method"]>, path: string, 
   const headers: Record<string, string> = { Accept: "application/json" };
   if (!SAFE_METHODS.has(method)) headers["X-OpenAntiquity-Client"] = "web";
   const init: RequestInit = { method, headers, credentials: "include", signal: request.signal };
+  if (request.cache !== undefined) init.cache = request.cache;
   if (request.file !== undefined) {
     headers["Content-Type"] = request.file.type || "application/octet-stream";
     init.body = request.file;
