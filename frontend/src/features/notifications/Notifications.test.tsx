@@ -219,6 +219,22 @@ describe("the list of notifications", () => {
     expect(rows[0]).toHaveTextContent("New");
   });
 
+  it("reads a step alike with an item and without one, and names nobody for a second look", async () => {
+    serve([
+      notification({ id: 33, actor: MARY, details: { tier_from: "seen", tier_to: "corroborated", evidence_id: 41 } }),
+      notification({ id: 32, actor: MARY, details: { tier_from: "seen", tier_to: "corroborated" } }),
+      notification({ id: 31, actor: null, details: { tier_from: "spotted", tier_to: "seen" } }),
+    ]);
+    renderShell("/account");
+    await mapReady();
+    const list = within(await screen.findByRole("list", { name: "Your notifications" }));
+    const rows = list.getAllByRole("listitem").map((row) => row.textContent);
+    expect(rows[0]).toMatch(/^Ring ditch by the long barrow moved up to Corroborated, with help from Mary Anning\./);
+    expect(rows[1]).toBe(rows[0]);
+    expect(rows[2]).toMatch(/^Ring ditch by the long barrow moved up to Seen by others\.New/);
+    expect(rows[2]).not.toMatch(/second look|answer|Mary/i);
+  });
+
   it("marks them all read at once, up to the newest shown", async () => {
     const user = userEvent.setup();
     holdSight();

@@ -103,6 +103,30 @@ describe("the activity feed", () => {
     ]);
   });
 
+  it("reads a step alike with an item and without one, and names nobody for a second look", async () => {
+    serve([
+      activityItem({
+        id: 6,
+        kind: "tier_changed",
+        actor: ADA,
+        details: { tier_from: "seen", tier_to: "corroborated", evidence_id: 41 },
+      }),
+      activityItem({
+        id: 5,
+        kind: "tier_changed",
+        actor: ADA,
+        details: { tier_from: "seen", tier_to: "corroborated" },
+      }),
+      activityItem({ id: 4, kind: "tier_changed", actor: null, details: { tier_from: "spotted", tier_to: "seen" } }),
+    ]);
+    const { list } = await openFeed();
+    const rows = list.getAllByRole("listitem").map((row) => row.textContent);
+    expect(rows[0]).toMatch(/^Ring ditch by the long barrow moved up to Corroborated, with help from Ada Lovelace\./);
+    expect(rows[1]).toBe(rows[0]);
+    expect(rows[2]).toMatch(/^Ring ditch by the long barrow moved up to Seen by others\.5 minutes ago$/);
+    expect(rows[2]).not.toMatch(/second look|answer|Ada/i);
+  });
+
   it("opens an item's finding, marked on the map by its square when that is all the viewer may see", async () => {
     const user = userEvent.setup();
     serve();
@@ -226,6 +250,20 @@ describe("live events", () => {
     expect(await within(badges).findByText("Seen by others")).toBeInTheDocument();
     expect(panel.getByRole("meter", { name: "Confidence" })).toHaveAttribute("aria-valuenow", "36");
     expect(panel.getByText(/It has moved up to Seen by others/)).toBeInTheDocument();
+
+    // The stream may name who moved it. The page is asked again and still names nobody.
+    const before = routes.callsTo(`GET ${path}`).length;
+    act(() =>
+      FakeEventSource.current().activity({
+        id: 11,
+        kind: "tier_changed",
+        finding: finding.public_id,
+        actor: "SharpEyedSam",
+      }),
+    );
+    await waitFor(() => expect(routes.callsTo(`GET ${path}`).length).toBe(before + 1));
+    expect(panel.getByText(/It has moved up to Seen by others/)).toBeInTheDocument();
+    expect(panel.queryByText(/SharpEyedSam|Sam Hill/)).toBeNull();
 
     // An event about another finding leaves this page alone.
     const asked = routes.callsTo(`GET ${path}`).length;

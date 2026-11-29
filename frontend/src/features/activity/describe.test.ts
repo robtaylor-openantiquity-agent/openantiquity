@@ -41,6 +41,21 @@ describe("what happened, in a sentence", () => {
     );
   });
 
+  it("reads a step the same whether the server names the item behind it or not", () => {
+    const step = { tier_from: "seen", tier_to: "corroborated" } as const;
+    const withItem = said({ kind: "tier_changed", actor: ada, details: { ...step, evidence_id: 41 } });
+    expect(withItem).toBe("Enclosure in SU 10 69 moved up to Corroborated, with help from Ada Lovelace.");
+    expect(said({ kind: "tier_changed", actor: ada, details: { ...step, evidence_id: null } })).toBe(withItem);
+    expect(said({ kind: "tier_changed", actor: ada, details: step })).toBe(withItem);
+    // A step a second look moved has no actor: nobody is named, and nothing says who answered or how.
+    const blind = said({ kind: "tier_changed", details: { tier_from: "spotted", tier_to: "seen" } });
+    expect(blind).toBe("Enclosure in SU 10 69 moved up to Seen by others.");
+    expect(said({ kind: "tier_changed", details: { tier_from: "spotted", tier_to: "seen", evidence_id: 41 } })).toBe(
+      blind,
+    );
+    expect(blind).not.toMatch(/second look|answer|yes|no\b|with help/i);
+  });
+
   it("takes states, explanations and evidence kinds from /meta", () => {
     expect(said({ kind: "state_changed", details: { state_to: "ruled_out", state_reason: "modern" } })).toBe(
       "Enclosure in SU 10 69 is now marked “Explained” (modern feature).",
