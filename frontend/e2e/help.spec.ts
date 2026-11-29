@@ -46,8 +46,26 @@ const GROUPS: TaskGroup[] = [
     next_cursor: null,
     strands: [],
   },
-  { code: "need_strand", total: 1, items: [evidenceTask()], next_cursor: null, strands: [] },
+  {
+    code: "need_strand",
+    total: 1,
+    items: [evidenceTask()],
+    next_cursor: null,
+    strands: [
+      { strand: "aerial", total: 1 },
+      { strand: "historic_map", total: 1 },
+      { strand: "records", total: 1 },
+      { strand: "literature", total: 1 },
+    ],
+  },
 ];
+
+/** A task of the evidence step lacking these strands, on a finding of its own. */
+function strandTask(publicId: string, title: string, missing: string[]): TaskItem {
+  const task = evidenceTask(seenFixture({ public_id: publicId, title }));
+  if (!task.step) throw new Error("the evidence task has a step");
+  return { ...task, step: { ...task.step, missing_strands: missing } };
+}
 
 test("lists the kinds of help, and a finding opens with the form for that work ready", async ({ page }) => {
   await fakeSession(page, MEMBER);
@@ -76,6 +94,48 @@ test("lists the kinds of help, and a finding opens with the form for that work r
   await expect(findingPanel.getByRole("heading", { name: "Add old map" })).toBeInViewport();
   // The address says what is open, without the request.
   await expect(page).toHaveURL(new RegExp(`/f/${FINDING.public_id}#`));
+});
+
+test("counts each strand as the server does, past one page, and lists a strand's findings from the server", async ({
+  page,
+}) => {
+  await fakeSession(page, MEMBER);
+  const groups: TaskGroup[] = [
+    {
+      code: "need_strand",
+      // More than one page waits: the server counts them all, by the strand each lacks.
+      total: 180,
+      items: [
+        strandTask("f-maps", "Bank drawn on the tithe map", ["historic_map"]),
+        strandTask("f-sky", "Cropmark ring by the road", ["aerial"]),
+      ],
+      next_cursor: "50",
+      strands: [
+        { strand: "aerial", total: 132 },
+        { strand: "historic_map", total: 75 },
+      ],
+    },
+  ];
+  const asked = await fakeTasks(page, groups);
+  await openMap(page, `/help${VIEW}`);
+  const kinds = page.getByRole("complementary", { name: "Help wanted" }).getByRole("list", { name: "Kinds of help" });
+  await expect(kinds.getByRole("link", { name: /^Sky checkers/ })).toContainText("132 findings");
+  await expect(kinds.getByRole("link", { name: /^Map detectives/ })).toContainText("75 findings");
+  // A strand nobody lacks has nothing waiting, and is named once.
+  await expect(kinds.getByRole("link", { name: /^Record matchers/ })).toHaveCount(0);
+  await expect(page.getByText(/Nothing waiting just now for .*record matchers/)).toBeVisible();
+
+  await kinds.getByRole("link", { name: /^Map detectives/ }).click();
+  const list = page
+    .getByRole("complementary", { name: "Map detectives" })
+    .getByRole("list", { name: "Findings that need this" });
+  await expect(list.getByRole("link", { name: /Bank drawn on the tithe map/ })).toBeVisible();
+  await expect(list.getByRole("link")).toHaveCount(1);
+  const last = asked.at(-1);
+  expect(last?.searchParams.get("code")).toBe("need_strand");
+  expect(last?.searchParams.get("strand")).toBe("historic_map");
+  // There's more on the server, page by page.
+  await expect(page.getByRole("button", { name: "Show more" })).toBeVisible();
 });
 
 test("second looks go to the blind queue", async ({ page }) => {

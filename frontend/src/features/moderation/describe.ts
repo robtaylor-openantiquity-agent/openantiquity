@@ -7,8 +7,6 @@
 
 import type { Meta } from "../../api/meta.js";
 import { labelOf } from "../finding/describe.js";
-import { LEVEL_NAMES } from "../finding/Tools.js";
-import { isSensitivity } from "../findings/types.js";
 import { pointWords } from "../people/describe.js";
 import { roleWords } from "../people/roles.js";
 import type { Action, ActionKind, Report, Target, TargetKind } from "./api.js";
@@ -70,12 +68,12 @@ function text(value: unknown): string | null {
 }
 
 /**
- * A level's name as it reads inside a sentence. The log keeps what was stored
- * when the moderator acted, so a level this version has no name for is shown
- * as stored.
+ * A level inside a sentence: its code as the log stored it when the
+ * moderator acted, spaced, so a level this version has no name for still
+ * reads. It isn't yet named by `/meta`'s label for it.
  */
 function levelWord(level: string): string {
-  return isSensitivity(level) ? LEVEL_NAMES[level].toLowerCase() : level.replaceAll("_", " ");
+  return level.replaceAll("_", " ");
 }
 
 /** What changed, from the action's data: "from Member to Trusted member", "from protected to open". */

@@ -91,9 +91,26 @@ export function queuedFinding(publicId: string, title: string, lonShift = 0, gri
 }
 
 /** Answer `GET /review/tasks` from these groups, as the server would: all of them, or one by its code. */
-export async function fakeTasks(page: Page, groups: TaskGroup[]): Promise<void> {
+/**
+ * Help wanted's tasks, answered as the server answers: one group for a
+ * code, and for a strand only the tasks lacking it. Every address asked
+ * for is kept, in order.
+ */
+export async function fakeTasks(page: Page, groups: TaskGroup[]): Promise<URL[]> {
+  const asked: URL[] = [];
   await page.route(apiRoute("/review/tasks"), (route) => {
-    const code = new URL(route.request().url()).searchParams.get("code");
-    return json(route, { groups: code ? groups.filter((group) => group.code === code) : groups });
+    const url = new URL(route.request().url());
+    asked.push(url);
+    const code = url.searchParams.get("code");
+    const strand = url.searchParams.get("strand");
+    const chosen = code ? groups.filter((group) => group.code === code) : groups;
+    return json(route, {
+      groups: chosen.map((group) =>
+        strand
+          ? { ...group, items: group.items.filter((item) => item.step?.missing_strands?.includes(strand)) }
+          : group,
+      ),
+    });
   });
+  return asked;
 }

@@ -83,9 +83,11 @@ function lidarView(id: string, title: string, description: string, isDefault = f
 }
 
 /** A next step that a second look meets, and nothing else. */
-function secondLookRule(id: string): NextStepRule {
+function secondLookRule(id: string, label: string, description: string): NextStepRule {
   return {
     id,
+    label,
+    description,
     met_by: "second_look",
     evidence_kinds: [],
     record_relations: [],
@@ -312,6 +314,7 @@ const vocab: Vocab = {
       strand: "lidar",
       group: "desk",
       hint: "Another LIDAR view that shows it, in a different style or with the light from another side.",
+      follow_up: "none",
     },
     {
       id: "aerial",
@@ -319,6 +322,7 @@ const vocab: Vocab = {
       strand: "aerial",
       group: "desk",
       hint: "An aerial or satellite photo that shows it, as a mark in a crop, in bare soil or in shadow.",
+      follow_up: "none",
     },
     {
       id: "historic_map",
@@ -326,6 +330,7 @@ const vocab: Vocab = {
       strand: "historic_map",
       group: "desk",
       hint: "An old map that draws or names it, such as a first edition Ordnance Survey sheet.",
+      follow_up: "none",
     },
     {
       id: "record_link",
@@ -333,6 +338,7 @@ const vocab: Vocab = {
       strand: "records",
       group: "desk",
       hint: "A link to an existing record of the same site or one connected to it.",
+      follow_up: "none",
     },
     {
       id: "document",
@@ -340,6 +346,7 @@ const vocab: Vocab = {
       strand: "literature",
       group: "desk",
       hint: "A book, article or report that mentions it.",
+      follow_up: "none",
     },
     {
       id: "photo",
@@ -347,6 +354,7 @@ const vocab: Vocab = {
       strand: "ground",
       group: "field",
       hint: "A photograph taken standing at the site.",
+      follow_up: "field",
     },
     {
       id: "field_visit",
@@ -354,6 +362,7 @@ const vocab: Vocab = {
       strand: "ground",
       group: "field",
       hint: "Notes from someone who has been to look, with the landowner's permission.",
+      follow_up: "field",
     },
     {
       id: "geophysics",
@@ -361,6 +370,7 @@ const vocab: Vocab = {
       strand: "survey",
       group: "field",
       hint: "A survey that maps what lies under the surface without digging, such as magnetometry.",
+      follow_up: "field",
     },
     {
       id: "excavation",
@@ -368,6 +378,7 @@ const vocab: Vocab = {
       strand: "survey",
       group: "field",
       hint: "A dig by archaeologists that tested what's there.",
+      follow_up: "field",
     },
     {
       id: "her_record",
@@ -375,6 +386,7 @@ const vocab: Vocab = {
       strand: "official",
       group: "official",
       hint: "An entry in a Historic Environment Record, the local list of known sites.",
+      follow_up: "official",
     },
     {
       id: "designation",
@@ -382,6 +394,7 @@ const vocab: Vocab = {
       strand: "official",
       group: "official",
       hint: "Legal protection, such as being scheduled as an ancient monument.",
+      follow_up: "official",
     },
     {
       id: "publication",
@@ -389,6 +402,7 @@ const vocab: Vocab = {
       strand: "official",
       group: "official",
       hint: "A published account in a journal, a monograph or a report series.",
+      follow_up: "official",
     },
   ],
   tiers: [
@@ -557,9 +571,15 @@ const vocab: Vocab = {
   ],
   // The backend's `confidence.STEP_RULES`, as `/meta` serves them.
   next_steps: [
-    secondLookRule("need_observers"),
+    secondLookRule(
+      "need_observers",
+      "Second looks",
+      "Look at it as the finder did and say whether you can see it too.",
+    ),
     {
       id: "need_strand",
+      label: "Another kind of evidence",
+      description: "Check old maps, aerial photos, heritage records and reports for it.",
       met_by: "evidence",
       evidence_kinds: ["lidar_view", "aerial", "historic_map", "record_link", "document"],
       record_relations: ["part_of", "related"],
@@ -568,11 +588,25 @@ const vocab: Vocab = {
       endorsement: "if_added_by_finder",
       needs_verification: false,
     },
-    secondLookRule("need_class_agreement"),
-    secondLookRule("need_check"),
-    secondLookRule("need_trusted_review"),
+    secondLookRule(
+      "need_class_agreement",
+      "Say what it is",
+      "Look at it and say what kind of feature you think it is.",
+    ),
+    secondLookRule(
+      "need_check",
+      "Rule out the everyday",
+      "Say whether it could be something modern, something natural or a quirk of the data.",
+    ),
+    secondLookRule(
+      "need_trusted_review",
+      "An experienced eye",
+      "A trusted member or an archaeologist looks at it and says whether they see it.",
+    ),
     {
       id: "need_ground",
+      label: "Look on the ground",
+      description: "Visit it with the landowner's permission, or survey it, and say what you found.",
       met_by: "evidence",
       evidence_kinds: ["photo", "field_visit", "geophysics", "excavation"],
       record_relations: [],
@@ -583,6 +617,9 @@ const vocab: Vocab = {
     },
     {
       id: "need_official",
+      label: "Find it on record",
+      description:
+        "Find a heritage record, designation or publication that includes it, for an archaeologist to check.",
       met_by: "evidence",
       evidence_kinds: ["her_record", "designation", "publication"],
       record_relations: [],
@@ -591,6 +628,11 @@ const vocab: Vocab = {
       endorsement: "not_needed",
       needs_verification: true,
     },
+    secondLookRule(
+      "look_at_new_part",
+      "Look at the new part",
+      "Look at what was added to a line since the last second look and say whether you can see it.",
+    ),
   ],
   link_shows: [
     {
@@ -718,6 +760,25 @@ const vocab: Vocab = {
       due_hours: null,
     },
     { id: "other", label: "Something else", hint: "Tell the moderators what is wrong in the note.", due_hours: null },
+  ],
+  // `vocab.SENSITIVITY_LEVELS`, word for word as `/meta` served it on 29 November 2026.
+  sensitivity_levels: [
+    {
+      id: "open",
+      label: "Open",
+      who_sees: "Everyone sees its exact place.",
+      square_sentence: null,
+      exact_for: ["signed_out", "member", "finder", "trusted", "expert", "moderator"],
+    },
+    {
+      id: "protected",
+      label: "Protected",
+      who_sees:
+        "Only people who have signed in see its exact place. Everyone else sees its one-kilometre square. Downloads give its exact place only to its finder, trusted members, archaeologists and moderators.",
+      square_sentence:
+        "Sites like this can attract illegal metal detecting, so its exact place is kept back. Sign in to see it.",
+      exact_for: ["member", "finder", "trusted", "expert", "moderator"],
+    },
   ],
 };
 

@@ -9,6 +9,6 @@ export const helpKeys = {
   all: ["help"] as const,
   /** Every group with its first page. */
   groups: ["help", "groups"] as const,
-  /** One group's pages. */
-  group: (code: string) => ["help", "group", code] as const,
+  /** One group's pages, or for the evidence step one strand's. */
+  group: (code: string, strand: string | null) => ["help", "group", code, strand] as const,
 };

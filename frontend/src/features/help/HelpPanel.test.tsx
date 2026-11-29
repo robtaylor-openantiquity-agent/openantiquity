@@ -45,12 +45,21 @@ const GROUPS: TaskGroup[] = [
   },
 ];
 
+/** Answers as the server does: one group for a code, and for a strand only the findings lacking it. */
 function serve(groups: TaskGroup[] = GROUPS): ApiRoutes {
   return routeApi(harness.fetchMock(), {
     "GET /auth/me": () => json(meFixture()),
     "GET /review/tasks": (call) => {
       const code = call.url.searchParams.get("code");
-      return json({ groups: code ? groups.filter((group) => group.code === code) : groups });
+      const strand = call.url.searchParams.get("strand");
+      const chosen = code ? groups.filter((group) => group.code === code) : groups;
+      return json({
+        groups: chosen.map((group) =>
+          strand
+            ? { ...group, items: group.items.filter((item) => item.step?.missing_strands?.includes(strand)) }
+            : group,
+        ),
+      });
     },
   });
 }
@@ -62,7 +71,7 @@ async function openHelp(path = "/help") {
 
 describe("help wanted", () => {
   it("lists the kinds of work by name, with what each is and how many findings want it", async () => {
-    serve();
+    const routes = serve();
     await openHelp();
     const panel = within(screen.getByRole("complementary", { name: "Help wanted" }));
     const kinds = within(await panel.findByRole("list", { name: "Kinds of help" }));
@@ -74,6 +83,8 @@ describe("help wanted", () => {
     expect(maps).toHaveTextContent("1 finding");
     expect(maps).toHaveAttribute("href", "/help/historic_map");
     expect(kinds.getByRole("link", { name: /^Sky checkers/ })).toHaveTextContent("2 findings");
+    // The overview lists no findings, so it asks for one task a group.
+    expect(routes.callsTo("GET /review/tasks")[0]?.url.searchParams.get("limit")).toBe("1");
     // Kinds with nothing waiting are named once, out of the way.
     expect(kinds.queryByRole("link", { name: /^Field walkers/ })).toBeNull();
     expect(panel.getByText(/Nothing waiting just now for .*field walkers/)).toBeInTheDocument();
@@ -100,6 +111,8 @@ describe("help wanted", () => {
     const panel = within(await screen.findByRole("complementary", { name: "Map detectives" }));
     const list = within(await panel.findByRole("list", { name: "Findings that need this" }));
     expect(list.getAllByRole("link")).toHaveLength(1);
+    // The server lists the strand's findings, so a list past one page is whole.
+    expect(routes.callsTo("GET /review/tasks").at(-1)?.url.searchParams.get("strand")).toBe("historic_map");
     expect(document.title).toBe("Map detectives · Help wanted · OpenAntiquity");
     await user.click(list.getByRole("link", { name: /Ring ditch by the long barrow/ }));
 

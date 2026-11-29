@@ -227,7 +227,7 @@ function FindingPage({ meta, finding }: { meta: Meta; finding: FindingDetail }) 
       />
       <Discussion finding={finding} viewer={viewer} displayName={displayName} mayComment={position.mayComment} />
       <Tools meta={meta} finding={finding} position={position} onApplied={apply} />
-      <FindingModeration finding={finding} />
+      <FindingModeration meta={meta} finding={finding} />
     </div>
   );
 }

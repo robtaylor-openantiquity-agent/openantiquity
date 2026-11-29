@@ -64,25 +64,38 @@ function withFollowUps(overrides: Partial<FindingDetail> = {}): FindingDetail {
   });
 }
 
-const EVENTS: ActivityEvent[] = [
-  {
-    id: 41,
+function tierChanged(
+  id: number,
+  createdAt: string,
+  from: string,
+  to: string,
+  evidenceId: number | null,
+  actor: ActivityEvent["actor"] = null,
+): ActivityEvent {
+  return {
+    id,
     kind: "tier_changed",
-    created_at: "2026-11-01T00:00:01Z",
-    actor: EXPERT,
+    created_at: createdAt,
+    actor,
     finding: null,
     investigation: null,
-    details: { tier_from: "probable", tier_to: "ground_checked" },
-  },
-  {
-    id: 40,
-    kind: "followup_logged",
-    created_at: "2026-11-01T00:00:00Z",
-    actor: EXPERT,
-    finding: null,
-    investigation: null,
-    details: { evidence_id: 2, evidence_kind: "excavation" },
-  },
+    details: {
+      tier_from: from as ActivityEvent["details"]["tier_from"],
+      tier_to: to as ActivityEvent["details"]["tier_to"],
+      ...(evidenceId === null ? {} : { evidence_id: evidenceId }),
+    },
+  };
+}
+
+/**
+ * Newest first, as the feed sends them: the dig moved it up, a second look
+ * moved it before that and names no item, and an item since deleted took it
+ * back once.
+ */
+const EVENTS: ActivityEvent[] = [
+  tierChanged(43, "2026-11-01T00:00:01Z", "probable", "ground_checked", 2, EXPERT),
+  tierChanged(42, "2026-10-20T09:00:00Z", "ground_checked", "probable", 99, OTHER),
+  tierChanged(41, "2026-10-10T09:00:00Z", "spotted", "seen", null),
 ];
 
 function serve(finding: FindingDetail, me: Me | null = MEMBER): ApiRoutes {
@@ -111,8 +124,8 @@ describe("the follow-up timeline", () => {
     const routes = serve(finding);
     const { section } = await open(routes, finding);
     const list = within(section.getByRole("list", { name: "What happened, oldest first" }));
-    const [visit, dig, ...rest] = list.getAllByRole("listitem");
-    expect(rest).toHaveLength(0);
+    await waitFor(() => expect(list.getAllByRole("listitem")).toHaveLength(4));
+    const [visit, dig, ...steps] = list.getAllByRole("listitem");
 
     const theVisit = within(visit as HTMLElement);
     expect(theVisit.getByText("12 June 2026")).toBeVisible();
@@ -131,14 +144,36 @@ describe("the follow-up timeline", () => {
     expect(
       theDig.getByRole("link", { name: "Open the link for Excavation, 1 September 2026 (opens in a new tab)" }),
     ).toHaveAttribute("href", "https://reports.example.org/trench");
-    // The dig moved it up, and the label says so in words as well as colour.
+    // The dig moved it up, as its step names it, and the label says so in words as well as colour.
     expect(await theDig.findByText(/It moved the finding up to/)).toHaveTextContent("Checked on the ground");
-    expect(theVisit.queryByText(/It moved the finding up/)).toBeNull();
+    expect(theVisit.queryByText(/It moved the finding/)).toBeNull();
 
-    // The moves come from the finding's own follow-ups and steps in the public feed.
+    // A step a second look caused names no item, and one whose item is gone is a step with no item too.
+    const [looked, gone] = steps.map((step) => within(step as HTMLElement));
+    expect(looked?.getByText("10 October 2026")).toBeVisible();
+    expect(looked?.getByText(/^It moved up to/)).toHaveTextContent("Seen by others");
+    expect(gone?.getByText("20 October 2026")).toBeVisible();
+    expect(gone?.getByText(/^It went back to/)).toHaveTextContent("Probable");
+    expect(section.queryByRole("alert")).toBeNull();
+
+    // The steps come from the finding's own tier changes in the public feed.
     const [call] = routes.callsTo("GET /activity");
     expect(call?.url.searchParams.get("finding")).toBe("f-ring");
-    expect(call?.url.searchParams.getAll("kind")).toEqual(["followup_logged", "tier_changed"]);
+    expect(call?.url.searchParams.getAll("kind")).toEqual(["tier_changed"]);
+  });
+
+  it("names desk evidence still on the page that moved it, on a step of its own", async () => {
+    const finding = withFollowUps();
+    const routes = serve(finding);
+    routes.on("GET /activity", () =>
+      json({ items: [tierChanged(50, "2026-11-04T09:00:00Z", "seen", "corroborated", 1, OTHER)], next_cursor: null }),
+    );
+    const { section } = await open(routes, finding);
+    const step = await section.findByText(/^It moved up to/);
+    expect(step).toHaveTextContent("Corroborated");
+    expect(
+      within(step.closest("li") as HTMLElement).getByText("When the old map in the evidence was added."),
+    ).toBeVisible();
   });
 
   it("links nothing that isn't a web address", async () => {
@@ -151,14 +186,15 @@ describe("the follow-up timeline", () => {
     expect(section.queryByRole("link")).toBeNull();
   });
 
-  it("says what goes there when nothing has happened yet, and asks the feed nothing", async () => {
+  it("says what goes there when nothing has happened yet", async () => {
     const finding = seenFixture({ evidence: [evidenceFixture({ id: 1, kind: "historic_map" })] });
     const routes = serve(finding);
+    routes.on("GET /activity", () => json({ items: [], next_cursor: null }));
     const { section } = await open(routes, finding);
+    await waitFor(() => expect(routes.callsTo("GET /activity")).toHaveLength(1));
     expect(
       section.getByText(/Nothing yet\. A site visit, a survey, a dig or a new heritage record goes here/),
     ).toBeVisible();
-    expect(routes.callsTo("GET /activity")).toHaveLength(0);
   });
 
   it("still lists the entries when the moves couldn't be loaded, and tries again", async () => {
@@ -170,7 +206,7 @@ describe("the follow-up timeline", () => {
     );
     const { section } = await open(routes, finding);
     expect(await section.findByRole("alert")).toHaveTextContent(
-      "Which of these moved it up the ladder couldn't be loaded. The server is busy.",
+      "The steps it took on the ladder couldn't be loaded. The server is busy.",
     );
     expect(section.getAllByRole("listitem")).toHaveLength(2);
     fail = false;
@@ -216,7 +252,7 @@ describe("the follow-up timeline", () => {
   it("isn't offered to add to for someone who sees only the square", async () => {
     const finding = squareFixture({ evidence: withFollowUps().evidence });
     const { section } = await open(serve(finding, null), finding);
-    expect(section.getAllByRole("listitem")).toHaveLength(2);
+    await waitFor(() => expect(section.getAllByRole("listitem")).toHaveLength(4));
     await waitFor(() => expect(section.queryByRole("button", { name: "Add to the timeline" })).toBeNull());
   });
 });

@@ -134,12 +134,20 @@ export interface Period {
   hint: string;
 }
 
+/**
+ * Whether adding evidence of a kind is logged as a follow-up (`followup_logged`):
+ * `field` for work at the site, `official` for the record, `none` for desk work.
+ */
+export type FollowUp = "field" | "official" | "none";
+
 export interface EvidenceKind {
   id: string;
   label: string;
   strand: string;
   group: string;
   hint: string;
+  /** Checked by `parseMeta`. A value this build doesn't know is read as no follow-up. */
+  follow_up: FollowUp;
 }
 
 export interface Tier {
@@ -184,6 +192,12 @@ export interface RecordCategory {
  */
 export interface NextStepRule {
   id: string;
+  /**
+   * The step's work, named for the person who might do it, such as "Look on
+   * the ground", and what it asks of them in a sentence. Checked by `parseMeta`.
+   */
+  label: string;
+  description: string;
   met_by: "second_look" | "evidence";
   evidence_kinds: string[];
   record_relations: string[];
@@ -191,6 +205,22 @@ export interface NextStepRule {
   stance: string | null;
   endorsement: string;
   needs_verification: boolean;
+}
+
+/**
+ * The words for one location level (Decision 0005), open or protected
+ * (Decision 0032), in the order of the levels, lowest first. Checked by
+ * `parseMeta`.
+ */
+export interface SensitivityLevel {
+  id: string;
+  label: string;
+  /** Who sees the exact place, in a sentence or three, downloads included. */
+  who_sees: string;
+  /** Why someone shown only the square isn't shown the place, and what would change that. Null for open. */
+  square_sentence: string | null;
+  /** The kinds of viewer who see the exact place, such as "member" or "moderator". */
+  exact_for: string[];
 }
 
 /** A reason someone may give for reporting something to the moderators. */
@@ -242,6 +272,8 @@ export interface Vocab {
   link_shows: LinkShowsTerm[];
   link_coverages: LinkCoverageTerm[];
   link_verified: LinkVerifiedTerm[];
+  /** Each level's words, lowest first. Checked by `parseMeta`. */
+  sensitivity_levels: SensitivityLevel[];
 }
 
 export interface SourceSummary {
@@ -429,8 +461,28 @@ export function parseMeta(value: unknown): Meta {
     "link_shows",
     "link_coverages",
     "link_verified",
+    "sensitivity_levels",
   ]) {
     check(Array.isArray(vocab[key]), `"vocab.${key}" is not a list`);
+  }
+  // The finding's page, the marking form and the level choosers name and explain each level by these.
+  for (const level of vocab.sensitivity_levels as unknown[]) {
+    check(
+      isRecord(level) &&
+        typeof level.id === "string" &&
+        typeof level.label === "string" &&
+        typeof level.who_sees === "string" &&
+        (level.square_sentence === null || typeof level.square_sentence === "string") &&
+        isStringArray(level.exact_for),
+      'each of "vocab.sensitivity_levels" needs an id, a label, who sees it and its square sentence',
+    );
+  }
+  // The follow-up timeline picks its entries by this.
+  for (const kind of vocab.evidence_kinds as unknown[]) {
+    check(
+      isRecord(kind) && typeof kind.id === "string" && typeof kind.follow_up === "string",
+      'each of "vocab.evidence_kinds" needs an id and whether it is a follow-up',
+    );
   }
   // The Open elsewhere panel names every group, area and check by these.
   for (const key of ["link_shows", "link_coverages", "link_verified"]) {
@@ -447,9 +499,11 @@ export function parseMeta(value: unknown): Meta {
     check(
       isRecord(rule) &&
         typeof rule.id === "string" &&
+        typeof rule.label === "string" &&
+        typeof rule.description === "string" &&
         (rule.met_by === "second_look" || rule.met_by === "evidence") &&
         isStringArray(rule.evidence_kinds),
-      'each of "vocab.next_steps" needs an id, what meets it and its evidence kinds',
+      'each of "vocab.next_steps" needs an id, its words, what meets it and its evidence kinds',
     );
   }
   // Category colours go straight into the map style, which MapLibre refuses whole if one does not parse.

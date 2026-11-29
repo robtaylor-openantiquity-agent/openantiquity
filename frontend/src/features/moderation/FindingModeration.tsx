@@ -1,12 +1,12 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Eye, EyeOff, Shield } from "lucide-react";
 import { useState } from "react";
+import type { Meta } from "../../api/meta.js";
 import { Button } from "../../ui/Button.js";
 import { ChipGroup } from "../../ui/Chip.js";
 import { useSession } from "../account/session.js";
-import { whoSees } from "../finding/describe.js";
+import { levelLabel, levelNow, sensitivityLevel } from "../finding/describe.js";
 import { toastFailure } from "../finding/feedback.js";
-import { LEVEL_NAMES } from "../finding/Tools.js";
 import { useApplyFinding, useOptimisticFinding } from "../finding/useFinding.js";
 import { type FindingDetail, SENSITIVITIES, type Sensitivity } from "../findings/types.js";
 import { isModerator } from "./access.js";
@@ -44,7 +44,7 @@ function useFindingHidden(publicId: string, enabled: boolean) {
  * the log. A moderator's own finding gets none of these, since the server
  * refuses them (`own_content`).
  */
-export function FindingModeration({ finding }: { finding: FindingDetail }) {
+export function FindingModeration({ meta, finding }: { meta: Meta; finding: FindingDetail }) {
   const session = useSession();
   const applyFinding = useApplyFinding();
   const optimistic = useOptimisticFinding(finding.public_id);
@@ -131,16 +131,14 @@ export function FindingModeration({ finding }: { finding: FindingDetail }) {
           }}
           onClose={() => setDialog(null)}
         >
-          <p>
-            It's {LEVEL_NAMES[finding.sensitivity].toLowerCase()} now. {whoSees(finding.sensitivity)}
-          </p>
+          <p>{levelNow(meta, finding.sensitivity)}</p>
           <ChipGroup
             label="New level"
             value={level}
             onChange={(value) => setChosen(value as Sensitivity)}
-            options={others.map((id) => ({ id, label: LEVEL_NAMES[id] }))}
+            options={others.map((id) => ({ id, label: levelLabel(meta, id) }))}
           />
-          {level ? <p>{whoSees(level)}</p> : null}
+          {level ? <p>{sensitivityLevel(meta, level)?.who_sees}</p> : null}
         </ReasonDialog>
       ) : null}
     </section>

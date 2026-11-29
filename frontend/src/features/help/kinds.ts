@@ -4,13 +4,15 @@
  * each strand of desk evidence (old maps, aerial photos, heritage records
  * and so on), going to look on the ground, and finding it on record.
  *
- * The strands, their evidence kinds and which steps a second look meets
- * come from `/meta` (`vocab.next_steps`, read through `finding/describe.ts`,
- * whose `isAnswerStep` decides which steps are blind). The server sends the
- * steps grouped by code (`GET /review/tasks`), and the evidence step is
- * split here by the strands each finding is missing. `/meta` has no words
- * for the step codes, or for the kinds of people who do each kind of work,
- * so those are written here: a known gap.
+ * The strands, their evidence kinds, which steps a second look meets and
+ * the words for each step code come from `/meta` (`vocab.next_steps`, read
+ * through `finding/describe.ts`, whose `isAnswerStep` decides which steps
+ * are blind). The server sends the steps grouped by code, counts the
+ * evidence step's findings by each strand they lack, and lists one strand's
+ * findings (`GET /review/tasks`). `/meta` names the step codes for the work
+ * they ask, but not the strands, nor the kinds of people who do each kind
+ * of work, such as "Map detectives". Those are written here, a known gap,
+ * and a step code with no entry here is shown in `/meta`'s words.
  */
 
 import {
@@ -99,7 +101,7 @@ const SECOND_LOOK: HelpKind = {
   icon: Eye,
 };
 
-/** "need_photo" becomes "Need photo". */
+/** "need_photo" becomes "Need photo", for a step code even `/meta` has no words for. */
 function codeName(code: string): string {
   const words = code.replaceAll("_", " ");
   return words.charAt(0).toUpperCase() + words.slice(1);
@@ -125,10 +127,10 @@ export function helpKinds(meta: Meta, groups: readonly TaskGroup[]): HelpKind[] 
   }
   for (const [code, words] of Object.entries(CODE_WORDS))
     kinds.push({ id: code, ...words, code, strand: null, blind: false });
-  // A step this build has no words for still gets listed, under the server's own prompt.
+  // A step this build has no entry for still gets listed, in /meta's words.
   for (const group of groups) {
     if (isAnswerStep(meta, group.code) || kinds.some((kind) => kind.code === group.code)) continue;
-    kinds.push(codeKind(group.code, group.items.find((item) => item.step)?.step?.prompt));
+    kinds.push(codeKind(meta, group.code, group.items.find((item) => item.step)?.step?.prompt));
   }
   return kinds;
 }
@@ -136,57 +138,64 @@ export function helpKinds(meta: Meta, groups: readonly TaskGroup[]): HelpKind[] 
 /** Step codes as the server writes them, such as `need_ground`. */
 const STEP_CODE = /^need_[a-z_]+$/;
 
-/** A kind for a step code this build has no words for, named from the code. */
-export function codeKind(code: string, prompt?: string): HelpKind {
-  const line = prompt ?? "Findings that need this next.";
-  return { id: code, name: codeName(code), line, code, strand: null, blind: false, icon: HandHelping };
+/**
+ * A kind for a step code this build has no entry for, in `/meta`'s words for
+ * it. A page left open across a deploy can meet a code its `/meta` doesn't
+ * name either, which is named from the code, with the task's own prompt.
+ */
+export function codeKind(meta: Meta, code: string, prompt?: string): HelpKind {
+  const rule = stepRule(meta, code);
+  const name = rule?.label ?? codeName(code);
+  const line = rule?.description ?? prompt ?? "Findings that need this next.";
+  return { id: code, name, line, code, strand: null, blind: false, icon: HandHelping };
 }
 
-/** The kind an address names: one of ours, or a step code this build has no words for. */
+/**
+ * The kind an address names: one of ours, or a step code this build has no
+ * entry for, which `/meta` lists or which looks like one.
+ */
 export function kindFromAddress(meta: Meta, id: string): HelpKind | null {
-  return findKind(helpKinds(meta, []), id) ?? (STEP_CODE.test(id) && !isAnswerStep(meta, id) ? codeKind(id) : null);
+  const known = findKind(helpKinds(meta, []), id);
+  if (known) return known;
+  const code = stepRule(meta, id) !== undefined || STEP_CODE.test(id);
+  return code && !isAnswerStep(meta, id) ? codeKind(meta, id) : null;
 }
 
 export function findKind(kinds: readonly HelpKind[], id: string): HelpKind | undefined {
   return kinds.find((kind) => kind.id === id);
 }
 
-/** The tasks of this kind among those loaded. Second looks are never listed by their finding. */
+/**
+ * The tasks of this kind among those loaded: for a strand, the pages the
+ * server sent for that strand alone. Second looks are never listed by their
+ * finding.
+ */
 export function kindTasks(kind: HelpKind, groups: readonly TaskGroup[]): TaskItem[] {
   if (kind.blind) return [];
   const items = groups.filter((group) => group.code === kind.code).flatMap((group) => group.items);
   // Only a step that names its finding is listed, however the server groups it.
-  const named = items.filter((item) => item.finding !== null && item.step !== null);
-  return kind.strand === null ? named : named.filter((item) => item.step?.missing_strands?.includes(kind.strand ?? ""));
-}
-
-export interface KindCount {
-  count: number;
-  /** True when more of this kind may be waiting than were loaded. */
-  more: boolean;
+  return items.filter((item) => item.finding !== null && item.step !== null);
 }
 
 /**
- * How many findings want this kind of help. A whole group's count is the
- * server's. A strand's is what the loaded page of the evidence group holds,
- * and may be more. Second looks count the busiest of their groups, because
- * one finding can want several of them at once.
+ * How many findings want this kind of help, as the server counts them: a
+ * whole group's total, or for a strand the evidence group's count of the
+ * findings lacking it. Second looks count the busiest of their groups,
+ * because one finding can want several of them at once.
  */
-export function kindCount(meta: Meta, kind: HelpKind, groups: readonly TaskGroup[]): KindCount {
+export function kindCount(meta: Meta, kind: HelpKind, groups: readonly TaskGroup[]): number {
   if (kind.blind) {
-    const totals = groups.filter((group) => isAnswerStep(meta, group.code)).map((group) => group.total);
-    return { count: Math.max(0, ...totals), more: false };
+    return Math.max(0, ...groups.filter((group) => isAnswerStep(meta, group.code)).map((group) => group.total));
   }
   const group = groups.find((each) => each.code === kind.code);
-  if (!group) return { count: 0, more: false };
-  if (kind.strand === null) return { count: group.total, more: false };
-  return { count: kindTasks(kind, [group]).length, more: group.next_cursor !== null };
+  if (!group) return 0;
+  if (kind.strand === null) return group.total;
+  return group.strands.find((each) => each.strand === kind.strand)?.total ?? 0;
 }
 
-export function countWords({ count, more }: KindCount): string {
-  if (count === 0) return more ? "Some findings" : "Nothing waiting";
-  const noun = count === 1 && !more ? "finding" : "findings";
-  return more ? `${count} or more ${noun}` : `${count} ${noun}`;
+export function countWords(count: number): string {
+  if (count === 0) return "Nothing waiting";
+  return `${count} ${count === 1 ? "finding" : "findings"}`;
 }
 
 /** A task's finding, opened with the form for this kind of work ready. */

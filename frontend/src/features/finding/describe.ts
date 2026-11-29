@@ -5,8 +5,7 @@
  * and picks which form a step's button opens.
  */
 
-import type { EvidenceKind, Meta, NextStepRule } from "../../api/meta.js";
-import type { Sensitivity } from "../findings/types.js";
+import type { EvidenceKind, Meta, NextStepRule, SensitivityLevel } from "../../api/meta.js";
 import type { ActionOut, CreditKind, Evidence, FindingDetail, NextStep } from "./types.js";
 
 export function labelOf(list: ReadonlyArray<{ id: string; label: string }>, id: string): string {
@@ -159,26 +158,27 @@ export function stateReason(meta: Meta, finding: FindingDetail): string | null {
 }
 
 /**
- * Who sees the exact place at each level (Decision 0005), in the words of
- * `vocab.SENSITIVITY_LEVELS`. The download sentence is what a trusted member
- * or an archaeologist gets of a protected finding that a member doesn't.
+ * A location level's words from `/meta` (Decision 0005), or undefined for a
+ * level this page's `/meta` doesn't list, such as one a later version added.
  */
-export function whoSees(level: Sensitivity): string {
-  switch (level) {
-    case "open":
-      return "Everyone sees its exact place.";
-    case "protected":
-      return "Only people who have signed in see its exact place. Everyone else sees its one-kilometre square. Downloads give its exact place only to its finder, trusted members, archaeologists and moderators.";
-  }
+export function sensitivityLevel(meta: Meta, level: string): SensitivityLevel | undefined {
+  return meta.vocab.sensitivity_levels.find((entry) => entry.id === level);
+}
+
+/** A level's name, such as "Protected", or one made from its code for a level `/meta` doesn't list. */
+export function levelLabel(meta: Meta, level: string): string {
+  return labelOf(meta.vocab.sensitivity_levels, level);
 }
 
 /**
- * The one sentence for someone shown the square instead of the place: why,
- * and what would change it. Only a signed-out visitor is shown the square,
- * and signing in shows the place.
+ * "It's protected now. Only people who have signed in see its exact place…",
+ * in `/meta`'s words. A level `/meta` doesn't list is named, and nothing more is said.
  */
-export const SQUARE_SENTENCE =
-  "Sites like this can attract illegal metal detecting, so its exact place is kept back. Sign in to see it.";
+export function levelNow(meta: Meta, level: string): string {
+  const words = sensitivityLevel(meta, level);
+  const now = `It's ${lowerFirst(levelLabel(meta, level))} now.`;
+  return words ? `${now} ${words.who_sees}` : now;
+}
 
 // --------------------------------------------------------------------------
 // Next steps
@@ -280,7 +280,10 @@ export function groupEvidence(meta: Meta, evidence: readonly Evidence[]): Eviden
     if (known.some((kind) => kind.id === item.kind)) continue;
     let group = groups.find((entry) => entry.kind.id === item.kind);
     if (!group) {
-      group = { kind: { id: item.kind, label: item.kind, strand: "", group: "", hint: "" }, items: [] };
+      group = {
+        kind: { id: item.kind, label: item.kind, strand: "", group: "", hint: "", follow_up: "none" },
+        items: [],
+      };
       groups.push(group);
     }
     group.items.push(item);

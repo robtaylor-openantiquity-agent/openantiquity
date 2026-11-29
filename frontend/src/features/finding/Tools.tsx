@@ -15,7 +15,7 @@ import { savedPath } from "../mark/ChangeShapePanel.js";
 import { changeShapePath, suggestPath } from "../mark/editingKey.js";
 import { removeMarkingPath } from "../moderation/paths.js";
 import { changeSensitivity, exportUrl, lowerSensitivity, updateFinding, withdrawFinding } from "./api.js";
-import { shownClass, type ViewerPosition, whoSees } from "./describe.js";
+import { levelLabel, levelNow, sensitivityLevel, shownClass, type ViewerPosition } from "./describe.js";
 import { reasonOf, toastFailure } from "./feedback.js";
 import { OfferDialog, OfferStanding } from "./Keeping.js";
 import { type PositionField, positionFields, positionWords } from "./positionInText.js";
@@ -36,12 +36,6 @@ export async function copyLink(publicId: string): Promise<void> {
     toast(`Copy this link: ${url}`, { duration: 0 });
   }
 }
-
-/** What each level is called. */
-export const LEVEL_NAMES: Record<Sensitivity, string> = {
-  open: "Open",
-  protected: "Protected",
-};
 
 function EditDialog({
   meta,
@@ -192,11 +186,13 @@ function EditDialog({
 }
 
 function RaiseDialog({
+  meta,
   finding,
   open,
   onClose,
   onSaved,
 }: {
+  meta: Meta;
   finding: FindingDetail;
   open: boolean;
   onClose: () => void;
@@ -211,7 +207,7 @@ function RaiseDialog({
     setSaving(true);
     try {
       onSaved(await changeSensitivity(finding.public_id, level));
-      toast(`It's now ${LEVEL_NAMES[level].toLowerCase()}. ${whoSees(level)}`, { kind: "success" });
+      toast(levelNow(meta, level), { kind: "success" });
       onClose();
     } catch (error) {
       toastFailure("It couldn't be protected.", error);
@@ -235,16 +231,14 @@ function RaiseDialog({
       }
     >
       <div className="fc-dialog-form">
-        <p>
-          It's {LEVEL_NAMES[finding.sensitivity].toLowerCase()} now. {whoSees(finding.sensitivity)}
-        </p>
+        <p>{levelNow(meta, finding.sensitivity)}</p>
         <ChipGroup
           label="New level"
           value={level}
           onChange={(value) => setLevel(value as Sensitivity)}
-          options={above.map((id) => ({ id, label: LEVEL_NAMES[id] }))}
+          options={above.map((id) => ({ id, label: levelLabel(meta, id) }))}
         />
-        {level ? <p>{whoSees(level)}</p> : null}
+        {level ? <p>{sensitivityLevel(meta, level)?.who_sees}</p> : null}
         <p className="fc-finding__hint">Only a moderator can lower it again.</p>
       </div>
     </Dialog>
@@ -256,11 +250,13 @@ function RaiseDialog({
  * reason for the moderation log (docs/ARCHITECTURE.md, "Location sensitivity").
  */
 function LowerDialog({
+  meta,
   finding,
   open,
   onClose,
   onSaved,
 }: {
+  meta: Meta;
   finding: FindingDetail;
   open: boolean;
   onClose: () => void;
@@ -281,7 +277,7 @@ function LowerDialog({
     setSaving(true);
     try {
       onSaved(await lowerSensitivity(finding.public_id, level, reason.trim()));
-      toast(`It's now ${LEVEL_NAMES[level].toLowerCase()}. ${whoSees(level)}`, { kind: "success" });
+      toast(levelNow(meta, level), { kind: "success" });
       onClose();
     } catch (error) {
       setProblem(reasonOf(error));
@@ -305,16 +301,14 @@ function LowerDialog({
       }
     >
       <div className="fc-dialog-form">
-        <p>
-          It's {LEVEL_NAMES[finding.sensitivity].toLowerCase()} now. {whoSees(finding.sensitivity)}
-        </p>
+        <p>{levelNow(meta, finding.sensitivity)}</p>
         <ChipGroup
           label="New level"
           value={level}
           onChange={(value) => setLevel(value as Sensitivity)}
-          options={below.map((id) => ({ id, label: LEVEL_NAMES[id] }))}
+          options={below.map((id) => ({ id, label: levelLabel(meta, id) }))}
         />
-        {level ? <p>{whoSees(level)}</p> : null}
+        {level ? <p>{sensitivityLevel(meta, level)?.who_sees}</p> : null}
         <Field label="Why" hint="Kept in the moderation log, which only moderators read." error={problem ?? undefined}>
           {(control) => (
             <textarea
@@ -378,7 +372,7 @@ export function Tools({ meta, finding, position, onApplied }: ToolsProps) {
       {own || position.mayRaise || position.mayLower ? (
         <section className="fc-finding__section" aria-labelledby="fc-yours-title">
           <h3 id="fc-yours-title">{own ? "Your finding" : "Protecting it"}</h3>
-          <p className="fc-finding__hint">{whoSees(finding.sensitivity)}</p>
+          <p className="fc-finding__hint">{levelNow(meta, finding.sensitivity)}</p>
           <div className="fc-finding__tools">
             {position.mayEdit ? (
               <Button size="sm" icon={<Pencil size={15} aria-hidden />} onClick={() => setDialog("edit")}>
@@ -522,8 +516,12 @@ export function Tools({ meta, finding, position, onApplied }: ToolsProps) {
       {dialog === "hand-on" ? (
         <OfferDialog finding={finding} title="Hand it on" open onClose={close} onSaved={onApplied} />
       ) : null}
-      {dialog === "raise" ? <RaiseDialog finding={finding} open onClose={close} onSaved={onApplied} /> : null}
-      {dialog === "lower" ? <LowerDialog finding={finding} open onClose={close} onSaved={onApplied} /> : null}
+      {dialog === "raise" ? (
+        <RaiseDialog meta={meta} finding={finding} open onClose={close} onSaved={onApplied} />
+      ) : null}
+      {dialog === "lower" ? (
+        <LowerDialog meta={meta} finding={finding} open onClose={close} onSaved={onApplied} />
+      ) : null}
       <Dialog
         open={dialog === "withdraw"}
         onClose={close}

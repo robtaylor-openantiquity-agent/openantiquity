@@ -119,7 +119,23 @@ describe("parseMeta", () => {
     [
       "a step rule that doesn't say what meets it",
       (m: Breakable) => delete m.vocab.next_steps[0].met_by,
-      'each of "vocab.next_steps" needs an id, what meets it and its evidence kinds',
+      'each of "vocab.next_steps" needs an id, its words, what meets it and its evidence kinds',
+    ],
+    [
+      "a step rule with no words for the work, which help wanted names it by",
+      (m: Breakable) => delete m.vocab.next_steps[1].label,
+      'each of "vocab.next_steps" needs an id, its words, what meets it and its evidence kinds',
+    ],
+    ["no level words", (m: Breakable) => delete m.vocab.sensitivity_levels, '"vocab.sensitivity_levels" is not a list'],
+    [
+      "a level that doesn't say who sees it",
+      (m: Breakable) => delete m.vocab.sensitivity_levels[1].who_sees,
+      'each of "vocab.sensitivity_levels" needs an id, a label, who sees it and its square sentence',
+    ],
+    [
+      "an evidence kind that doesn't say whether it is a follow-up",
+      (m: Breakable) => delete m.vocab.evidence_kinds[5].follow_up,
+      'each of "vocab.evidence_kinds" needs an id and whether it is a follow-up',
     ],
     ["no report reasons", (m: Breakable) => delete m.vocab.report_reasons, '"vocab.report_reasons" is not a list'],
     ["age bands that aren't a list", (m: Breakable) => (m.auth.age_bands = "16_17"), '"auth.age_bands" is not a list'],

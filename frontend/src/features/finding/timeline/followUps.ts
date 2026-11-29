@@ -1,11 +1,12 @@
 /**
  * The follow-up timeline: what happened on the ground and on record, drawn
- * from the evidence the finding's page already has. It is a second view of
- * that evidence, not a store of its own.
+ * from the evidence the finding's page already has, and the steps the
+ * finding took on the ladder, from its `tier_changed` events. It is a second
+ * view of that evidence and those events, not a store of its own.
  *
- * Which kinds are follow-ups mirrors the backend, which logs every kind in
- * the field and official groups of `/meta`'s evidence kinds as
- * `followup_logged` (`FIELD_KINDS | OFFICIAL_KINDS` in services/findings.py).
+ * Which kinds are follow-ups is `/meta`'s to say: an evidence kind's
+ * `follow_up` is `field` or `official` for the kinds the backend logs as
+ * `followup_logged`.
  */
 
 import type { EvidenceKind, Meta } from "../../../api/meta.js";
@@ -15,12 +16,9 @@ import type { Evidence } from "../types.js";
 export type ActivityEvent = components["schemas"]["ActivityOut"];
 export type ActivityPage = components["schemas"]["Page_ActivityOut_"];
 
-/** The evidence groups whose kinds are follow-ups: work at the site, and the official record. */
-const FOLLOW_UP_GROUPS = new Set(["field", "official"]);
-
-/** The kinds of evidence that are follow-ups, in the vocabulary's order. */
+/** The kinds of evidence that are follow-ups, in the vocabulary's order. A value this build doesn't know isn't one. */
 export function followUpKinds(meta: Meta): EvidenceKind[] {
-  return meta.vocab.evidence_kinds.filter((kind) => FOLLOW_UP_GROUPS.has(kind.group));
+  return meta.vocab.evidence_kinds.filter((kind) => kind.follow_up === "field" || kind.follow_up === "official");
 }
 
 /** The day a follow-up happened: when it says it did, or else the day it was added. */
@@ -36,48 +34,54 @@ export function timelineEntries(meta: Meta, evidence: readonly Evidence[]): Evid
     .sort((a, b) => entryDay(a).localeCompare(entryDay(b)) || a.created_at.localeCompare(b.created_at) || a.id - b.id);
 }
 
-/**
- * How long after a follow-up was logged the step it moved can be recorded.
- * Both are written in the same request, so they share a moment; this only
- * allows for clocks.
- */
-const SAME_REQUEST_MS = 60_000;
+/** One step the finding took on the ladder. */
+export interface LadderStep {
+  /** The event's id. */
+  id: number;
+  at: string;
+  /** The tier it went to. */
+  to: string;
+  /** Up or down the ladder, or `to` when this build can't place a tier on it. */
+  direction: "up" | "down" | "to";
+  /**
+   * The evidence item whose adding, removal or verification caused it, or
+   * null for a step caused by a second look, a vote, a change of class or of
+   * shape, moderation, creation or withdrawal. The item may since have gone.
+   */
+  evidenceId: number | null;
+}
+
+/** The finding's steps on the ladder, oldest first, from its `tier_changed` events. */
+export function ladderSteps(meta: Meta, events: readonly ActivityEvent[]): LadderStep[] {
+  const order = meta.vocab.tiers.map((tier) => tier.id);
+  const steps: LadderStep[] = [];
+  for (const event of [...events].sort((a, b) => a.id - b.id)) {
+    const { tier_from: from, tier_to: to, evidence_id: evidenceId } = event.details;
+    if (event.kind !== "tier_changed" || !from || !to) continue;
+    const [before, after] = [order.indexOf(from), order.indexOf(to)];
+    const direction = before === -1 || after === -1 ? "to" : after > before ? "up" : "down";
+    steps.push({ id: event.id, at: event.created_at, to, direction, evidenceId: evidenceId ?? null });
+  }
+  return steps;
+}
 
 /**
- * Which follow-ups moved the finding up the ladder, and to which step, from
- * the finding's `followup_logged` and `tier_changed` events. A step is put
- * down to a follow-up only when it was the very next of these events, by the
- * same person, at the same moment, because the server reassesses a finding in
- * the request that adds its evidence. A move that came later, such as when an
- * expert verified a record, is left unattributed.
+ * Which steps go on the timeline's entries, by the item each names, and
+ * which stand on their own: those that name no item, or one that isn't an
+ * entry, because it is desk evidence or has been hidden or deleted.
  */
-export function ladderMoves(meta: Meta, events: readonly ActivityEvent[]): Map<number, string> {
-  const order = meta.vocab.tiers.map((tier) => tier.id);
-  const moves = new Map<number, string>();
-  let logged: ActivityEvent | null = null;
-  for (const event of [...events].sort((a, b) => a.id - b.id)) {
-    if (event.kind === "followup_logged") {
-      logged = event;
-      continue;
+export function placeSteps(
+  steps: readonly LadderStep[],
+  entryIds: ReadonlySet<number>,
+): { onEntries: Map<number, LadderStep[]>; alone: LadderStep[] } {
+  const onEntries = new Map<number, LadderStep[]>();
+  const alone: LadderStep[] = [];
+  for (const step of steps) {
+    if (step.evidenceId !== null && entryIds.has(step.evidenceId)) {
+      onEntries.set(step.evidenceId, [...(onEntries.get(step.evidenceId) ?? []), step]);
+    } else {
+      alone.push(step);
     }
-    if (event.kind !== "tier_changed") continue;
-    const { tier_from: from, tier_to: to } = event.details;
-    const evidenceId = logged?.details.evidence_id;
-    if (
-      logged !== null &&
-      evidenceId != null &&
-      from != null &&
-      to != null &&
-      order.indexOf(to) > order.indexOf(from) &&
-      // Both by someone named: a step recorded with no actor, as an answer's is, is never put down to a follow-up.
-      logged.actor != null &&
-      event.actor != null &&
-      logged.actor.handle === event.actor.handle &&
-      Math.abs(Date.parse(event.created_at) - Date.parse(logged.created_at)) <= SAME_REQUEST_MS
-    ) {
-      moves.set(evidenceId, to);
-    }
-    logged = null;
   }
-  return moves;
+  return { onEntries, alone };
 }

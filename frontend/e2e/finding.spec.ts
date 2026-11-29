@@ -396,3 +396,111 @@ test.describe("failures", () => {
     await expect(panelOf(page, finding)).toBeVisible();
   });
 });
+
+test.describe("the level, in the server's words", () => {
+  const [open, kept] = metaFixture.vocab.sensitivity_levels;
+  if (!open || !kept?.square_sentence) throw new Error("the meta fixture has both levels' words");
+
+  test("the finder of an open finding is told who sees it, and the chooser explains protecting it", async ({
+    page,
+  }) => {
+    await fakeSession(page, meWith({ handle: FINDER.handle, display_name: FINDER.display_name }));
+    const finding = finderView();
+    await fakeFindingPage(page, finding);
+    const panel = await openFinding(page, finding);
+    await expect(panel.getByRole("region", { name: "Your finding" })).toContainText(`It's open now. ${open.who_sees}`);
+    await panel.getByRole("button", { name: "Protect it" }).click();
+    const dialog = page.getByRole("dialog", { name: "Protect this finding" });
+    await expect(dialog.getByRole("radio", { name: kept.label })).toHaveAttribute("aria-checked", "true");
+    await expect(dialog.getByText(kept.who_sees, { exact: true })).toBeVisible();
+  });
+
+  test("the finder of a protected finding is told who sees it, and a signed-out visitor why it's a square", async ({
+    page,
+  }) => {
+    const session = await fakeSession(page, meWith({ handle: FINDER.handle, display_name: FINDER.display_name }));
+    const finding = finderView({
+      sensitivity: "protected",
+      actions: { ...finderView().actions, raise_level: { allowed: false, reason: "highest_level" } },
+    });
+    const fake = await fakeFindingPage(page, finding);
+    const panel = await openFinding(page, finding);
+    await expect(panel.getByRole("region", { name: "Your finding" })).toContainText(
+      `It's protected now. ${kept.who_sees}`,
+    );
+
+    session.set(null);
+    fake.set(squareFixture());
+    await page.reload();
+    const square = panelOf(page, squareFixture());
+    await expect(square.getByText(/not the place itself/)).toHaveText(
+      `You're seeing the one-kilometre square it is in, not the place itself. ${kept.square_sentence}`,
+    );
+    await expect(square.getByRole("button", { name: "Sign in" })).toBeVisible();
+  });
+});
+
+test.describe("the timeline's steps", () => {
+  /** A step on the ladder as the feed sends it, naming the item that caused it or none. */
+  function stepEvent(id: number, at: string, from: string, to: string, evidenceId: number | null) {
+    return {
+      id,
+      kind: "tier_changed",
+      created_at: at,
+      actor: null,
+      finding: null,
+      investigation: null,
+      details: { tier_from: from, tier_to: to, ...(evidenceId === null ? {} : { evidence_id: evidenceId }) },
+    };
+  }
+
+  test("puts a step on the visit that made it, and lists one with no item and one whose item is gone", async ({
+    page,
+  }) => {
+    await fakeSession(page, MEMBER);
+    const finding = seenFixture({
+      evidence: [
+        evidenceFixture({
+          id: 31,
+          kind: "field_visit",
+          title: "Walked the bank with the farmer",
+          occurred_on: "2026-10-02",
+          outcome: "supports",
+          created_at: "2026-10-03T09:00:00Z",
+        }),
+      ],
+    });
+    await fakeFindingPage(page, finding);
+    const kinds: string[][] = [];
+    await page.route(apiRoute("/activity"), (route) => {
+      kinds.push(new URL(route.request().url()).searchParams.getAll("kind"));
+      return route.fulfill({
+        contentType: "application/json",
+        body: JSON.stringify({
+          items: [
+            stepEvent(73, "2026-10-03T09:00:01Z", "probable", "ground_checked", 31),
+            stepEvent(72, "2026-09-20T10:00:00Z", "corroborated", "probable", 404),
+            stepEvent(71, "2026-09-01T10:00:00Z", "spotted", "seen", null),
+          ],
+          next_cursor: null,
+        }),
+      });
+    });
+    const panel = await openFinding(page, finding);
+    const timeline = panel.getByRole("list", { name: "What happened, oldest first" });
+    const entries = timeline.getByRole("listitem");
+    await expect(entries).toHaveCount(3);
+    await expect(entries.nth(0)).toContainText("1 September 2026");
+    await expect(entries.nth(0)).toContainText("It moved up to");
+    await expect(entries.nth(0)).toContainText("Seen by others");
+    // The item that took it up is gone: the step stands alone, and nothing says it failed.
+    await expect(entries.nth(1)).toContainText("20 September 2026");
+    await expect(entries.nth(1)).toContainText("Probable");
+    await expect(entries.nth(2)).toContainText("Walked the bank with the farmer");
+    await expect(entries.nth(2)).toContainText("It moved the finding up to");
+    await expect(entries.nth(2)).toContainText("Checked on the ground");
+    await expect(panel.getByRole("region", { name: "Timeline" }).getByRole("alert")).toHaveCount(0);
+    await entries.nth(2).scrollIntoViewIfNeeded();
+    expect(kinds).toContainEqual(["tier_changed"]);
+  });
+});

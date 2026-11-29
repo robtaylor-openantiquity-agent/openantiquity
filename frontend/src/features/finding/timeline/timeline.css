@@ -40,6 +40,12 @@
   background: var(--accent);
 }
 
+/* A step on the ladder with no entry of its own: a hollow dot, so it isn't taken for a follow-up. */
+.fc-timeline__dot--step {
+  background: var(--surface);
+  box-shadow: inset 0 0 0 2px var(--text-muted);
+}
+
 .fc-timeline__when {
   font-family: var(--font-mono);
   font-size: 13px;
@@ -83,6 +89,11 @@
   gap: 6px;
   font-size: 14px;
   color: var(--good);
+}
+
+.fc-timeline__moved--down,
+.fc-timeline__moved--to {
+  color: var(--text-muted);
 }
 
 .fc-timeline__moved > .fc-tier-badge {

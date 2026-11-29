@@ -145,7 +145,13 @@ const GROUPS: TaskGroup[] = [
       },
     ],
     next_cursor: null,
-    strands: [],
+    // As the server counts them, by the strand each finding lacks.
+    strands: [
+      { strand: "aerial", total: 1 },
+      { strand: "historic_map", total: 2 },
+      { strand: "records", total: 1 },
+      { strand: "literature", total: 1 },
+    ],
   },
   { code: "need_ground", total: 1, items: [], next_cursor: null, strands: [] },
 ];

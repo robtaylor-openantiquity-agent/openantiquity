@@ -21,16 +21,17 @@ import {
   formatDate,
   groupEvidence,
   isAnswerStep,
+  levelLabel,
+  levelNow,
   lowerFirst,
   needsVerifying,
   offered,
   positionOf,
-  SQUARE_SENTENCE,
+  sensitivityLevel,
   shownClass,
   stateReason,
   stepActions,
   type Viewer,
-  whoSees,
 } from "./describe.js";
 
 const SIGNED_OUT: Viewer = { ready: false, signedIn: false, handle: null, role: null };
@@ -119,14 +120,29 @@ describe("words", () => {
     expect(formatDate("2026-11-01T10:00:00Z")).toBe("1 November 2026");
   });
 
-  it("says who sees the place at each level, and who downloads a protected one exactly", () => {
-    expect(whoSees("open")).toMatch(/Everyone/);
-    expect(whoSees("protected")).toMatch(/signed in/);
-    expect(whoSees("protected")).toMatch(/Downloads give its exact place only to its finder, trusted members/);
+  it("names and explains each level in /meta's words", () => {
+    expect(levelLabel(meta, "protected")).toBe("Protected");
+    expect(levelNow(meta, "open")).toBe("It's open now. Everyone sees its exact place.");
+    expect(levelNow(meta, "protected")).toMatch(/^It's protected now\. Only people who have signed in/);
+    expect(sensitivityLevel(meta, "protected")?.square_sentence).toMatch(/Sign in to see it\.$/);
   });
 
-  it("tells a signed-out visitor that signing in shows a protected place", () => {
-    expect(SQUARE_SENTENCE).toMatch(/Sign in to see it\.$/);
+  it("names a level this build has no entry for by the server's label, or else by its code", () => {
+    const watched = {
+      id: "watched",
+      label: "Watched",
+      who_sees: "Only moderators see it.",
+      square_sentence: null,
+      exact_for: [],
+    };
+    const later = {
+      ...meta,
+      vocab: { ...meta.vocab, sensitivity_levels: [...meta.vocab.sensitivity_levels, watched] },
+    };
+    expect(levelLabel(later, "watched")).toBe("Watched");
+    expect(levelNow(later, "watched")).toBe("It's watched now. Only moderators see it.");
+    expect(levelLabel(meta, "kept_close")).toBe("kept close");
+    expect(levelNow(meta, "kept_close")).toBe("It's kept close now.");
   });
 });
 
@@ -277,7 +293,13 @@ describe("groupEvidence", () => {
 describe("isAnswerStep", () => {
   it("takes the steps a second look meets from /meta", () => {
     const met = meta.vocab.next_steps.map((rule) => rule.id).filter((code) => isAnswerStep(meta, code));
-    expect(met.sort()).toEqual(["need_check", "need_class_agreement", "need_observers", "need_trusted_review"]);
+    expect(met.sort()).toEqual([
+      "look_at_new_part",
+      "need_check",
+      "need_class_agreement",
+      "need_observers",
+      "need_trusted_review",
+    ]);
   });
 
   it("is false for a code /meta doesn't name", () => {

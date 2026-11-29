@@ -16,7 +16,7 @@ import {
   distanceWords,
   formatDate,
   labelOf,
-  SQUARE_SENTENCE,
+  sensitivityLevel,
   shownClass,
   stateReason,
 } from "./describe.js";
@@ -86,6 +86,7 @@ export function FindingHead({ meta, finding, signedIn, change }: FindingHeadProp
   const tier = { id: assessment.tier, label: labelOf(meta.vocab.tiers, assessment.tier) };
   const state = { id: assessment.state, label: labelOf(meta.vocab.states, assessment.state) };
   const reason = stateReason(meta, finding);
+  const level = sensitivityLevel(meta, finding.sensitivity);
   const community = finding.answers_visible ? (assessment.tallies?.community_class ?? null) : null;
   const openSignIn = useAccountUi((ui) => ui.openSignIn);
   // Asked of the position this viewer is shown, so a square's finding is named from its square.
@@ -165,8 +166,12 @@ export function FindingHead({ meta, finding, signedIn, change }: FindingHeadProp
 
       {location.obscured ? (
         <div className="fc-finding__square">
-          <p>You're seeing the one-kilometre square it is in, not the place itself. {SQUARE_SENTENCE}</p>
-          {finding.sensitivity === "protected" && !signedIn ? (
+          <p>
+            You're seeing the one-kilometre square it is in, not the place itself.
+            {level?.square_sentence ? ` ${level.square_sentence}` : null}
+          </p>
+          {/* Offered when signing in would show the place, as `/meta` says of the level. */}
+          {!signedIn && level?.exact_for.includes("member") ? (
             <Button size="sm" icon={<LogIn size={16} aria-hidden />} onClick={() => openSignIn()}>
               Sign in
             </Button>

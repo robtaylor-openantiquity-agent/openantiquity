@@ -88,8 +88,8 @@ export function HelpPanel({ meta }: { meta: Meta }) {
   if (query.data) {
     const groups = query.data.groups;
     const kinds = helpKinds(meta, groups).map((kind) => ({ kind, count: kindCount(meta, kind, groups) }));
-    const waiting = kinds.filter(({ count }) => count.count > 0 || count.more);
-    const quiet = kinds.filter(({ count }) => count.count === 0 && !count.more);
+    const waiting = kinds.filter(({ count }) => count > 0);
+    const quiet = kinds.filter(({ count }) => count === 0);
     body =
       waiting.length === 0 ? (
         <EmptyState icon={<HandHelping size={22} />} title="Nothing needs a hand just now" action={<OtherWork />}>
@@ -173,8 +173,8 @@ function TaskRow({ meta, kind, item }: { meta: Meta; kind: HelpKind; item: TaskI
 
 function KindList({ meta, kind }: { meta: Meta; kind: HelpKind }) {
   const query = useInfiniteQuery({
-    queryKey: helpKeys.group(kind.code),
-    queryFn: ({ pageParam, signal }) => fetchTaskGroup(kind.code as TaskCode, pageParam, signal),
+    queryKey: helpKeys.group(kind.code, kind.strand),
+    queryFn: ({ pageParam, signal }) => fetchTaskGroup(kind.code as TaskCode, kind.strand, pageParam, signal),
     initialPageParam: null as string | null,
     getNextPageParam: (last) => last.groups[0]?.next_cursor ?? null,
     retry,

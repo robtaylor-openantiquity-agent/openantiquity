@@ -1,18 +1,26 @@
 import { useQuery } from "@tanstack/react-query";
-import { BadgeCheck, ExternalLink, Footprints, Plus, TrendingUp } from "lucide-react";
+import { ArrowRight, BadgeCheck, ExternalLink, Footprints, Plus, TrendingDown, TrendingUp } from "lucide-react";
 import { type ReactNode, useState } from "react";
 import type { Meta } from "../../../api/meta.js";
 import { safeHref } from "../../../map/attribution.js";
 import { Button } from "../../../ui/Button.js";
 import { TierBadge } from "../../../ui/TierBadge.js";
-import { formatDate, labelOf, needsVerifying, outcomeWords, stanceWords, type ViewerPosition } from "../describe.js";
+import {
+  formatDate,
+  labelOf,
+  lowerFirst,
+  needsVerifying,
+  outcomeWords,
+  stanceWords,
+  type ViewerPosition,
+} from "../describe.js";
 import { KindChooser, useOpener } from "../evidence/KindChooser.js";
 import { useSignedInFirst } from "../feedback.js";
 import { findingPageKeys } from "../keys.js";
 import { ShapeChangeEntry } from "../shapeChanges.js";
 import type { Evidence, FindingDetail } from "../types.js";
 import { fetchLadderEvents } from "./api.js";
-import { entryDay, followUpKinds, ladderMoves, timelineEntries } from "./followUps.js";
+import { entryDay, followUpKinds, type LadderStep, ladderSteps, placeSteps, timelineEntries } from "./followUps.js";
 import "./timeline.css";
 
 /** What a follow-up found, in a few words: its outcome, whether a record is verified, or its stance. */
@@ -24,7 +32,48 @@ function foundWords(meta: Meta, item: Evidence): string {
   return stanceWords(item.stance);
 }
 
-function Entry({ meta, item, movedTo }: { meta: Meta; item: Evidence; movedTo: string | undefined }) {
+const STEP_ICONS = { up: TrendingUp, down: TrendingDown, to: ArrowRight } as const;
+
+/** "It moved the finding up to", or on a step of its own "It moved up to", and the tier's badge. */
+function Moved({ meta, step, onEntry }: { meta: Meta; step: LadderStep; onEntry: boolean }) {
+  const Icon = STEP_ICONS[step.direction];
+  const words = {
+    up: onEntry ? "It moved the finding up to" : "It moved up to",
+    down: onEntry ? "It took the finding back to" : "It went back to",
+    to: onEntry ? "It moved the finding to" : "It moved to",
+  }[step.direction];
+  return (
+    <p className={`fc-timeline__moved fc-timeline__moved--${step.direction}`}>
+      <Icon size={15} aria-hidden />
+      {words}
+      <TierBadge size="sm" tier={{ id: step.to, label: labelOf(meta.vocab.tiers, step.to) }} />
+    </p>
+  );
+}
+
+/**
+ * A step that isn't put on an entry: one a second look, a vote or a change
+ * to the finding caused, or one whose item is desk evidence, or is hidden or
+ * gone. Desk evidence still on the page is named.
+ */
+function StepEntry({ meta, step, item }: { meta: Meta; step: LadderStep; item: Evidence | undefined }) {
+  return (
+    <li className="fc-timeline__entry">
+      <span className="fc-timeline__dot fc-timeline__dot--step" aria-hidden="true" />
+      <p className="fc-timeline__when">
+        <time dateTime={step.at}>{formatDate(step.at)}</time>
+      </p>
+      <Moved meta={meta} step={step} onEntry={false} />
+      {item ? (
+        <p className="fc-timeline__who">
+          When the {lowerFirst(labelOf(meta.vocab.evidence_kinds, item.kind))} in the evidence was added.
+        </p>
+      ) : null}
+    </li>
+  );
+}
+
+function Entry({ meta, item, steps }: { meta: Meta; item: Evidence; steps: readonly LadderStep[] }) {
   const kind = labelOf(meta.vocab.evidence_kinds, item.kind);
   const named = item.title ?? item.reference;
   const verified = needsVerifying(meta, item.kind) && item.verified_by !== null;
@@ -69,13 +118,9 @@ function Entry({ meta, item, movedTo }: { meta: Meta; item: Evidence; movedTo: s
       {item.redacted ? (
         <p className="fc-finding__hint">Its link and references are hidden, because you can't see the exact place.</p>
       ) : null}
-      {movedTo ? (
-        <p className="fc-timeline__moved">
-          <TrendingUp size={15} aria-hidden />
-          It moved the finding up to
-          <TierBadge size="sm" tier={{ id: movedTo, label: labelOf(meta.vocab.tiers, movedTo) }} />
-        </p>
-      ) : null}
+      {steps.map((step) => (
+        <Moved key={step.id} meta={meta} step={step} onEntry />
+      ))}
     </li>
   );
 }
@@ -92,7 +137,8 @@ export interface FollowUpTimelineProps {
  * What happened on the ground and on record, in date order: site visits,
  * surveys, digs, a new Historic Environment Record entry or a scheduling,
  * each with its date, who did it, what it found and a link, and the step it
- * moved the finding up to when it did. The entries are the finding's own
+ * moved the finding to when it did. Every other step on the ladder is listed
+ * by its date, with no item. The entries are the finding's own
  * evidence, so adding one opens that kind's evidence form, which reminds the
  * person of the rules before a visit is logged. Changes to the finding's
  * shape are listed among them by their day, after a follow-up of the same day.
@@ -107,22 +153,36 @@ export function FollowUpTimeline({ meta, finding, position, onAdd }: FollowUpTim
   const events = useQuery({
     queryKey: findingPageKeys.ladderEvents(finding.public_id, as),
     queryFn: ({ signal }) => fetchLadderEvents(finding.public_id, signal),
-    enabled: entries.length > 0,
   });
-  const moves = events.data ? ladderMoves(meta, events.data.items) : new Map<number, string>();
+  const { onEntries, alone } = placeSteps(
+    events.data ? ladderSteps(meta, events.data.items) : [],
+    new Set(entries.map((item) => item.id)),
+  );
   const kinds = followUpKinds(meta);
   const changes = finding.location.shape.changes.map((change, index) => ({ change, index }));
-  // Both lists are oldest first. Merged by day, a follow-up goes before a change of the same day.
+  // Each list is oldest first. Merged by day, a follow-up goes before a change of the same day, and both before a step.
   const items: Array<{ key: string; day: string; node: ReactNode }> = [
     ...entries.map((item) => ({
       key: `evidence-${item.id}`,
       day: entryDay(item),
-      node: <Entry key={`evidence-${item.id}`} meta={meta} item={item} movedTo={moves.get(item.id)} />,
+      node: <Entry key={`evidence-${item.id}`} meta={meta} item={item} steps={onEntries.get(item.id) ?? []} />,
     })),
     ...changes.map(({ change, index }) => ({
       key: `shape-${index}`,
       day: change.on,
       node: <ShapeChangeEntry key={`shape-${index}`} change={change} />,
+    })),
+    ...alone.map((step) => ({
+      key: `step-${step.id}`,
+      day: step.at.slice(0, 10),
+      node: (
+        <StepEntry
+          key={`step-${step.id}`}
+          meta={meta}
+          step={step}
+          item={finding.evidence.find((item) => item.id === step.evidenceId)}
+        />
+      ),
     })),
   ];
   const ordered = items
@@ -133,7 +193,8 @@ export function FollowUpTimeline({ meta, finding, position, onAdd }: FollowUpTim
     <section className="fc-finding__section" aria-labelledby="fc-timeline-title" id="fc-timeline">
       <h3 id="fc-timeline-title">Timeline</h3>
       <p className="fc-finding__hint">
-        What has happened at the site and on record since it was spotted, in date order. Each entry is also evidence.
+        What has happened at the site and on record since it was spotted, and each step it took on the ladder, in date
+        order. A visit, a survey or a record here is also evidence.
       </p>
       {ordered.length === 0 ? (
         <p className="fc-muted fc-timeline__empty">
@@ -147,7 +208,7 @@ export function FollowUpTimeline({ meta, finding, position, onAdd }: FollowUpTim
       )}
       {events.isError ? (
         <div className="fc-finding__inline-error" role="alert">
-          <p>Which of these moved it up the ladder couldn't be loaded. {events.error.message}</p>
+          <p>The steps it took on the ladder couldn't be loaded. {events.error.message}</p>
           <Button size="sm" onClick={() => void events.refetch()}>
             Try again
           </Button>
