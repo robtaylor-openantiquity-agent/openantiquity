@@ -36,12 +36,6 @@ export function ageBandWords(meta: Meta): string {
     .join(", or ");
 }
 
-/** "A", "A or B", "A, B or C". */
-export function orList(items: readonly string[]): string {
-  if (items.length <= 1) return items.join("");
-  return `${items.slice(0, -1).join(", ")} or ${items.at(-1)}`;
-}
-
 /** The labels of the outside sign-in providers on offer, not counting the emailed link. */
 export function signInProviders(meta: Meta): string[] {
   return meta.auth.providers

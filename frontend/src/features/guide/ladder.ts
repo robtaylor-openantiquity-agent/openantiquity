@@ -7,6 +7,7 @@
  */
 
 import type { Meta } from "../../api/meta.js";
+import { listWords } from "../../ui/listWords.js";
 import { labelOf } from "../finding/describe.js";
 
 const NUMBER = new Intl.NumberFormat("en-GB", { maximumFractionDigits: 2 });
@@ -57,12 +58,6 @@ export function weightWords(meta: Meta): string {
   return `A member's answer counts for ${numberWords(member)}, a trusted member's for ${numberWords(trusted)} and an archaeologist's for ${numberWords(expert)}.`;
 }
 
-/** "A, B and C". */
-function andList(items: readonly string[]): string {
-  if (items.length <= 1) return items.join("");
-  return `${items.slice(0, -1).join(", ")} and ${items.at(-1)}`;
-}
-
 export interface RuleWords {
   id: string;
   label: string;
@@ -80,7 +75,10 @@ const TIER_WORDS: Record<string, Words> = {
     `${label("seen")}, and at least ${countWords(rule.strands)} kinds of evidence at the desk support it, each added by someone other than the finder or endorsed by someone whose answer counts for at least ${numberWords(evidence.endorsement_weight)}. Answers naming what it is add up to ${numberWords(rule.class_support)} or more, and at least ${shareWords(rule.class_agreement)} of that weight, from at least ${countWords(rule.class_people)} people, names the same thing.`,
   probable: (meta, label) => {
     const { probable } = meta.ladder;
-    const checks = andList(meta.vocab.checks.map((check) => `“${check.question}”`));
+    const checks = listWords(
+      meta.vocab.checks.map((check) => `“${check.question}”`),
+      "and",
+    );
     return `${label("corroborated")}, and each check is cleared${checks ? `: ${checks}` : ""}. A check is cleared when the answers of people who can see the feature and say no to its question add up to ${numberWords(probable.check_weight)} or more, and to more than ${timesWords(probable.check_margin)} the weight of those who explain the feature that way. It also needs a yes from a trusted member or an archaeologist, or yes answers adding up to ${numberWords(probable.seen_without_reviewer)}.`;
   },
   ground_checked: ({ ladder: { evidence } }) =>

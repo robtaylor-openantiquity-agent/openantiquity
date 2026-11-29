@@ -7,7 +7,7 @@
  * because the API gives only each refusal's code.
  */
 
-import { orList } from "../about/facts.js";
+import { listWords } from "../../ui/listWords.js";
 import { lowerFirst } from "../finding/describe.js";
 import { pointsWords } from "../people/describe.js";
 import { roleWords } from "../people/roles.js";
@@ -55,7 +55,10 @@ function refusalWords(reason: string | null, person: ModPerson): string {
 
 /** "Member, trusted member or archaeologist". */
 function whatWords(names: readonly string[]): string {
-  return orList(names.map((name, index) => (index === 0 ? name : lowerFirst(name))));
+  return listWords(
+    names.map((name, index) => (index === 0 ? name : lowerFirst(name))),
+    "or",
+  );
 }
 
 export function personOffer(person: ModPerson): PersonOffer {

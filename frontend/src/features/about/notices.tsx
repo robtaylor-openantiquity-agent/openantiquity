@@ -13,8 +13,9 @@ import type { ReactNode } from "react";
 import { Link } from "react-router";
 import type { Meta } from "../../api/meta.js";
 import { safeHref } from "../../map/attribution.js";
+import { listWords } from "../../ui/listWords.js";
 import { ISSUES_URL } from "../problem/repository.js";
-import { ageBandWords, minimumAge, offersEmailLink, orList, signInProviders, takesUnder18s } from "./facts.js";
+import { ageBandWords, minimumAge, offersEmailLink, signInProviders, takesUnder18s } from "./facts.js";
 
 export type NoticeId = "terms" | "privacy" | "reporting" | "takedown";
 
@@ -272,11 +273,11 @@ function Privacy({ meta }: { meta: Meta }) {
         <ul>
           {providers.length > 0 ? (
             <li>
-              From the sign-in provider ({orList(providers)}): a number that identifies your account with them, your
-              name, and, where they give it, your email address. Most providers tell us an email address. We use it to
-              recognise you if you sign in another way, and never show it to anyone. We don't keep or show the picture a
-              provider has of you, though Google sends it with your name, so nobody's browser contacts a provider to
-              show you: people are shown by their name and initials.
+              From the sign-in provider ({listWords(providers, "or")}): a number that identifies your account with them,
+              your name, and, where they give it, your email address. Most providers tell us an email address. We use it
+              to recognise you if you sign in another way, and never show it to anyone. We don't keep or show the
+              picture a provider has of you, though Google sends it with your name, so nobody's browser contacts a
+              provider to show you: people are shown by their name and initials.
             </li>
           ) : null}
           {email ? (
