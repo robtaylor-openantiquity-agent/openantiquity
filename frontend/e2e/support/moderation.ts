@@ -1,13 +1,15 @@
 import type { Page, Route } from "@playwright/test";
-import type { Action, Eligible, Report } from "../../src/features/moderation/api.js";
+import type { Action, Eligible, ModPerson, Report } from "../../src/features/moderation/api.js";
 import type { Profile } from "../../src/features/people/api.js";
 import type { QueuedMedia } from "../../src/features/photos/api.js";
+import { BANNED_ACTIONS, MEMBER_ACTIONS } from "../../src/test/fixtures/people.js";
 
 /**
  * Stand-ins, in fixture mode, for people's pages, reports and everything
  * under `/mod`: the report queue, hiding and showing again, the photo queue,
- * the members who could be trusted, roles, bans and the log. Every write is
- * kept in `sent`, by route, such as "POST /reports" or "POST /mod/comments/501/hide".
+ * the members who could be trusted, one person as a moderator sees them,
+ * roles, bans and the log. Every write is kept in `sent`, by route, such as
+ * "POST /reports" or "POST /mod/comments/501/hide".
  */
 export interface FakeModeration {
   sent: Record<string, unknown[]>;
@@ -18,6 +20,14 @@ export interface ModerationState {
   photos?: QueuedMedia[];
   eligible?: Eligible[];
   actions?: Action[];
+  /**
+   * People as `GET /mod/users/{handle}` sends them to this moderator, by
+   * handle, in the backend's own shapes (`modPersonFixture` and the like). A
+   * handle not here is answered as the backend answers one nobody has.
+   */
+  persons?: Record<string, ModPerson>;
+  /** A refusal of every `GET /mod/users/{handle}`, as the backend sends it for who is asking. */
+  personRefusal?: { status: number; code: string; message: string };
   /** People's pages by handle, with their lists. */
   people?: Record<string, { profile: Profile; findings?: unknown[]; helped?: unknown[]; points?: unknown[] }>;
 }
@@ -34,6 +44,7 @@ export async function fakeModeration(browserPage: Page, state: ModerationState =
   let photos = [...(state.photos ?? [])];
   let eligible = [...(state.eligible ?? [])];
   const actions = [...(state.actions ?? [])];
+  const persons: Record<string, ModPerson> = { ...(state.persons ?? {}) };
 
   function record(route: Route, name: string): void {
     const body = route.request().postData() ? route.request().postDataJSON() : null;
@@ -90,13 +101,44 @@ export async function fakeModeration(browserPage: Page, state: ModerationState =
         const handle = decodeURIComponent(match[1] ?? "");
         const member = eligible.find((entry) => entry.user.handle === handle);
         eligible = eligible.filter((entry) => entry !== member);
-        const role = (route.request().postDataJSON() as { role: string }).role;
-        return json(route, { ...member?.user, role });
+        const role = (route.request().postDataJSON() as { role: ModPerson["role"] }).role;
+        const person = persons[handle];
+        if (person) persons[handle] = { ...person, role };
+        return json(route, { ...(member?.user ?? person), role });
       }
       match = /^\/mod\/users\/([^/]+)\/(ban|unban)$/.exec(path);
       if (match && method === "POST") {
         record(route, name);
-        return json(route, { user: {}, sessions_ended: 1 });
+        const handle = decodeURIComponent(match[1] ?? "");
+        const person = persons[handle];
+        const banning = match[2] === "ban";
+        if (person) {
+          // Afterwards the backend says what may be done now: lift the ban, or ban again and change a role.
+          persons[handle] = {
+            ...person,
+            banned: banning,
+            banned_at: banning ? new Date().toISOString() : null,
+            actions: banning ? BANNED_ACTIONS : MEMBER_ACTIONS,
+          };
+        }
+        const { actions: _actions, deleted: _deleted, ...user } = persons[handle] ?? ({} as Partial<ModPerson>);
+        return json(route, { user, sessions_ended: banning ? 1 : 0 });
+      }
+      match = /^\/mod\/users\/([^/]+)$/.exec(path);
+      if (match && method === "GET") {
+        if (state.personRefusal) {
+          const { status, code, message } = state.personRefusal;
+          return json(route, { error: { code, message, request_id: "e2e" } }, status);
+        }
+        const person = persons[decodeURIComponent(match[1] ?? "")];
+        if (!person) {
+          return json(
+            route,
+            { error: { code: "user_not_found", message: "There's nobody with that handle.", request_id: "e2e" } },
+            404,
+          );
+        }
+        return json(route, person);
       }
       if (name === "GET /mod/actions") {
         const kind = url.searchParams.get("target_kind");

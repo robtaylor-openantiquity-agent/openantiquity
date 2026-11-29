@@ -1,7 +1,15 @@
 import { describe, expect, it } from "vitest";
 import { metaFixture } from "../../test/fixtures/meta.js";
-import { actionFixture, reportFixture, targetFixture } from "../../test/fixtures/people.js";
-import { mayApprovePhotos, mayBan, roleChoices } from "./access.js";
+import {
+  actionFixture,
+  bannedPersonFixture,
+  deletedPersonFixture,
+  modPersonFixture,
+  OUT_OF_REACH_ACTIONS,
+  reportFixture,
+  targetFixture,
+} from "../../test/fixtures/people.js";
+import { mayApprovePhotos } from "./access.js";
 import {
   actionSentence,
   deadlineReasons,
@@ -11,6 +19,7 @@ import {
   targetPhrase,
   targetState,
 } from "./describe.js";
+import { personOffer } from "./personActions.js";
 
 describe("the order of the report queue", () => {
   it("puts reports with a deadline first, soonest due first, and lists each report once", () => {
@@ -44,9 +53,12 @@ describe("moderation in words", () => {
   });
 
   it("writes the log as sentences, with what changed", () => {
-    expect(actionSentence(actionFixture())).toBe("Morag Kerr hid a comment on “Ring ditch by the long barrow”.");
+    expect(actionSentence(metaFixture, actionFixture())).toBe(
+      "Morag Kerr hid a comment on “Ring ditch by the long barrow”.",
+    );
     expect(
       actionSentence(
+        metaFixture,
         actionFixture({
           action: "change_role",
           target: targetFixture({ kind: "user", title: "Mary Anning", finding: null }),
@@ -56,6 +68,7 @@ describe("moderation in words", () => {
     ).toBe("Morag Kerr changed the role of Mary Anning from Member to Trusted member.");
     expect(
       actionSentence(
+        metaFixture,
         actionFixture({
           action: "change_sensitivity",
           target: targetFixture({ kind: "finding", title: "Barrow", finding: null }),
@@ -63,19 +76,36 @@ describe("moderation in words", () => {
         }),
       ),
     ).toBe("Morag Kerr changed the level of the finding “Barrow” from protected to open.");
-    // A level this version has no name for, stored in the log by an earlier one, is shown as stored.
+    // Levels are named as /meta names them.
+    const renamed = structuredClone(metaFixture);
+    renamed.vocab.sensitivity_levels = renamed.vocab.sensitivity_levels.map((level) =>
+      level.id === "protected" ? { ...level, label: "Guarded" } : level,
+    );
     expect(
       actionSentence(
+        renamed,
         actionFixture({
           action: "change_sensitivity",
           target: targetFixture({ kind: "finding", title: "Barrow", finding: null }),
-          data: { from: "open", to: "restricted" },
+          data: { from: "protected", to: "open" },
         }),
       ),
-    ).toBe("Morag Kerr changed the level of the finding “Barrow” from open to restricted.");
+    ).toBe("Morag Kerr changed the level of the finding “Barrow” from guarded to open.");
+    // A level /meta has no words for, kept in the log from another version, is shown by its code.
+    expect(
+      actionSentence(
+        metaFixture,
+        actionFixture({
+          action: "change_sensitivity",
+          target: targetFixture({ kind: "finding", title: "Barrow", finding: null }),
+          data: { from: "open", to: "under_review" },
+        }),
+      ),
+    ).toBe("Morag Kerr changed the level of the finding “Barrow” from open to under review.");
     // An admin's removal of an orphaned marking: the log holds the revisions, never a shape.
     expect(
       actionSentence(
+        metaFixture,
         actionFixture({
           action: "remove_marking",
           target: targetFixture({ kind: "finding", title: "Road", finding: null }),
@@ -85,6 +115,7 @@ describe("moderation in words", () => {
     ).toBe("Morag Kerr took back the marking of the finding “Road” to its shape at revision 1.");
     expect(
       actionSentence(
+        metaFixture,
         actionFixture({
           action: "remove_marking",
           target: targetFixture({ kind: "finding", title: "Road", finding: null }),
@@ -92,9 +123,9 @@ describe("moderation in words", () => {
         }),
       ),
     ).toBe("Morag Kerr took back the marking of the finding “Road” and removed its line or shape.");
-    expect(actionSentence(actionFixture({ action: "resolve_report", data: { outcome: "dismissed" } }))).toMatch(
-      /^Morag Kerr dismissed a report on a comment/,
-    );
+    expect(
+      actionSentence(metaFixture, actionFixture({ action: "resolve_report", data: { outcome: "dismissed" } })),
+    ).toMatch(/^Morag Kerr dismissed a report on a comment/);
   });
 });
 
@@ -121,22 +152,71 @@ describe("who may do what", () => {
     expect(mayApprovePhotos("expert")).toBe(true);
     expect(mayApprovePhotos(null)).toBe(false);
   });
+});
 
-  it("offers only the role changes the server allows", () => {
-    expect(roleChoices("moderator", "member", 60)).toEqual(["trusted", "expert"]);
-    expect(roleChoices("moderator", "member", 10)).toEqual(["expert"]);
-    expect(roleChoices("moderator", "trusted", 10)).toEqual(["member", "expert"]);
-    expect(roleChoices("moderator", "moderator", 10)).toEqual([]);
-    expect(roleChoices("admin", "moderator", 10)).toEqual(["member", "trusted", "expert"]);
-    expect(roleChoices("admin", "admin", 10)).toEqual([]);
-    expect(roleChoices("trusted", "member", 60)).toEqual([]);
+describe("what a moderator is offered for one person", () => {
+  it("offers exactly what the server allows, and says in a sentence why each other thing isn't", () => {
+    expect(personOffer(modPersonFixture())).toEqual({
+      roles: ["expert"],
+      ban: "ban",
+      refusals: [
+        { what: "Trusted member", why: "A member needs 50 points to be made trusted, and they have 12 points." },
+        {
+          what: "Moderator or admin",
+          why: "Nobody changes their own role, admins are made outside OpenAntiquity, and only an admin makes or unmakes a moderator.",
+        },
+      ],
+    });
   });
 
-  it("lets a moderator ban anyone below moderator, and only an admin ban a moderator", () => {
-    expect(mayBan("moderator", "trusted")).toBe(true);
-    expect(mayBan("moderator", "moderator")).toBe(false);
-    expect(mayBan("admin", "moderator")).toBe(true);
-    expect(mayBan("admin", "admin")).toBe(false);
-    expect(mayBan("trusted", "member")).toBe(false);
+  it("offers to lift a ban, and no change of role while it lasts", () => {
+    expect(personOffer(bannedPersonFixture())).toEqual({
+      roles: [],
+      ban: "unban",
+      refusals: [
+        { what: "Member, trusted member or archaeologist", why: "Their role can't change while they're banned." },
+        {
+          what: "Moderator or admin",
+          why: "Nobody changes their own role, admins are made outside OpenAntiquity, and only an admin makes or unmakes a moderator.",
+        },
+      ],
+    });
+  });
+
+  it("says once that nothing can be done to a deleted account", () => {
+    expect(personOffer(deletedPersonFixture())).toEqual({
+      roles: [],
+      ban: null,
+      refusals: [{ what: null, why: "Their account is deleted, so nothing can be changed." }],
+    });
+  });
+
+  it("names the ban among the refusals when it isn't allowed", () => {
+    const offer = personOffer(modPersonFixture({ role: "moderator", actions: OUT_OF_REACH_ACTIONS }));
+    expect(offer.roles).toEqual([]);
+    expect(offer.ban).toBeNull();
+    expect(offer.refusals).toEqual([
+      { what: "Ban", why: "Nobody does this to themselves or to an admin, and only an admin does it to a moderator." },
+      {
+        what: "Member, trusted member, archaeologist, moderator or admin",
+        why: "Nobody changes their own role, admins are made outside OpenAntiquity, and only an admin makes or unmakes a moderator.",
+      },
+    ]);
+    // Banned, and out of reach: it is the lifting that is refused.
+    const banned = personOffer(bannedPersonFixture({ actions: OUT_OF_REACH_ACTIONS }));
+    expect(banned.refusals[0]?.what).toBe("Lift the ban");
+  });
+
+  it("shows a role or a reason this build has no words for by what the server sends", () => {
+    const person = modPersonFixture();
+    const actions = {
+      ...person.actions,
+      ban: { allowed: false, reason: "cooling_off" },
+      roles: { ...person.actions.roles, field_officer: { allowed: true, reason: null } },
+    };
+    const offer = personOffer({ ...person, actions });
+    expect(offer.roles).toEqual(["expert", "field_officer"]);
+    expect(offer.ban).toBeNull();
+    expect(offer.refusals[0]).toEqual({ what: "Ban", why: "OpenAntiquity doesn't allow this just now." });
   });
 });

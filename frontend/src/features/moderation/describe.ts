@@ -2,11 +2,12 @@
  * Moderation in words: what a reported or acted-on thing is, what a
  * moderator did, and when a report is due. Built only from what the server
  * sent. `/meta` has no words for these, so they are written here, typed
- * over every target and action kind.
+ * over every target and action kind. Levels, tiers and report reasons are
+ * named by `/meta`.
  */
 
 import type { Meta } from "../../api/meta.js";
-import { labelOf } from "../finding/describe.js";
+import { labelOf, levelLabel, lowerFirst } from "../finding/describe.js";
 import { pointWords } from "../people/describe.js";
 import { roleWords } from "../people/roles.js";
 import type { Action, ActionKind, Report, Target, TargetKind } from "./api.js";
@@ -68,22 +69,22 @@ function text(value: unknown): string | null {
 }
 
 /**
- * A level inside a sentence: its code as the log stored it when the
- * moderator acted, spaced, so a level this version has no name for still
- * reads. It isn't yet named by `/meta`'s label for it.
+ * A level inside a sentence, as `/meta` names it: "protected". A level
+ * `/meta` doesn't list, kept in the log from another version, is shown by its
+ * code, spaced.
  */
-function levelWord(level: string): string {
-  return level.replaceAll("_", " ");
+function levelWord(meta: Meta, level: string): string {
+  return lowerFirst(levelLabel(meta, level));
 }
 
 /** What changed, from the action's data: "from Member to Trusted member", "from protected to open". */
-function change(action: Action): string | null {
+function change(meta: Meta, action: Action): string | null {
   if (action.action === "remove_marking") return markingWords(action.data?.to_revision);
   const from = text(action.data?.from);
   const to = text(action.data?.to);
   if (from === null || to === null) return null;
   if (action.action === "change_role") return `from ${roleWords(from).label} to ${roleWords(to).label}`;
-  if (action.action === "change_sensitivity") return `from ${levelWord(from)} to ${levelWord(to)}`;
+  if (action.action === "change_sensitivity") return `from ${levelWord(meta, from)} to ${levelWord(meta, to)}`;
   return null;
 }
 
@@ -94,13 +95,13 @@ function markingWords(toRevision: unknown): string | null {
 }
 
 /** One entry of the log in a sentence: "Ada Lovelace hid a comment on “Ring ditch”." */
-export function actionSentence(action: Action): string {
+export function actionSentence(meta: Meta, action: Action): string {
   let verb = VERBS[action.action];
   if (action.action === "resolve_report") {
     const outcome = text(action.data?.outcome);
     verb = outcome === "upheld" ? "upheld a report on" : outcome === "dismissed" ? "dismissed a report on" : verb;
   }
-  const detail = change(action);
+  const detail = change(meta, action);
   return `${action.actor.display_name} ${verb} ${targetPhrase(action.target)}${detail ? ` ${detail}` : ""}.`;
 }
 

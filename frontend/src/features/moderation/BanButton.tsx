@@ -1,42 +1,22 @@
 import { Ban as BanIcon, Undo2 } from "lucide-react";
 import { useState } from "react";
 import { Button } from "../../ui/Button.js";
-import { toast } from "../../ui/toastStore.js";
-import { useSession } from "../account/session.js";
-import { toastFailure } from "../finding/feedback.js";
-import { mayBan } from "./access.js";
-import { setBanned } from "./api.js";
 import { ReasonDialog } from "./ReasonDialog.js";
 
 export interface BanButtonProps {
   handle: string;
-  /** Their role now, which decides whether this moderator may ban them. */
-  targetRole: string;
+  /** Whether they are banned now: the button then lifts the ban. */
   banned: boolean;
-  /** Told at once, ahead of the server, and again with the old value if the server refuses. */
-  onChange?: (banned: boolean) => void;
+  /** Called with the reason once the moderator confirms. The caller sends it and says how it went. */
+  onConfirm: (reason: string) => void;
 }
 
 /**
- * "Ban" or "Lift the ban", offered only where the server would allow it:
- * never on yourself, a moderator only by an admin, and never an admin.
+ * "Ban" or "Lift the ban", with the dialog that asks why. It is shown only
+ * where `GET /mod/users/{handle}` says this moderator may do it.
  */
-export function BanButton({ handle, targetRole, banned, onChange }: BanButtonProps) {
-  const session = useSession();
+export function BanButton({ handle, banned, onConfirm }: BanButtonProps) {
   const [asking, setAsking] = useState(false);
-  if (!session.ready || session.me?.handle === handle || !mayBan(session.role, targetRole)) return null;
-
-  async function apply(reason: string): Promise<void> {
-    onChange?.(!banned);
-    try {
-      await setBanned(handle, !banned, reason);
-      toast(banned ? `The ban on ${handle} is lifted.` : `${handle} is banned.`, { kind: "success" });
-    } catch (error) {
-      onChange?.(banned);
-      toastFailure(banned ? "The ban couldn't be lifted." : "They couldn't be banned.", error);
-    }
-  }
-
   return (
     <>
       <Button
@@ -53,7 +33,7 @@ export function BanButton({ handle, targetRole, banned, onChange }: BanButtonPro
           title={banned ? `Lift the ban on ${handle}?` : `Ban ${handle}?`}
           confirmLabel={banned ? "Lift the ban" : "Ban them"}
           danger={!banned}
-          onConfirm={(reason) => void apply(reason)}
+          onConfirm={onConfirm}
           onClose={() => setAsking(false)}
         >
           <p>

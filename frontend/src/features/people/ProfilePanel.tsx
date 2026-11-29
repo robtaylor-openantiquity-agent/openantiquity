@@ -14,6 +14,7 @@ import { FindingRow } from "../explore/ExplorePanel.js";
 import { formatDate } from "../finding/describe.js";
 import { MARK_PATH } from "../mark/MarkPanel.js";
 import { isModerator } from "../moderation/access.js";
+import { lookUpPath } from "../moderation/paths.js";
 import { useDocumentTitle } from "../placeholders.js";
 import { ReportButton } from "../reports/ReportButton.js";
 import { PanelFrame } from "../shell/PanelFrame.js";
@@ -358,10 +359,7 @@ function ProfilePage({ meta, profile }: { meta: Meta; profile: Profile }) {
           <div className="fc-profile__actions">
             <ReportButton target={{ kind: "user", id: profile.handle }} ownerHandle={profile.handle} />
             {isModerator(session.role) ? (
-              <Link
-                className="fc-button fc-button--ghost fc-button--sm"
-                to={`/mod/members?handle=${encodeURIComponent(profile.handle)}`}
-              >
+              <Link className="fc-button fc-button--ghost fc-button--sm" to={lookUpPath(profile.handle)}>
                 <Shield size={14} aria-hidden />
                 Moderate
               </Link>

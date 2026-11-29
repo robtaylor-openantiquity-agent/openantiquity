@@ -15,3 +15,8 @@ export const REMOVE_MARKING_ROUTE = `${MARKINGS_PATH}/:publicId`;
 export function removeMarkingPath(publicId: string): string {
   return `${MARKINGS_PATH}/${encodeURIComponent(publicId)}`;
 }
+
+/** The members tab's lookup of one person, which says what this moderator may do to them. */
+export function lookUpPath(handle: string): string {
+  return `${MOD_PATH}/members?${new URLSearchParams({ handle })}`;
+}

@@ -1,27 +1,29 @@
-import { useInfiniteQuery, useQuery } from "@tanstack/react-query";
-import { BadgeCheck, Search, Unplug, Users } from "lucide-react";
-import { type FormEvent, type ReactNode, useState } from "react";
-import { Link, useSearchParams } from "react-router";
-import { isTransient } from "../../api/client.js";
+import { useInfiniteQuery, useQuery, useQueryClient } from "@tanstack/react-query";
+import { BadgeCheck, CircleUser, Search, ShieldOff, Unplug, Users, UserX } from "lucide-react";
+import { type FormEvent, type ReactNode, useEffect, useRef, useState } from "react";
+import { Link, useLocation, useSearchParams } from "react-router";
+import { ApiError, isTransient } from "../../api/client.js";
 import type { Meta } from "../../api/meta.js";
 import { Avatar } from "../../ui/Avatar.js";
 import { Button } from "../../ui/Button.js";
 import { ChipGroup } from "../../ui/Chip.js";
 import { EmptyState } from "../../ui/EmptyState.js";
 import { Field } from "../../ui/Field.js";
+import { scrollBehaviour } from "../../ui/motion.js";
 import { Skeleton } from "../../ui/Skeleton.js";
 import { toast } from "../../ui/toastStore.js";
-import { useSession } from "../account/session.js";
+import { useAccountUi } from "../account/requireAccount.js";
 import { toastFailure } from "../finding/feedback.js";
-import { fetchProfile, isNoSuchPerson, profilePath } from "../people/api.js";
+import { isNoSuchPerson, profilePath } from "../people/api.js";
 import { joinedWords, pointsWords } from "../people/describe.js";
-import { peopleKeys } from "../people/keys.js";
 import { roleWords } from "../people/roles.js";
-import { roleChoices, TRUSTED_AT } from "./access.js";
-import { changeRole, type Eligible, fetchEligible, type Role } from "./api.js";
+import { TRUSTED_AT } from "./access.js";
+import { changeRole, type Eligible, fetchEligible, fetchPerson, type ModPerson, type Role, setBanned } from "./api.js";
 import { BanButton } from "./BanButton.js";
 import { pointSourceWords } from "./describe.js";
 import { moderationKeys } from "./keys.js";
+import { lookUpPath } from "./paths.js";
+import { personOffer } from "./personActions.js";
 import { ReasonDialog } from "./ReasonDialog.js";
 
 const retry = (failureCount: number, error: Error) => failureCount < 1 && isTransient(error);
@@ -34,7 +36,7 @@ function RoleDialog({
   onClose,
 }: {
   handle: string;
-  choices: Role[];
+  choices: readonly string[];
   initial: Role | null;
   onConfirm: (role: Role, reason: string) => void;
   onClose: () => void;
@@ -130,7 +132,7 @@ function EligibleCard({ meta, member, onTrusted }: { meta: Meta; member: Eligibl
         <Button size="sm" variant="primary" icon={<BadgeCheck size={14} aria-hidden />} onClick={onTrusted}>
           Make trusted
         </Button>
-        <BanButton handle={user.handle} targetRole={user.role} banned={user.banned} />
+        <LookUpLink handle={user.handle} />
       </div>
     </li>
   );
@@ -236,30 +238,213 @@ function EligibleList({ meta }: { meta: Meta }) {
   );
 }
 
+/** "Look up": the lookup for one person, which says what may be done to them. */
+export function LookUpLink({ handle }: { handle: string }) {
+  return (
+    <Link
+      className="fc-button fc-button--secondary fc-button--sm"
+      to={lookUpPath(handle)}
+      state={{ lookUp: true }}
+      aria-label={`Look up ${handle}`}
+    >
+      <Search size={14} aria-hidden />
+      Look up
+    </Link>
+  );
+}
+
+const BANNED_SINCE = new Intl.DateTimeFormat("en-GB", { day: "numeric", month: "long", year: "numeric" });
+
+/**
+ * What a refusal of the lookup itself says, by its code, or null for a
+ * failure worth trying again. A 401 needs nothing here: the session hears
+ * it and the whole panel asks the person to sign in.
+ */
+function lookUpRefusal(asked: string, error: Error | null): ReactNode {
+  const code = error instanceof ApiError ? error.code : null;
+  if (isNoSuchPerson(error)) {
+    return (
+      <EmptyState icon={<UserX size={22} />} title="Nobody has that handle">
+        <p>
+          Nobody has the handle <strong>{asked}</strong>. Check it and try again.
+        </p>
+      </EmptyState>
+    );
+  }
+  if (code === "onboarding_required") {
+    return (
+      <EmptyState
+        icon={<CircleUser size={22} />}
+        title="Finish joining first"
+        action={
+          <Button variant="primary" onClick={() => useAccountUi.getState().openWelcome()}>
+            Finish joining
+          </Button>
+        }
+      >
+        <p>Moderating means acting under the contributor terms, which you accept when you finish joining.</p>
+      </EmptyState>
+    );
+  }
+  if (code === "moderators_only") {
+    return (
+      <EmptyState icon={<ShieldOff size={22} />} title="This is for moderators">
+        <p>Only moderators look people up. Your role may have changed since this page opened.</p>
+      </EmptyState>
+    );
+  }
+  if (code === "banned") {
+    return (
+      <EmptyState icon={<ShieldOff size={22} />} title="Your account is suspended">
+        <p>While it is, you can't moderate.</p>
+      </EmptyState>
+    );
+  }
+  return null;
+}
+
+/** One person as a moderator sees them, with what this moderator may do and why not the rest. */
+function PersonCard({ asked, person }: { asked: string; person: ModPerson }) {
+  const client = useQueryClient();
+  const key = moderationKeys.person(asked);
+  const [changing, setChanging] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const offer = personOffer(person);
+  // A banned or deleted person's page can't be found, so their name isn't a link to it.
+  const findable = !person.banned && !person.deleted;
+
+  /**
+   * Show the change at once and send it. Either way, ask the server again
+   * what may be done now, and put the card back first if it refused.
+   */
+  async function apply(change: Partial<ModPerson>, send: () => Promise<unknown>, done: string, failed: string) {
+    setSaving(true);
+    const before = client.getQueryData<ModPerson>(key);
+    client.setQueryData<ModPerson>(key, (current) => (current ? { ...current, ...change } : current));
+    try {
+      await send();
+      toast(done, { kind: "success" });
+      void client.invalidateQueries({ queryKey: moderationKeys.eligible });
+      void client.invalidateQueries({ queryKey: moderationKeys.actionsAll });
+    } catch (error) {
+      client.setQueryData(key, before);
+      toastFailure(failed, error);
+    }
+    await client.invalidateQueries({ queryKey: key });
+    setSaving(false);
+  }
+
+  const ban = (reason: string) => {
+    const lifting = person.banned;
+    void apply(
+      { banned: !lifting, banned_at: lifting ? null : new Date().toISOString() },
+      () => setBanned(person.handle, !lifting, reason),
+      lifting ? `The ban on ${person.handle} is lifted.` : `${person.handle} is banned.`,
+      lifting ? "The ban couldn't be lifted." : "They couldn't be banned.",
+    );
+  };
+  const giveRole = (role: Role, reason: string) =>
+    void apply(
+      { role },
+      () => changeRole(person.handle, role, reason),
+      `${person.handle} is now ${roleWords(role).label.toLowerCase()}.`,
+      "Their role couldn't be changed.",
+    );
+
+  const standing = person.deleted
+    ? "Account deleted"
+    : person.banned && person.banned_at
+      ? `Banned since ${BANNED_SINCE.format(new Date(person.banned_at))}`
+      : person.banned
+        ? "Banned"
+        : null;
+  return (
+    <div className="fc-mod-card">
+      <div className="fc-mod-person">
+        <Avatar name={person.display_name} handle={person.handle} size={36} />
+        <div>
+          <p>
+            {findable ? (
+              <Link to={profilePath(person.handle)}>
+                <strong>{person.display_name}</strong>
+              </Link>
+            ) : (
+              <strong>{person.display_name}</strong>
+            )}
+            {person.display_name !== person.handle ? <span className="fc-muted"> @{person.handle}</span> : null}
+          </p>
+          <p className="fc-muted">
+            {[roleWords(person.role).label, standing, pointsWords(person.reputation), joinedWords(person.created_at)]
+              .filter(Boolean)
+              .join(" · ")}
+          </p>
+        </div>
+      </div>
+      {saving ? (
+        <p className="fc-mod__hint" role="status">
+          Saving…
+        </p>
+      ) : offer.roles.length > 0 || offer.ban ? (
+        <div className="fc-mod-card__actions">
+          {offer.roles.length > 0 ? (
+            <Button size="sm" onClick={() => setChanging(true)}>
+              Change role
+            </Button>
+          ) : null}
+          {offer.ban ? <BanButton handle={person.handle} banned={offer.ban === "unban"} onConfirm={ban} /> : null}
+        </div>
+      ) : null}
+      {!saving && offer.refusals.length > 0 ? (
+        <ul className="fc-mod-refusals" aria-label="What you can't do">
+          {offer.refusals.map((refusal) => (
+            <li key={refusal.why}>
+              {refusal.what ? <strong>{refusal.what}: </strong> : null}
+              {refusal.why}
+            </li>
+          ))}
+        </ul>
+      ) : null}
+      {changing ? (
+        <RoleDialog
+          handle={person.handle}
+          choices={offer.roles}
+          initial={null}
+          onConfirm={giveRole}
+          onClose={() => setChanging(false)}
+        />
+      ) : null}
+    </div>
+  );
+}
+
 function LookUp() {
-  const session = useSession();
   const [params, setParams] = useSearchParams();
+  const location = useLocation();
   const asked = params.get("handle")?.trim() ?? "";
   const [typed, setTyped] = useState(asked);
-  const [changing, setChanging] = useState(false);
-  const [role, setRole] = useState<string | null>(null);
-  const [banned, setBannedNow] = useState(false);
-  const profile = useQuery({
-    queryKey: peopleKeys.profile(asked),
-    queryFn: ({ signal }) => fetchProfile(asked, signal),
+  // A link from elsewhere in moderation changes the handle under the form, which then shows it.
+  const [shown, setShown] = useState(asked);
+  if (shown !== asked) {
+    setShown(asked);
+    setTyped(asked);
+  }
+  const heading = useRef<HTMLHeadingElement>(null);
+  // Arriving by a link, focus goes to the lookup, which may be below a long list.
+  const arrival = (location.state as { lookUp?: boolean } | null)?.lookUp === true ? location.key : null;
+  useEffect(() => {
+    if (arrival === null || !heading.current) return;
+    heading.current.scrollIntoView?.({ behavior: scrollBehaviour(), block: "start" });
+    heading.current.focus({ preventScroll: true });
+  }, [arrival]);
+  const person = useQuery({
+    queryKey: moderationKeys.person(asked),
+    queryFn: ({ signal }) => fetchPerson(asked, signal),
     enabled: asked !== "",
     retry,
   });
-  const person = profile.data;
-  const shownRole = role ?? person?.role ?? "member";
-  const mine = person?.is_me ?? false;
-  // A banned person's role can't be changed: the server refuses with user_banned.
-  const choices = person && !mine && !banned ? roleChoices(session.role, shownRole, person.reputation) : [];
 
   function submit(event: FormEvent<HTMLFormElement>): void {
     event.preventDefault();
-    setRole(null);
-    setBannedNow(false);
     setParams(
       (next) => {
         if (typed.trim()) next.set("handle", typed.trim());
@@ -270,23 +455,34 @@ function LookUp() {
     );
   }
 
-  async function change(to: Role, reason: string): Promise<void> {
-    const before = shownRole;
-    setRole(to);
-    try {
-      await changeRole(asked, to, reason);
-      toast(`${asked} is now ${roleWords(to).label.toLowerCase()}.`, { kind: "success" });
-    } catch (error) {
-      setRole(before);
-      toastFailure("Their role couldn't be changed.", error);
-    }
+  let result: ReactNode = null;
+  if (asked === "") result = null;
+  else if (person.isPending) result = <Skeleton lines={2} />;
+  else if (person.data) result = <PersonCard key={asked} asked={asked} person={person.data} />;
+  else {
+    result = lookUpRefusal(asked, person.error) ?? (
+      <EmptyState
+        tone="error"
+        icon={<Unplug size={22} />}
+        title="They couldn't be looked up"
+        action={
+          <Button variant="primary" onClick={() => void person.refetch()}>
+            Try again
+          </Button>
+        }
+      >
+        <p>{person.error?.message ?? "The server didn't answer."}</p>
+      </EmptyState>
+    );
   }
 
   return (
     <section className="fc-mod-section" aria-labelledby="fc-mod-lookup">
-      <h3 id="fc-mod-lookup">Find a member</h3>
+      <h3 id="fc-mod-lookup" ref={heading} tabIndex={-1}>
+        Find a member
+      </h3>
       <form className="fc-mod-lookup" onSubmit={submit}>
-        <Field label="Handle" hint="Change someone's role, or ban them.">
+        <Field label="Handle" hint="Change someone's role, ban them or lift a ban.">
           {(control) => (
             <input
               {...control}
@@ -302,60 +498,7 @@ function LookUp() {
           Look up
         </Button>
       </form>
-      {asked === "" ? null : profile.isPending ? (
-        <Skeleton lines={2} />
-      ) : person ? (
-        <div className="fc-mod-card">
-          <div className="fc-mod-person">
-            <Avatar name={person.display_name} handle={person.handle} size={36} />
-            <div>
-              <p>
-                <Link to={profilePath(person.handle)}>
-                  <strong>{person.display_name}</strong>
-                </Link>
-                {person.display_name !== person.handle ? <span className="fc-muted"> @{person.handle}</span> : null}
-              </p>
-              <p className="fc-muted">
-                {roleWords(shownRole).label}
-                {banned ? " · banned" : ""} · {joinedWords(person.joined_at)}
-              </p>
-            </div>
-          </div>
-          {mine ? (
-            <p className="fc-mod__hint">That's you. Nobody changes their own role or bans themselves.</p>
-          ) : (
-            <div className="fc-mod-card__actions">
-              {choices.length > 0 ? (
-                <Button size="sm" onClick={() => setChanging(true)}>
-                  Change role
-                </Button>
-              ) : null}
-              <BanButton handle={person.handle} targetRole={shownRole} banned={banned} onChange={setBannedNow} />
-            </div>
-          )}
-          {changing ? (
-            <RoleDialog
-              handle={person.handle}
-              choices={choices}
-              initial={null}
-              onConfirm={(to, reason) => void change(to, reason)}
-              onClose={() => setChanging(false)}
-            />
-          ) : null}
-        </div>
-      ) : isNoSuchPerson(profile.error) ? (
-        <div className="fc-mod-card">
-          <p>
-            Nobody can be found as <strong>{asked}</strong>. The handle may be mistyped, the account closed, or the
-            person banned, since a banned person's page can't be found. A ban can't be lifted from here yet, because the
-            site can't yet tell a moderator who is banned.
-          </p>
-        </div>
-      ) : (
-        <p className="fc-field__error" role="alert">
-          {profile.error?.message ?? "They couldn't be looked up."}
-        </p>
-      )}
+      {result}
     </section>
   );
 }

@@ -127,6 +127,23 @@
   gap: 8px;
 }
 
+/* What a moderator may not do to the person looked up, one line for each reason. */
+.fc-mod-refusals {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  color: var(--text-muted);
+  font-size: 14px;
+}
+
+.fc-mod-refusals strong {
+  color: var(--text);
+  font-weight: 600;
+}
+
 .fc-mod-target {
   display: flex;
   flex-direction: column;

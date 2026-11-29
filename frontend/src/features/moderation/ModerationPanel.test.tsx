@@ -6,8 +6,12 @@ import { useFakeEventSource } from "../../test/fakeEventSource.js";
 import { meFixture } from "../../test/fixtures/me.js";
 import {
   actionFixture,
+  bannedPersonFixture,
+  deletedPersonFixture,
   eligibleFixture,
-  profileFixture,
+  MEMBER_ACTIONS,
+  modPersonFixture,
+  OUT_OF_REACH_ACTIONS,
   queuedPhotoFixture,
   reportFixture,
   targetFixture,
@@ -78,6 +82,11 @@ async function openMod(path = "/mod", title = "Moderation") {
   return within(await screen.findByRole("complementary", { name: title }));
 }
 
+/** The "Find a member" section of the members tab. */
+function lookupSection(panel: ReturnType<typeof within>): HTMLElement {
+  return panel.getByRole("region", { name: "Find a member" });
+}
+
 /** The cards of a list, not the lists inside them. */
 const cardsOf = (list: HTMLElement) => [...list.querySelectorAll<HTMLElement>(":scope > li")];
 
@@ -131,10 +140,27 @@ describe("the report queue", () => {
     expect(privacy.getByText("The farmer at Lower Barn says you can park in his yard.")).toBeInTheDocument();
     expect(privacy.getByText(/Posted by/)).toHaveTextContent("Posted by Mary Anning @KeenLynchet7 · Member");
     expect(privacy.getByRole("link", { name: "See it in place" })).toHaveAttribute("href", "/f/f-ring");
-    // A person is banned, never hidden.
+    // A person is banned, never hidden, and that is done from the lookup, which asks what may be done to them.
     const person = within(cards[2] as HTMLElement);
     expect(person.queryByRole("button", { name: /^Hide/ })).toBeNull();
-    expect(person.getByRole("button", { name: "Ban KeenLynchet7" })).toBeInTheDocument();
+    expect(person.queryByRole("button", { name: /^Ban/ })).toBeNull();
+    expect(person.getByRole("link", { name: "Look up KeenLynchet7" })).toHaveAttribute(
+      "href",
+      "/mod/members?handle=KeenLynchet7",
+    );
+  });
+
+  it("takes a reported person to the lookup, which says what may be done to them", async () => {
+    const user = userEvent.setup();
+    const routes = serve(MODERATOR);
+    routes.on("GET /mod/users/KeenLynchet7", () => json(modPersonFixture()));
+    const panel = await openMod();
+    const list = await panel.findByRole("list", { name: "Open reports" });
+    await user.click(within(list).getByRole("link", { name: "Look up KeenLynchet7" }));
+    const lookup = within(lookupSection(panel));
+    expect(await lookup.findByRole("button", { name: "Ban KeenLynchet7" })).toBeInTheDocument();
+    expect(lookup.getByLabelText("Handle")).toHaveValue("KeenLynchet7");
+    expect(panel.getByRole("heading", { name: "Find a member" })).toHaveFocus();
   });
 
   it("upholds a report and hides its target in one go, with a note for the log", async () => {
@@ -253,64 +279,215 @@ describe("photos, members and the log", () => {
     });
   });
 
-  it("looks someone up by handle and offers only what may be done to them", async () => {
+  it("looks someone up through the moderators' view and offers exactly what the server allows", async () => {
     const user = userEvent.setup();
     const routes = serve(MODERATOR);
-    routes.on("GET /users/KeenLynchet7", () => json(profileFixture({ reputation: 12 })));
-    routes.on("GET /users/ModMax", () =>
-      json(profileFixture({ handle: "ModMax", display_name: "Max", role: "moderator" })),
-    );
-    routes.on("GET /users/Gone", () => apiError(404, "user_not_found", "No such person."));
-    const members = await openMod("/mod/members?handle=KeenLynchet7");
-    const panel = within(
-      (await members.findByRole("heading", { name: "Find a member" })).closest("section") as HTMLElement,
-    );
-    await panel.findByText("Mary Anning");
-    expect(panel.getByRole("button", { name: "Change role" })).toBeInTheDocument();
+    routes.on("GET /mod/users/KeenLynchet7", () => json(modPersonFixture()));
+    const panel = within(lookupSection(await openMod("/mod/members?handle=KeenLynchet7")));
+    expect(await panel.findByRole("link", { name: "Mary Anning" })).toHaveAttribute("href", "/u/KeenLynchet7");
+    expect(panel.getByText(/Member · 12 points · Joined September 2026/)).toBeInTheDocument();
     expect(panel.getByRole("button", { name: "Ban KeenLynchet7" })).toBeInTheDocument();
+    const refusals = within(panel.getByRole("list", { name: "What you can't do" }));
+    expect(
+      refusals.getByText(/A member needs 50 points to be made trusted, and they have 12 points\./),
+    ).toHaveTextContent("Trusted member");
+    expect(refusals.getByText(/only an admin makes or unmakes a moderator/)).toHaveTextContent("Moderator or admin");
     await user.click(panel.getByRole("button", { name: "Change role" }));
     const dialog = within(await screen.findByRole("dialog", { name: "Change KeenLynchet7's role" }));
-    // Twelve points: not yet eligible for trusted.
     expect(dialog.getAllByRole("radio").map((radio) => radio.textContent)).toEqual(["Archaeologist"]);
     await user.click(dialog.getByRole("button", { name: "Cancel" }));
-
-    const field = panel.getByLabelText("Handle");
-    await user.clear(field);
-    await user.type(field, "ModMax{Enter}");
-    await panel.findByText("Max");
-    expect(panel.queryByRole("button", { name: "Change role" })).toBeNull();
-    expect(panel.queryByRole("button", { name: /^Ban/ })).toBeNull();
-
-    await user.clear(field);
-    await user.type(field, "Gone{Enter}");
-    expect(await panel.findByText(/Nobody can be found as/)).toBeInTheDocument();
-    // Whether they exist, are banned, or may be unbanned by this moderator is unknown, so nothing is offered.
-    expect(panel.queryByRole("button", { name: /ban/i })).toBeNull();
-    expect(routes.callsTo("GET /users/Gone")).toHaveLength(1);
+    // The public profile, which can't find a banned or deleted person, is never asked.
+    expect(routes.callsTo("GET /users/KeenLynchet7")).toHaveLength(0);
   });
 
-  it("stops offering a change of role once the person looked up is banned", async () => {
+  it("gives an admin the roles an admin may give a moderator", async () => {
+    const user = userEvent.setup();
+    const routes = serve(meFixture({ handle: "AdminAda", display_name: "Ada Admin", role: "admin" }));
+    routes.on("GET /mod/users/ModMax", () =>
+      json(
+        modPersonFixture({
+          handle: "ModMax",
+          display_name: "Max Moss",
+          role: "moderator",
+          actions: {
+            ...MEMBER_ACTIONS,
+            roles: {
+              member: { allowed: true, reason: null },
+              trusted: { allowed: true, reason: null },
+              expert: { allowed: true, reason: null },
+              moderator: { allowed: false, reason: "current_role" },
+              admin: { allowed: false, reason: "role_change_forbidden" },
+            },
+          },
+        }),
+      ),
+    );
+    const panel = within(lookupSection(await openMod("/mod/members?handle=ModMax")));
+    expect(await panel.findByRole("button", { name: "Ban ModMax" })).toBeInTheDocument();
+    await user.click(panel.getByRole("button", { name: "Change role" }));
+    const dialog = within(await screen.findByRole("dialog", { name: "Change ModMax's role" }));
+    expect(dialog.getAllByRole("radio").map((radio) => radio.textContent)).toEqual([
+      "Member",
+      "Trusted member",
+      "Archaeologist",
+    ]);
+  });
+
+  it("offers nothing on a moderator to another moderator, and says why", async () => {
+    const routes = serve(MODERATOR);
+    routes.on("GET /mod/users/ModMax", () =>
+      json(
+        modPersonFixture({
+          handle: "ModMax",
+          display_name: "Max Moss",
+          role: "moderator",
+          actions: OUT_OF_REACH_ACTIONS,
+        }),
+      ),
+    );
+    const panel = within(lookupSection(await openMod("/mod/members?handle=ModMax")));
+    const refusals = within(await panel.findByRole("list", { name: "What you can't do" }));
+    expect(refusals.getByText(/only an admin does it to a moderator/)).toHaveTextContent(/^Ban/);
+    expect(panel.queryByRole("button", { name: "Change role" })).toBeNull();
+    expect(panel.queryByRole("button", { name: /^Ban/ })).toBeNull();
+  });
+
+  it("finds a banned person, says since when, and lifts the ban with what the server then allows", async () => {
     const user = userEvent.setup();
     const routes = serve(MODERATOR);
-    routes.on("GET /users/KeenLynchet7", () => json(profileFixture({ reputation: 12 })));
-    routes.on("POST /mod/users/KeenLynchet7/ban", () =>
-      json({ user: { ...eligibleFixture().user, banned: true }, sessions_ended: 1 }),
-    );
-    const members = await openMod("/mod/members?handle=KeenLynchet7");
-    const panel = within(
-      (await members.findByRole("heading", { name: "Find a member" })).closest("section") as HTMLElement,
-    );
-    await panel.findByText("Mary Anning");
-    await user.click(panel.getByRole("button", { name: "Ban KeenLynchet7" }));
+    let person = bannedPersonFixture();
+    routes.on("GET /mod/users/BannedBob", () => json(person));
+    routes.on("POST /mod/users/BannedBob/unban", () => {
+      person = bannedPersonFixture({ banned: false, banned_at: null, actions: MEMBER_ACTIONS });
+      return json({ user: { ...person, actions: undefined }, sessions_ended: 0 });
+    });
+    const panel = within(lookupSection(await openMod("/mod/members?handle=BannedBob")));
+    expect(await panel.findByText(/Banned since 12 November 2026/)).toBeInTheDocument();
+    // A banned person's page can't be found, so the name isn't a link.
+    expect(panel.queryByRole("link", { name: "Bob Barrow" })).toBeNull();
+    expect(panel.queryByRole("button", { name: "Change role" })).toBeNull();
+    expect(panel.getByText(/Their role can't change while they're banned\./)).toBeInTheDocument();
+    await user.click(panel.getByRole("button", { name: "Lift the ban on BannedBob" }));
+    const dialog = within(await screen.findByRole("dialog", { name: "Lift the ban on BannedBob?" }));
+    await user.type(dialog.getByLabelText("Why"), "Appealed.");
+    await user.click(dialog.getByRole("button", { name: "Lift the ban" }));
+    expect(await panel.findByRole("button", { name: "Ban BannedBob" })).toBeInTheDocument();
+    expect(panel.getByRole("button", { name: "Change role" })).toBeInTheDocument();
+    expect(panel.queryByText(/Banned since/)).toBeNull();
+    expect(routes.callsTo("POST /mod/users/BannedBob/unban")[0]?.body).toEqual({ reason: "Appealed." });
+    expect(messages()).toContain("The ban on BannedBob is lifted.");
+  });
+
+  it("bans someone at once, puts it back with a toast when the server refuses, and asks again", async () => {
+    const user = userEvent.setup();
+    const routes = serve(MODERATOR);
+    routes.on("GET /mod/users/KeenLynchet7", () => json(modPersonFixture()));
+    routes.on("POST /mod/users/KeenLynchet7/ban", () => apiError(409, "already_banned", "They're banned already."));
+    const panel = within(lookupSection(await openMod("/mod/members?handle=KeenLynchet7")));
+    await user.click(await panel.findByRole("button", { name: "Ban KeenLynchet7" }));
     const dialog = within(await screen.findByRole("dialog", { name: "Ban KeenLynchet7?" }));
     // Decision 0019: a ban stops their evidence and verifications, not their answers and votes.
     expect(dialog.getByText(/evidence and verifications stop counting/)).toBeInTheDocument();
     expect(dialog.getByText(/second looks and votes keep counting as they were given/)).toBeInTheDocument();
     await user.type(dialog.getByLabelText("Why"), "Spam.");
     await user.click(dialog.getByRole("button", { name: "Ban them" }));
-    expect(await panel.findByRole("button", { name: "Lift the ban on KeenLynchet7" })).toBeInTheDocument();
-    expect(panel.queryByRole("button", { name: "Change role" })).toBeNull();
-    expect(routes.callsTo("POST /mod/users/KeenLynchet7/ban")).toHaveLength(1);
+    await waitFor(() => expect(messages()).toContain("They couldn't be banned. They're banned already."));
+    expect(panel.queryByText(/Banned since/)).toBeNull();
+    await waitFor(() => expect(routes.callsTo("GET /mod/users/KeenLynchet7").length).toBeGreaterThan(1));
+  });
+
+  it("shows a deleted account, and says once that nothing can be done to it", async () => {
+    serve(MODERATOR).on("GET /mod/users/Former-4DG6HQ3X", () => json(deletedPersonFixture()));
+    const panel = within(lookupSection(await openMod("/mod/members?handle=Former-4DG6HQ3X")));
+    expect(await panel.findByText("Former member")).toBeInTheDocument();
+    expect(panel.getByText(/Account deleted/)).toBeInTheDocument();
+    expect(panel.queryByRole("link", { name: "Former member" })).toBeNull();
+    expect(panel.getByText("Their account is deleted, so nothing can be changed.")).toBeInTheDocument();
+    expect(panel.queryByRole("button", { name: /ban|role/i })).toBeNull();
+  });
+
+  it("shows a role and a refusal this build has no words for by what the server sends", async () => {
+    const user = userEvent.setup();
+    const person = modPersonFixture();
+    serve(MODERATOR).on("GET /mod/users/KeenLynchet7", () =>
+      json({
+        ...person,
+        actions: {
+          ...person.actions,
+          ban: { allowed: false, reason: "cooling_off" },
+          roles: { ...person.actions.roles, field_officer: { allowed: true, reason: null } },
+        },
+      }),
+    );
+    const panel = within(lookupSection(await openMod("/mod/members?handle=KeenLynchet7")));
+    expect(await panel.findByText(/OpenAntiquity doesn't allow this just now\./)).toHaveTextContent(/^Ban/);
+    await user.click(panel.getByRole("button", { name: "Change role" }));
+    const dialog = within(await screen.findByRole("dialog", { name: "Change KeenLynchet7's role" }));
+    expect(dialog.getAllByRole("radio").map((radio) => radio.textContent)).toEqual(["Archaeologist", "field officer"]);
+  });
+
+  it.each([
+    [404, "user_not_found", "Nobody has that handle", /Check it and try again\./],
+    [403, "moderators_only", "This is for moderators", /Your role may have changed since this page opened\./],
+    [403, "banned", "Your account is suspended", /While it is, you can't moderate\./],
+  ])("says plainly when the lookup is refused with %s %s", async (status, code, title, words) => {
+    serve(MODERATOR).on("GET /mod/users/Gone", () => apiError(status, code, "Refused."));
+    const panel = within(lookupSection(await openMod("/mod/members?handle=Gone")));
+    expect(await panel.findByRole("heading", { name: title })).toBeInTheDocument();
+    expect(panel.getByText(words)).toBeInTheDocument();
+    if (code === "user_not_found") expect(panel.getByText(words)).toHaveTextContent("Nobody has the handle Gone.");
+    expect(panel.queryByRole("button", { name: /ban|role/i })).toBeNull();
+  });
+
+  it("asks someone who hasn't finished joining to do that before looking anyone up", async () => {
+    const routes = serve(MODERATOR);
+    routes.on("GET /mod/users/Gone", () => {
+      // The server checks the welcome step before the role, and the session then learns it is owed.
+      routes.on("GET /auth/me", () => json({ ...MODERATOR, needs_welcome: true, age_band: null }));
+      return apiError(403, "onboarding_required", "Choose your age band and accept the contributor terms.");
+    });
+    const panel = await openMod("/mod/members?handle=Gone");
+    // The welcome sheet opens over the page, which says the same beneath it.
+    await waitFor(() => expect(useAccountUi.getState().sheet).toBe("welcome"));
+    await waitFor(() => expect(panel.getByText("Finish joining first")).toBeInTheDocument());
+    expect(panel.queryByRole("button", { name: /ban|role/i, hidden: true })).toBeNull();
+  });
+
+  it("asks someone whose session ended to sign in again", async () => {
+    const routes = serve(MODERATOR);
+    routes.on("GET /mod/users/Gone", () => {
+      routes.on("GET /auth/me", () => apiError(401, "unauthorised"));
+      return apiError(401, "unauthorised", "You need to sign in to do that.");
+    });
+    const panel = await openMod("/mod/members?handle=Gone");
+    expect(await panel.findByText("Sign in to moderate")).toBeInTheDocument();
+    expect(panel.queryByRole("region", { name: "Find a member" })).toBeNull();
+  });
+
+  it("offers to try again when the lookup fails for another reason", async () => {
+    const user = userEvent.setup();
+    const routes = serve(MODERATOR);
+    routes.on("GET /mod/users/KeenLynchet7", () => apiError(400, "bad_request", "Something went wrong."));
+    const panel = within(lookupSection(await openMod("/mod/members?handle=KeenLynchet7")));
+    expect(await panel.findByRole("heading", { name: "They couldn't be looked up" })).toBeInTheDocument();
+    routes.on("GET /mod/users/KeenLynchet7", () => json(modPersonFixture()));
+    await user.click(panel.getByRole("button", { name: "Try again" }));
+    expect(await panel.findByRole("button", { name: "Ban KeenLynchet7" })).toBeInTheDocument();
+  });
+
+  it("looks up a member from the list of who could be trusted", async () => {
+    const user = userEvent.setup();
+    const routes = serve(MODERATOR);
+    routes.on("GET /mod/users/KeenLynchet7", () => json(modPersonFixture({ reputation: 54 })));
+    const panel = await openMod("/mod/members");
+    const list = await panel.findByRole("list", { name: "Members who could be trusted" });
+    // The list offers no ban of its own, so it asks nothing more of the server.
+    expect(within(list).queryByRole("button", { name: /^Ban/ })).toBeNull();
+    expect(routes.callsTo("GET /mod/users/KeenLynchet7")).toHaveLength(0);
+    await user.click(within(list).getByRole("link", { name: "Look up KeenLynchet7" }));
+    const lookup = within(lookupSection(panel));
+    expect(await lookup.findByRole("button", { name: "Ban KeenLynchet7" })).toBeInTheDocument();
+    expect(panel.getByRole("heading", { name: "Find a member" })).toHaveFocus();
   });
 
   it("writes the log as sentences, and shows something hidden again from it", async () => {

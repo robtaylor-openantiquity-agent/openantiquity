@@ -221,7 +221,7 @@ test("moderation queue", async ({ page }) => {
   await shoot(page, "mod-members");
   await panel.getByLabel("Handle").fill("Gone");
   await panel.getByRole("button", { name: "Look up" }).click();
-  await panel.getByText(/Nobody can be found as/).scrollIntoViewIfNeeded();
+  await panel.getByRole("heading", { name: "Nobody has that handle" }).scrollIntoViewIfNeeded();
   await shoot(page, "mod-lookup");
   await panel.getByRole("tab", { name: "Log" }).click();
   await panel.getByRole("list", { name: "Moderation log" }).waitFor();

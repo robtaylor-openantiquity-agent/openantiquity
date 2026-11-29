@@ -899,6 +899,26 @@ describe("states of the page", () => {
     expect(levels.getAllByRole("radio").map((chip) => chip.textContent)).toEqual(["Protected"]);
   });
 
+  it("names a moderator's levels as /meta does, and passes over one this build can't send", async () => {
+    const user = userEvent.setup();
+    const finding = pageFixture({ sensitivity: "open", actions: MODERATOR_ACTIONS });
+    const moderator = meFixture({ handle: "Keeper", role: "moderator" });
+    const routes = serve(finding, moderator);
+    const meta = structuredClone(metaFixture);
+    meta.vocab.sensitivity_levels = [
+      ...meta.vocab.sensitivity_levels.map((level) =>
+        level.id === "protected" ? { ...level, label: "Guarded" } : level,
+      ),
+      { id: "sealed", label: "Sealed", who_sees: "Nobody.", square_sentence: null, exact_for: [] },
+    ];
+    routes.on("GET /meta", () => json(meta));
+    const { panel } = await open(finding, moderator, routes);
+    await user.click(panel.getByRole("button", { name: "Change its level" }));
+    const dialog = within(screen.getByRole("dialog", { name: "Change its level" }));
+    const levels = within(dialog.getByRole("radiogroup", { name: "New level" }));
+    expect(levels.getAllByRole("radio").map((chip) => chip.textContent)).toEqual(["Guarded"]);
+  });
+
   it("lets a moderator lower the level through the moderation route, with a reason for the log", async () => {
     const user = userEvent.setup();
     const finding = pageFixture({ sensitivity: "protected", actions: MODERATOR_ACTIONS });

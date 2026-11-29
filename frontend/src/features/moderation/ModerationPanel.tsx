@@ -162,7 +162,7 @@ export function ModerationPanel({ meta }: { meta: Meta }) {
       {asked === "photos" ? <PhotoQueue /> : null}
       {asked === "members" ? <Members meta={meta} /> : null}
       {asked === "markings" ? <OrphanedMarkings /> : null}
-      {asked === "log" ? <ActionLog /> : null}
+      {asked === "log" ? <ActionLog meta={meta} /> : null}
     </div>
   );
   return (

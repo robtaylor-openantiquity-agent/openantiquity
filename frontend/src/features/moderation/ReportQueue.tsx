@@ -13,10 +13,10 @@ import { useNow, whenWords } from "../activity/time.js";
 import { toastFailure } from "../finding/feedback.js";
 import { profilePath } from "../people/api.js";
 import { fetchReports, isHideable, type Report, resolveReport, setHidden, type Target } from "./api.js";
-import { BanButton } from "./BanButton.js";
 import { deadlineReasons, dueWords, KIND_WORDS, queueOrder, reasonLabel } from "./describe.js";
 import { HIDING, HideButton } from "./HideButton.js";
 import { moderationKeys } from "./keys.js";
+import { LookUpLink } from "./Members.js";
 import { ReasonDialog } from "./ReasonDialog.js";
 import { TargetSummary } from "./TargetSummary.js";
 
@@ -168,9 +168,7 @@ function ReportCard({
             onChange={onHidden}
           />
         ) : null}
-        {live && target.kind === "user" && target.ref !== null && target.owner ? (
-          <BanButton handle={target.ref} targetRole={target.owner.role} banned={false} />
-        ) : null}
+        {live && target.kind === "user" && target.ref !== null ? <LookUpLink handle={target.ref} /> : null}
       </div>
     </li>
   );

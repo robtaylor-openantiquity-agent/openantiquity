@@ -1,4 +1,4 @@
-import type { Action, Eligible, Report, Target } from "../../features/moderation/api.js";
+import type { Action, Eligible, ModPerson, PersonActions, Report, Target } from "../../features/moderation/api.js";
 import type { Contribution, Point, Profile } from "../../features/people/api.js";
 import type { Media, QueuedMedia } from "../../features/photos/api.js";
 import { FINDER, OTHER, pageFixture } from "./findingPage.js";
@@ -183,4 +183,105 @@ export function actionFixture(overrides: Partial<Action> = {}): Action {
     data: null,
     ...overrides,
   };
+}
+
+const allowed = { allowed: true, reason: null };
+const refused = (reason: string) => ({ allowed: false, reason });
+
+/**
+ * What a moderator may do to a member with twelve points, as the backend's
+ * `GET /mod/users/{handle}` sent it on 29 November 2026: ban them, or make
+ * them an archaeologist. Trusted needs more points, and only an admin
+ * touches a moderator or an admin.
+ */
+export const MEMBER_ACTIONS: PersonActions = {
+  ban: allowed,
+  unban: refused("not_banned"),
+  roles: {
+    member: refused("current_role"),
+    trusted: refused("not_eligible"),
+    expert: allowed,
+    moderator: refused("role_change_forbidden"),
+    admin: refused("role_change_forbidden"),
+  },
+};
+
+/** A banned member, as a moderator is told: the ban can be lifted, and no role changed meanwhile. */
+export const BANNED_ACTIONS: PersonActions = {
+  ban: refused("already_banned"),
+  unban: allowed,
+  roles: {
+    member: refused("user_banned"),
+    trusted: refused("user_banned"),
+    expert: refused("user_banned"),
+    moderator: refused("role_change_forbidden"),
+    admin: refused("role_change_forbidden"),
+  },
+};
+
+/** A deleted account: nothing can be done to it. */
+export const DELETED_ACTIONS: PersonActions = {
+  ban: refused("user_not_found"),
+  unban: refused("user_not_found"),
+  roles: {
+    member: refused("user_not_found"),
+    trusted: refused("user_not_found"),
+    expert: refused("user_not_found"),
+    moderator: refused("user_not_found"),
+    admin: refused("user_not_found"),
+  },
+};
+
+/** Another moderator, or an admin, as a moderator is told: nothing they may do. */
+export const OUT_OF_REACH_ACTIONS: PersonActions = {
+  ban: refused("ban_forbidden"),
+  unban: refused("ban_forbidden"),
+  roles: {
+    member: refused("role_change_forbidden"),
+    trusted: refused("role_change_forbidden"),
+    expert: refused("role_change_forbidden"),
+    moderator: refused("role_change_forbidden"),
+    admin: refused("role_change_forbidden"),
+  },
+};
+
+/** One person as a moderator sees them through `GET /mod/users/{handle}`: a member with twelve points. */
+export function modPersonFixture(overrides: Partial<ModPerson> = {}): ModPerson {
+  return {
+    handle: OTHER.handle,
+    display_name: OTHER.display_name,
+    role: "member",
+    reputation: 12,
+    age_band: "18_plus",
+    created_at: "2026-09-01T10:00:00Z",
+    banned: false,
+    banned_at: null,
+    deleted: false,
+    actions: MEMBER_ACTIONS,
+    ...overrides,
+  };
+}
+
+/** A banned member, as a moderator sees them. */
+export function bannedPersonFixture(overrides: Partial<ModPerson> = {}): ModPerson {
+  return modPersonFixture({
+    handle: "BannedBob",
+    display_name: "Bob Barrow",
+    banned: true,
+    banned_at: "2026-11-12T09:30:00Z",
+    actions: BANNED_ACTIONS,
+    ...overrides,
+  });
+}
+
+/** A deleted account, as a moderator sees it: its handle and name are no longer the person's. */
+export function deletedPersonFixture(overrides: Partial<ModPerson> = {}): ModPerson {
+  return modPersonFixture({
+    handle: "Former-4DG6HQ3X",
+    display_name: "Former member",
+    reputation: 0,
+    deleted: true,
+    actions: DELETED_ACTIONS,
+    ...overrides,
+  });
 }

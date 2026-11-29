@@ -10,6 +10,8 @@ export const moderationKeys = {
   reportsAll: ["moderation", "reports"] as const,
   photos: ["moderation", "photos"] as const,
   eligible: ["moderation", "eligible"] as const,
+  /** One person as a moderator sees them, with what this moderator may do to them. */
+  person: (handle: string) => ["moderation", "person", handle] as const,
   /** The log, all of it or for one target. */
   actions: (target: { kind: string; ref: string } | null) =>
     ["moderation", "actions", target?.kind ?? null, target?.ref ?? null] as const,

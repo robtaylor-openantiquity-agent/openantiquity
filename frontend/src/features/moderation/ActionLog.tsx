@@ -2,6 +2,7 @@ import { useInfiniteQuery } from "@tanstack/react-query";
 import { ScrollText, Unplug } from "lucide-react";
 import { useState } from "react";
 import { isTransient } from "../../api/client.js";
+import type { Meta } from "../../api/meta.js";
 import { Button } from "../../ui/Button.js";
 import { EmptyState } from "../../ui/EmptyState.js";
 import { Skeleton } from "../../ui/Skeleton.js";
@@ -13,11 +14,13 @@ import { moderationKeys } from "./keys.js";
 import { TargetSummary } from "./TargetSummary.js";
 
 function LogEntry({
+  meta,
   action,
   hidden,
   now,
   onHidden,
 }: {
+  meta: Meta;
   action: Action;
   hidden: boolean;
   now: number;
@@ -29,7 +32,7 @@ function LogEntry({
     action.action === "hide" && target.hidden && target.exists && isHideable(target.kind) && target.ref !== null;
   return (
     <li className="fc-mod-card">
-      <p className="fc-mod-log__what">{actionSentence(action)}</p>
+      <p className="fc-mod-log__what">{actionSentence(meta, action)}</p>
       {action.reason ? (
         <blockquote className="fc-mod-card__note" aria-label="Their reason">
           {action.reason}
@@ -60,7 +63,7 @@ function LogEntry({
 }
 
 /** What moderators have done, newest first. Nothing in it reaches any member (Decision 0009). */
-export function ActionLog() {
+export function ActionLog({ meta }: { meta: Meta }) {
   const now = useNow();
   const query = useInfiniteQuery({
     queryKey: moderationKeys.actions(null),
@@ -118,6 +121,7 @@ export function ActionLog() {
           return (
             <LogEntry
               key={action.id}
+              meta={meta}
               action={action}
               hidden={hiddenNow.get(key) ?? action.target.hidden}
               now={now}

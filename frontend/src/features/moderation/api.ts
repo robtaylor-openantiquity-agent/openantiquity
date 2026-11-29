@@ -1,7 +1,7 @@
 /**
  * The moderation routes: the report queue and resolving reports, hiding and
  * showing again, a finding's level, the members who could be made trusted,
- * roles, bans and the log. Every shape comes from the generated schema, and
+ * one person as a moderator sees them, roles, bans and the log. Every shape comes from the generated schema, and
  * every route needs a moderator through the welcome step
  * (docs/ARCHITECTURE.md, "Moderation"). The photo queue is in `photos/api.ts`.
  */
@@ -20,6 +20,9 @@ export type Hidden = Schemas["Hidden"];
 export type Eligible = Schemas["Eligible"];
 export type EligiblePage = Schemas["Page_Eligible_"];
 export type ModUser = Schemas["ModUser"];
+export type ModPerson = Schemas["ModPerson"];
+export type PersonActions = Schemas["PersonActionsOut"];
+export type ActionOut = Schemas["ActionOut"];
 export type Role = Schemas["Role"];
 export type Ban = Schemas["Ban"];
 export type Action = Schemas["Action"];
@@ -88,6 +91,14 @@ export function setLevel(publicId: string, level: Sensitivity, reason: string): 
 
 export function fetchEligible(cursor: string | null, signal?: AbortSignal): Promise<EligiblePage> {
   return apiFetch<EligiblePage>("/mod/users/eligible", { query: { cursor, limit: MOD_PAGE_SIZE }, signal });
+}
+
+/**
+ * `GET /mod/users/{handle}`: one person as a moderator sees them, banned and
+ * deleted accounts included, with what this moderator may do to them.
+ */
+export function fetchPerson(handle: string, signal?: AbortSignal): Promise<ModPerson> {
+  return apiFetch<ModPerson>(`/mod/users/${encodeURIComponent(handle)}`, { signal });
 }
 
 export function changeRole(handle: string, role: Role, reason: string): Promise<ModUser> {
