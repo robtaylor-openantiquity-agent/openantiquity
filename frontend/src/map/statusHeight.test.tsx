@@ -119,9 +119,11 @@ describe("the height in the status bar", () => {
     await waitFor(() => expect(screen.getByTestId("status-height")).toHaveTextContent("≈161 m"));
     const reason = `Approximate ground height under the pointer, from the coarser national overview. ${why}`;
     expect(screen.getByTestId("status-height")).toHaveAttribute("title", reason);
-    // The reason is in the page too, for those who never see a title: a screen reader reads it with the height.
-    expect(screen.getByTestId("status-height")).toHaveAccessibleDescription(reason);
+    // The reason is in the page too, for those who never see a title: a screen reader reads it in line, after the
+    // height. The readout can't take focus, so it isn't also given as a description, which would say it twice.
+    expect(screen.getByTestId("status-height")).not.toHaveAttribute("aria-describedby");
     expect(screen.getByText(reason)).toHaveClass("fc-visually-hidden");
+    expect(screen.getByTestId("status-height").nextElementSibling).toBe(screen.getByText(reason));
   });
 
   it("shows a height as approximate, with no reason, when the server gives a status this build doesn't know", async () => {

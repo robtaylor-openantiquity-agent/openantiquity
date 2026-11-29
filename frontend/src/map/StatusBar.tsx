@@ -101,7 +101,6 @@ function PointerReadout({ compact }: { compact: boolean }) {
   const { detail, missing } = usePointDetail(compact ? null : position);
   const exactRef = detail?.grid_ref ?? null;
   const height = heightReadout(detail, where);
-  const reasonId = useId();
 
   return (
     <>
@@ -136,20 +135,11 @@ function PointerReadout({ compact }: { compact: boolean }) {
           </span>
           {missing ? null : (
             <>
-              <span
-                className="fc-status__item fc-mono"
-                title={height.title}
-                aria-describedby={height.caveat ? reasonId : undefined}
-                data-testid="status-height"
-              >
+              <span className="fc-status__item fc-mono" title={height.title} data-testid="status-height">
                 {height.text}
               </span>
               {/* A title reaches only a mouse, so why a height is approximate or missing is in the page as well. */}
-              {height.caveat ? (
-                <span className="fc-visually-hidden" id={reasonId}>
-                  {height.title}
-                </span>
-              ) : null}
+              {height.caveat ? <span className="fc-visually-hidden">{height.title}</span> : null}
             </>
           )}
           <span className="fc-status__item fc-mono" title="Zoom level" data-testid="status-zoom">
