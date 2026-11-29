@@ -150,7 +150,7 @@ Investigations, mentions, follow-ups, activity and moderation. See Decision 0009
 
 ### WS7 — Interface
 
-**Status:** Shipped 2026-11-11. Every screen in the deliverables is on `main` with end-to-end tests at both widths, and the three exit journeys run against a real backend in `frontend/e2e-full/`. Left, and tracked here until done: adopting the API fields added after the screens were built (the terrain's "being prepared" answers, labels and credits from `/meta`, the evidence filter on help wanted), and one pass over the whole interface for duplicated code.
+**Status:** Shipped 2026-11-11. Every screen in the deliverables is on `main` with end-to-end tests at both widths, and the three exit journeys run against a real backend in `frontend/e2e-full/`. Left, and tracked here until done: adopting what the API gained after the screens were built, and one pass over the whole interface for duplicated code. Both are wave f3, which has been running since 2026-11-29. It takes the sensitivity levels' words, the link vocabulary, the licence address and the ladder's numbers from `/meta`, has the moderators' member lookup ask the server what may be done to a person, reads terrain refusals by their code, and uses the server's counts and filter for each strand on help wanted. The briefs it was planned with on 2026-11-12 were checked against the code on 2026-11-28 and corrected. Its state and the steps to land it are in [the interface and verification handoff](../handoffs/interface-sync-and-verification-handoff.md).
 
 Findings track (`f1/findings`), as of 2026-11-11: built are marking a finding, Explore's list of the findings in view, a finding's page with its second look, evidence, discussion and the finder's controls, the blind second-look queue at `/review`, and help wanted at `/help`. Its full-stack tests take a finding from spotted to corroborated with three accounts (`e2e-full/finding.spec.ts`), and have a second account, starting signed out, answer a finding through the queue and see the reveal (`e2e-full/review.spec.ts`).
 
@@ -231,6 +231,8 @@ When all of these are true, this plan closes:
 - [ ] All workstreams are shipped or explicitly deferred to a successor plan.
 
 Deferred to a successor plan: LIDAR and records for Wales, Scotland and Northern Ireland, the surface-model comparison layer, calibration against known monuments, and automatic feature suggestions.
+
+Also deferred, at the owner's word on 2026-11-29, until another nation's elevation is being copied into the mirror: two terrain screens that the live site can't show today. One draws coverage squares that aren't in the mirror yet differently from those that are (`GET /terrain/coverage` gives `mirrored` for each tile). The other is a notice that the far-out view is older than the copy (`/meta` gives `terrain.mirrored_tiles` and `terrain.overview.covers_mirror`). On the live site every tile is mirrored and the web app never fetches elevation (Decision 0027), so neither would appear.
 
 ## References
 
