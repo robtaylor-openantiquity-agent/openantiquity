@@ -32,7 +32,7 @@ const PAS_SOURCE: SourceRef = {
   key: "pas-finds",
   name: "Portable Antiquities Scheme finds",
   publisher: "British Museum",
-  licence: "CC BY 4.0",
+  licence: "Creative Commons Attribution 4.0 International",
   licence_url: "https://creativecommons.org/licenses/by/4.0/",
   attribution: 'Portable Antiquities Scheme, <a href="https://finds.org.uk">finds.org.uk</a>',
   reuse: "open",
@@ -294,9 +294,12 @@ export const CONTEXT_LINKS: ContextLinks = {
 /**
  * Entries of the live catalogue, copied from the backend's
  * `data/live_sources.json`. The server sends only the sources it shows
- * (`shown`), each with the credit and licence to show. Wiltshire,
- * Wolverhampton and Dartmoor are credited in one line for the whole source.
- * Wikimedia Commons is credited file by file, from fields of each answer.
+ * (`shown`), each with the credit and licence to show and where to show
+ * them. Every source shown today has its credit beside each of its records
+ * (`credit_placement: "record"`). Wiltshire, Wolverhampton and Dartmoor give
+ * one credit for all their records; Wikimedia Commons is credited file by
+ * file, from fields of each answer. A source that isn't shown has no
+ * placement, as the server sends it.
  * The Archaeology Data Service and Bristol aren't shown, so the server
  * leaves them out; they are here to prove the browser leaves them out too,
  * as it does one that asks for a single record rather than an area.
@@ -328,7 +331,7 @@ export const WILTSHIRE_LIVE: LiveSourceOut = {
   credit_field: null,
   licence_field: null,
   preferred_credit_field: null,
-  credit_placement: "layer",
+  credit_placement: "record",
 };
 
 export const ADS_LIVE: LiveSourceOut = {
@@ -361,7 +364,7 @@ export const ADS_LIVE: LiveSourceOut = {
   credit_field: null,
   licence_field: null,
   preferred_credit_field: null,
-  credit_placement: "layer",
+  credit_placement: null,
 };
 
 export const BRISTOL_LIVE: LiveSourceOut = {
@@ -391,7 +394,7 @@ export const BRISTOL_LIVE: LiveSourceOut = {
   credit_field: null,
   licence_field: null,
   preferred_credit_field: null,
-  credit_placement: "layer",
+  credit_placement: null,
 };
 
 export const WOLVERHAMPTON_LIVE: LiveSourceOut = {
@@ -422,7 +425,7 @@ export const WOLVERHAMPTON_LIVE: LiveSourceOut = {
   credit_field: null,
   licence_field: null,
   preferred_credit_field: null,
-  credit_placement: "layer",
+  credit_placement: "record",
 };
 
 export const DARTMOOR_LIVE: LiveSourceOut = {
@@ -454,7 +457,7 @@ export const DARTMOOR_LIVE: LiveSourceOut = {
   credit_field: null,
   licence_field: null,
   preferred_credit_field: null,
-  credit_placement: "layer",
+  credit_placement: "record",
 };
 
 export const COMMONS_LIVE: LiveSourceOut = {
@@ -497,7 +500,7 @@ export const SINGLE_RECORD_LIVE: LiveSourceOut = {
   limit_param: null,
   max_limit: null,
   min_zoom: null,
-  credit_placement: "layer",
+  credit_placement: null,
 };
 
 export const LIVE_SOURCES: LiveSourceOut[] = [

@@ -10,7 +10,7 @@ import { solidPng } from "./png.js";
  * neither a backend nor the internet. Tiles are recorded stand-ins: flat
  * colours for imagery, sea level for elevation, and nothing for vector data.
  * The API calls the app makes in fixture mode get stand-in answers too: no
- * findings (for the map and for the list), a fixed height for any spot,
+ * findings (for the map and for the list), a fixed one-metre height for any spot,
  * one-metre elevation everywhere, nobody signed in, nothing waiting for a
  * second look, no help wanted, no mentions, no activity, no notifications, a
  * live stream that sends nothing, no investigations listed, though any one
@@ -28,6 +28,10 @@ export const STUB_GRID_REF = "SU 10235 69874";
 
 const GREY_TILE = solidPng(256, 256, [128, 128, 128]);
 const MAP_TILE = solidPng(256, 256, [222, 214, 196]);
+/** Other publishers' layers: a hillshade, a satellite picture and geology, each its own flat colour. */
+const NLS_TILE = solidPng(256, 256, [150, 150, 150]);
+const SATELLITE_TILE = solidPng(256, 256, [70, 96, 58]);
+const GEOLOGY_TILE = solidPng(256, 256, [196, 120, 160]);
 // Terrarium encodes height as (red * 256 + green + blue / 256) - 32768, so this is 0 m.
 const SEA_LEVEL_TILE = solidPng(256, 256, [128, 0, 0]);
 
@@ -265,7 +269,7 @@ export async function stubBackend(page: Page, log: NetworkLog = newLog()): Promi
     }
     if (path === "/api/v1/geo/point") {
       count("geo-point");
-      const body = { grid_ref: STUB_GRID_REF, nation: "england", elevation: STUB_HEIGHT_M };
+      const body = { grid_ref: STUB_GRID_REF, nation: "england", elevation: STUB_HEIGHT_M, elevation_status: "ready" };
       return route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify(body) });
     }
     log.unexpected.push(route.request().url());
@@ -278,7 +282,12 @@ export async function stubBackend(page: Page, log: NetworkLog = newLog()): Promi
   return log;
 }
 
-/** Stand in for every outside tile service, with the recorded tiles described above. */
+/**
+ * Stand in for every outside tile service, with the recorded tiles described
+ * above, and for the other publishers' layers in the catalogue (the National
+ * Library of Scotland's hillshade, EOX's satellite picture and the British
+ * Geological Survey's maps) with a flat colour each.
+ */
 export async function stubUpstream(page: Page, log: NetworkLog = newLog()): Promise<NetworkLog> {
   const count = counter(log);
   await page.route(/^https?:\/\/(?!localhost[:/])/, (route) => {
@@ -294,6 +303,18 @@ export async function stubUpstream(page: Page, log: NetworkLog = newLog()): Prom
     if (url.hostname === "s3.amazonaws.com") {
       count("dem");
       return png(route, SEA_LEVEL_TILE);
+    }
+    if (url.hostname === "mapseries-tilesets.s3.amazonaws.com") {
+      count("nls");
+      return png(route, NLS_TILE);
+    }
+    if (url.hostname === "tiles.maps.eox.at") {
+      count("satellite");
+      return png(route, SATELLITE_TILE);
+    }
+    if (url.hostname === "ogc.bgs.ac.uk" || url.hostname === "map.bgs.ac.uk") {
+      count("geology");
+      return png(route, GEOLOGY_TILE);
     }
     if (url.hostname === "tiles.openfreemap.org") {
       if (url.pathname === "/planet") {

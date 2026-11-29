@@ -12,8 +12,9 @@ import { metaFixture } from "../../test/fixtures/meta.js";
 import { AVENUE_RECORD, CONTEXT_LINKS, FIND_RECORD } from "../../test/fixtures/records.js";
 import { parseRecordId, recordsDownloadUrl } from "./api.js";
 import { recordLayerFilter } from "./filters.js";
-import { coverageLabel, groupLinks } from "./OpenElsewherePanel.js";
+import { coverageLabel, groupLinks, verifiedNotes } from "./OpenElsewherePanel.js";
 import { elsewherePath, recordPath } from "./paths.js";
+import recordsCss from "./records.css?raw";
 import { searchFromParams, searchToParams } from "./searchAddress.js";
 import { impreciseSquares, precisionText, recordShape } from "./shape.js";
 import { decodeEntities } from "./text.js";
@@ -225,29 +226,58 @@ describe("sourcesOf", () => {
 });
 
 describe("groupLinks", () => {
-  it("groups by what each viewer shows, and within a group puts the most local first", () => {
-    const groups = groupLinks(CONTEXT_LINKS.items);
+  const { vocab } = metaFixture;
+
+  it("groups by what each viewer shows, in /meta's order and words, and within a group puts the most local first", () => {
+    const groups = groupLinks(CONTEXT_LINKS.items, vocab);
     expect(groups.map((group) => group.label)).toEqual(["Old maps", "Aerial photographs"]);
+    expect(groups[0]?.description).toBe("Maps of this place from the last two hundred years.");
     expect(groups[1]?.links.map((link) => link.key)).toEqual(["he-apex-viewer", "britain-from-above-map"]);
   });
 
   it("drops links that aren't web addresses", () => {
-    const keys = groupLinks(CONTEXT_LINKS.items).flatMap((group) => group.links.map((link) => link.key));
+    const keys = groupLinks(CONTEXT_LINKS.items, vocab).flatMap((group) => group.links.map((link) => link.key));
     expect(keys).not.toContain("hostile-link");
   });
 
-  it("puts a viewer of another kind under Other viewers, last", () => {
+  it("puts a viewer of a kind /meta doesn't name last, under its own name", () => {
     const [aerial, maps] = CONTEXT_LINKS.items;
     if (!aerial || !maps) throw new Error("the fixture has at least two links");
-    const groups = groupLinks([{ ...maps, shows: "other" }, aerial]);
-    expect(groups.map((group) => group.label)).toEqual(["Aerial photographs", "Other viewers"]);
+    const later = { ...maps, shows: "radio_archives" } as unknown as typeof maps;
+    const groups = groupLinks([later, { ...maps, shows: "other" }, aerial], vocab);
+    expect(groups.map((group) => group.label)).toEqual(["Aerial photographs", "Other", "radio_archives"]);
+    expect(groups[2]?.description).toBeNull();
+  });
+
+  it("puts a viewer of an area /meta doesn't name last in its group", () => {
+    const [aerial, , britain] = CONTEXT_LINKS.items;
+    if (!aerial || !britain) throw new Error("the fixture has three links");
+    const far = { ...aerial, key: "far", coverage: "isle_of_man" } as unknown as typeof aerial;
+    const groups = groupLinks([far, britain, aerial], vocab);
+    expect(groups[0]?.links.map((link) => link.key)).toEqual(["he-apex-viewer", "britain-from-above-map", "far"]);
   });
 });
 
 describe("coverageLabel", () => {
-  it("names the area a viewer covers, or keeps a name it has no words for", () => {
-    expect(coverageLabel("uk")).toBe("The whole UK");
-    expect(coverageLabel("isle_of_man")).toBe("isle_of_man");
+  it("names the area a viewer covers in /meta's words, or keeps a name it has no words for", () => {
+    expect(coverageLabel(metaFixture.vocab, "uk")).toBe("The United Kingdom");
+    expect(coverageLabel(metaFixture.vocab, "wider")).toBe("Beyond the UK too");
+    expect(coverageLabel(metaFixture.vocab, "isle_of_man")).toBe("isle_of_man");
+  });
+});
+
+describe("verifiedNotes", () => {
+  it("explains each way the links were found, other than opening, once, in /meta's order", () => {
+    const notes = verifiedNotes(CONTEXT_LINKS.items, metaFixture.vocab);
+    expect(notes.map((note) => note.label)).toEqual(["Redirects", "Not checked"]);
+    expect(notes[1]?.description).toBe("Nobody has checked yet that it opens.");
+  });
+
+  it("says nothing when every link was checked, or for a finding /meta has no words for", () => {
+    const checked = CONTEXT_LINKS.items.map((link) => ({ ...link, verified: "yes" as const }));
+    expect(verifiedNotes(checked, metaFixture.vocab)).toEqual([]);
+    const later = CONTEXT_LINKS.items.map((link) => ({ ...link, verified: "tried_twice" }) as unknown as typeof link);
+    expect(verifiedNotes(later, metaFixture.vocab)).toEqual([]);
   });
 });
 
@@ -391,5 +421,13 @@ describe("spansView", () => {
       ),
     ).toBe(false);
     expect(spansView([], size)).toBe(false);
+  });
+});
+
+describe("a category swatch in a panel", () => {
+  it("carries a 1 px outline in --text-muted, as UI.md asks, not the map squares' dark one", () => {
+    const rule = /\.fc-record-swatch\s*\{([^}]*)\}/.exec(recordsCss)?.[1] ?? "";
+    expect(rule).toMatch(/outline:\s*1px solid var\(--text-muted\)/);
+    expect(rule).not.toContain("var(--bg)");
   });
 });

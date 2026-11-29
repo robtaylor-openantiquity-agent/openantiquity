@@ -186,7 +186,7 @@ describe("the search box", () => {
     expect(useRecordSearch.getState().q).toBe("barrow");
   });
 
-  it("credits where the names come from, with each licence as a link", async () => {
+  it("credits where the names come from, with each licence's short name as a link", async () => {
     const { user, box } = await openSearch();
     await user.type(box, "ave");
     await screen.findByRole("option", { name: /West Kennet Avenue/ });
@@ -194,12 +194,12 @@ describe("the search box", () => {
     const lines = within(credits).getAllByRole("listitem");
     // Each source once, though two places come from the gazetteer.
     expect(lines).toHaveLength(2);
-    expect(lines[0]).toHaveTextContent(`${OS_NAMES_SOURCE.name} · ${OS_NAMES_SOURCE.licence}`);
-    expect(within(lines[0] as HTMLElement).getByRole("link", { name: OS_NAMES_SOURCE.licence })).toHaveAttribute(
+    expect(lines[0]).toHaveTextContent(`${OS_NAMES_SOURCE.name} · ${OS_NAMES_SOURCE.licence_label}`);
+    expect(within(lines[0] as HTMLElement).getByRole("link", { name: OS_NAMES_SOURCE.licence_label })).toHaveAttribute(
       "href",
       OS_NAMES_SOURCE.licence_url,
     );
-    expect(lines[1]).toHaveTextContent(`${NHLE_SOURCE.name} · ${NHLE_SOURCE.licence}`);
+    expect(lines[1]).toHaveTextContent(`${NHLE_SOURCE.name} · ${NHLE_SOURCE.licence_label}`);
   });
 
   it("goes straight there on Enter only for a sure match, and otherwise shows the list", async () => {

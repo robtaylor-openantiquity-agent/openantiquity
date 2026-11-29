@@ -140,7 +140,11 @@ function sentence(value: string): string {
   return value.replace(/\.\s*$/, "");
 }
 
-/** The credit and licence the server gives, and where each record leads, linking the publisher's home page where there is one. */
+/**
+ * The credit and licence the server gives, and where each record leads,
+ * linking the publisher's home page where there is one. A source that asks
+ * for its credit beside each record has it there instead (`recordCredit`).
+ */
 function LiveSourceCredit({ source }: { source: LiveSource }) {
   const home = safeHref(source.homepage);
   const publisher = home ? (
@@ -150,6 +154,11 @@ function LiveSourceCredit({ source }: { source: LiveSource }) {
   ) : (
     source.publisher
   );
+  if (source.creditPlacement === "record") {
+    return (
+      <p className="fc-live-source__credit">Each record shows its credit, and links to its page at {publisher}.</p>
+    );
+  }
   return (
     <p className="fc-live-source__credit">
       {sentence(source.credit)}.{source.licence ? ` ${sentence(source.licence)}.` : null}
@@ -159,6 +168,18 @@ function LiveSourceCredit({ source }: { source: LiveSource }) {
       {publisher}.
     </p>
   );
+}
+
+/**
+ * The credit and licence shown beside one record: the record's own, where
+ * the terms ask for them, and for a source credited beside each record the
+ * source's wherever the record has none.
+ */
+function recordCredit(source: LiveSource, record: { credit: string | null; licence: string | null }): string {
+  const own = source.creditPlacement === "record";
+  const credit = record.credit ?? (own ? source.credit : null);
+  const licence = record.licence ?? (own ? source.licence : null);
+  return [credit, licence].filter(Boolean).join(", ");
 }
 
 function LiveSourceRow({ source }: { source: LiveSource }) {
@@ -191,16 +212,13 @@ function LiveSourceRow({ source }: { source: LiveSource }) {
           {records.map((record) => {
             const href = safeHref(record.url);
             const isPicked = picked === pickedKey(source.key, record.id);
+            const credit = recordCredit(source, record);
             return (
               <li key={record.id} data-picked={isPicked} tabIndex={isPicked ? -1 : undefined}>
                 <span className="fc-record-swatch fc-record-swatch--live" aria-hidden="true" />
                 <span className="fc-live-source__name">
                   {record.name}
-                  {record.credit || record.licence ? (
-                    <span className="fc-live-source__record-credit">
-                      {[record.credit, record.licence].filter(Boolean).join(", ")}
-                    </span>
-                  ) : null}
+                  {credit ? <span className="fc-live-source__record-credit">{credit}</span> : null}
                 </span>
                 {href ? (
                   <a href={href} target="_blank" rel="noopener noreferrer external" className="fc-live-source__link">

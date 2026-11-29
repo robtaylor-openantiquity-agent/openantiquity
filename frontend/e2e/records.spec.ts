@@ -136,8 +136,11 @@ test.describe("a record's page", () => {
     const record = panel(page, AVENUE_RECORD.name);
     await expect(record.getByText("Scheduled monument", { exact: true })).toBeVisible();
     await expect(record.getByText(/Exact to within about 5 m/)).toBeAttached();
-    const licence = record.getByRole("link", { name: "OGL v3.0" });
+    // Beside the record, the licence's short name and the credit line, not the terms in full.
+    const licence = record.getByRole("link", { name: AVENUE_RECORD.source.licence_label });
     await expect(licence).toHaveAttribute("href", AVENUE_RECORD.source.licence_url ?? "");
+    await expect(record.getByText(AVENUE_RECORD.source.credit, { exact: true })).toBeAttached();
+    await expect(record.getByText(AVENUE_RECORD.source.attribution)).toHaveCount(0);
     const original = record.getByRole("link", { name: /See the original record/ });
     await expect(original).toHaveAttribute("target", "_blank");
     await expect(original).toHaveAttribute("rel", /noopener/);
@@ -252,7 +255,9 @@ test.describe("the record search", () => {
 });
 
 test.describe("open elsewhere", () => {
-  test("offers the links for a spot, each to open in a new tab, and says which are unchecked", async ({ page }) => {
+  test("offers the links for a spot, each to open in a new tab, and says in /meta's words how each was checked", async ({
+    page,
+  }) => {
     await openMap(page, `/${VIEW_HASH}`);
     if (isPhone(page)) {
       await page.getByRole("button", { name: "Open the middle of the map in other viewers" }).click();
@@ -270,8 +275,20 @@ test.describe("open elsewhere", () => {
       await expect(link).toHaveAttribute("rel", /noopener noreferrer/);
     }
     await expectOnlyWebLinks(elsewhere);
-    await expect(elsewhere.getByText("unchecked", { exact: true })).toHaveCount(2);
-    await expect(elsewhere.getByText(/haven't been able to check/)).toHaveCount(1);
+    // A link seen to open has no tag. The others carry the server's word for what was found, each explained once.
+    await expect(elsewhere.getByRole("link", { name: / Not checked / })).toHaveCount(1);
+    await expect(elsewhere.getByRole("link", { name: / Redirects / })).toHaveCount(1);
+    await expect(
+      elsewhere.getByRole("link", { name: /National Library of Scotland maps Great Britain \(opens/ }),
+    ).toHaveCount(1);
+    const notes = elsewhere.getByRole("list", { name: "What the tags mean" });
+    await expect(notes.getByRole("listitem")).toHaveText([
+      /^Redirects When it was last checked, the address sent the browser on/,
+      "Not checked Nobody has checked yet that it opens.",
+    ]);
+    // Each group says what its viewers show, and each link the area it covers, in the server's words.
+    await expect(elsewhere.getByText("Photographs of this place taken from the air.")).toBeVisible();
+    await expect(elsewhere.getByRole("link", { name: /^Britain from Above The United Kingdom/ })).toBeVisible();
   });
 });
 
@@ -298,9 +315,18 @@ test.describe("live sources", () => {
 
     await toggle.check();
     const list = live.getByRole("list", { name: `Records from ${WILTSHIRE_LIVE.name}` });
-    await expect(list.getByText("Stone hole 41, Avebury henge", { exact: true })).toBeVisible();
+    await expect(list.getByText(/^Stone hole 41, Avebury henge/)).toBeVisible();
     await expect(live.getByText(/4 records in view/)).toBeVisible();
-    await expect(live.getByText(new RegExp(`^${WILTSHIRE_LIVE.attribution.replace(/[()]/g, "\\$&")}`))).toBeVisible();
+    // The source asks for its credit beside each of its records, so each listed record carries it.
+    await expect(live.getByText("Each record shows its credit, and links to its page at")).toBeVisible();
+    const items = await list.getByRole("listitem").all();
+    for (const item of items) {
+      await expect(item).toContainText(`${WILTSHIRE_LIVE.credit}, No licence stated`);
+    }
+    // A credit that wraps makes its row taller, and the list scrolls, rather than a squeezed row spilling into the next.
+    for (const item of items) {
+      expect(await item.evaluate((row) => row.scrollHeight - row.clientHeight)).toBeLessThanOrEqual(1);
+    }
     // The catalogue's notes on the licence aren't shown, and a source credited per record isn't offered.
     await expect(live.getByText(/Website' folder/)).toHaveCount(0);
     await expect(live.getByRole("switch", { name: ADS_LIVE.name })).toHaveCount(0);

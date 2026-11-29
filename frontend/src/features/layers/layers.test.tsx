@@ -76,8 +76,8 @@ describe("the layer panel", () => {
     // Each tiled view's preview is one of its own tiles, from the address /meta gives.
     const composite = metaFixture.layers.views.find((view) => view.id === "composite") as RasterView;
     const previews = terrain.querySelectorAll<HTMLImageElement>(".fc-view-preview img");
-    // Every tiled terrain view, openness among them.
-    expect(previews.length).toBe(6);
+    // Every tiled terrain view, openness and the two other publishers' hillshades among them.
+    expect(previews.length).toBe(8);
     expect(within(terrain).getByRole("radio", { name: "Openness" })).toHaveAccessibleDescription(/How much sky/);
     const first = new URL(previews[0]?.src ?? "");
     expect(first.origin + first.pathname).toBe(new URL(composite.tiles[0] ?? "").origin + first.pathname);

@@ -135,7 +135,8 @@ describe("views", () => {
   it("toggles a comparison against a view from another group", () => {
     store().setSwipe(0.9);
     store().toggleCompare();
-    expect(store().compareView).toBe("osm_standard");
+    // The first view of another group in the catalogue's order: the satellite picture.
+    expect(store().compareView).toBe("eox_sentinel_2016");
     expect(store().swipe).toBe(0.5);
     store().toggleCompare();
     expect(store().compareView).toBeNull();
@@ -330,7 +331,7 @@ describe("camera", () => {
 
 describe("helpers", () => {
   it("picks a comparison view, preferring another group", () => {
-    expect(pickCompareView(metaFixture, "composite")).toBe("osm_standard");
+    expect(pickCompareView(metaFixture, "composite")).toBe("eox_sentinel_2016");
     expect(pickCompareView(metaFixture, "osm_standard")).toBe("composite");
     const lidarOnly: Meta = {
       ...metaFixture,

@@ -115,14 +115,17 @@ describe("a record's page", () => {
     expect(within(panel).getByText(/Late Neolithic/)).toBeInTheDocument();
     expect(within(panel).getByText(/Exact to within about 5 m/)).toBeInTheDocument();
     expect(within(panel).getByText(AVENUE_RECORD.source.name)).toBeInTheDocument();
-    const licence = within(panel).getByRole("link", { name: "OGL v3.0" });
+    // Beside the record, the licence's short name and the credit line, not the terms in full.
+    const licence = within(panel).getByRole("link", { name: AVENUE_RECORD.source.licence_label });
     expect(licence).toHaveAttribute("href", AVENUE_RECORD.source.licence_url);
     expect(licence).toHaveAttribute("rel", expect.stringContaining("noopener"));
     const original = within(panel).getByRole("link", { name: /See the original record/ });
     expect(original).toHaveAttribute("href", AVENUE_RECORD.url);
     expect(original).toHaveAttribute("target", "_blank");
     expect(original.getAttribute("rel")?.split(" ")).toEqual(expect.arrayContaining(["noopener", "noreferrer"]));
-    expect(within(panel).getByText(AVENUE_RECORD.source.attribution)).toBeInTheDocument();
+    expect(within(panel).getByText(AVENUE_RECORD.source.credit)).toBeInTheDocument();
+    expect(within(panel).queryByText(AVENUE_RECORD.source.attribution)).toBeNull();
+    expect(within(panel).queryByText(AVENUE_RECORD.source.licence)).toBeNull();
     await waitFor(() => expect(selection(map)?.features.map((f) => f.geometry.type)).toEqual(["LineString", "Point"]));
   });
 
@@ -210,7 +213,8 @@ describe("a record's page", () => {
     }
     expect(within(panel).getByText("The source doesn't give a page for this record.")).toBeInTheDocument();
     // The licence's javascript: address is dropped, and its name kept as words.
-    expect(within(panel).getByText(/Licence <img src=x onerror=alert\(1\)>/)).toBeInTheDocument();
+    expect(within(panel).getByText(/<b>OGL<\/b>/)).toBeInTheDocument();
+    expect(within(panel).getByText(/Hostile credit/)).toBeInTheDocument();
     expect(alerts).not.toHaveBeenCalled();
   });
 
@@ -512,12 +516,18 @@ describe("records on the map", () => {
     expect(link).toHaveAttribute("target", "_blank");
     expect(link.getAttribute("rel")?.split(" ")).toEqual(expect.arrayContaining(["noopener", "noreferrer"]));
     expect(api.callsTo("GET /context/links")[0]?.url.searchParams.get("lon")).toBe("-1.85421");
-    // Links nobody has checked carry a tag, explained once. A link that isn't a web address isn't shown at all.
-    expect(within(panel).getAllByText("unchecked", { exact: true })).toHaveLength(2);
-    expect(within(panel).getAllByText(/haven't been able to check/)).toHaveLength(1);
+    // A link that wasn't seen to open carries a tag in /meta's words, each explained once. A checked one has none.
+    // A link that isn't a web address isn't shown at all.
+    expect(within(panel).getAllByRole("link", { name: / Not checked / })).toHaveLength(1);
+    expect(within(panel).getAllByRole("link", { name: / Redirects / })).toHaveLength(1);
+    expect(within(panel).queryByText("Checked", { exact: true })).toBeNull();
     expect(
-      within(panel).getByRole("link", { name: /^Historic England Aerial Photo Explorer England unchecked/ }),
+      within(panel).getByRole("link", { name: /^Historic England Aerial Photo Explorer England Not checked/ }),
     ).toBeVisible();
+    expect(within(panel).getByRole("link", { name: /^Britain from Above The United Kingdom Redirects/ })).toBeVisible();
+    const notes = within(panel).getByRole("list", { name: "What the tags mean" });
+    expect(notes).toHaveTextContent("Not checked Nobody has checked yet that it opens.");
+    expect(notes).toHaveTextContent("Redirects When it was last checked, the address sent the browser on to a new one");
     expect(within(panel).queryByText(/at a point/)).toBeNull();
     expect(within(panel).queryByText(/A link that isn't one/)).toBeNull();
     // Grouped by what each viewer shows, each naming the area it covers.
@@ -527,15 +537,32 @@ describe("records on the map", () => {
 });
 
 describe("open elsewhere", () => {
-  it("says once that no link could be checked, with no tag on each", async () => {
+  it("tags every link nobody checked, and says once what that means", async () => {
     api.on("GET /context/links", () =>
       json({ ...CONTEXT_LINKS, items: CONTEXT_LINKS.items.map((link) => ({ ...link, verified: "not_tested" })) }),
     );
     renderShell("/elsewhere?lon=-1.8542&lat=51.4286");
     const panel = await screen.findByRole("complementary", { name: "Open elsewhere" });
     await within(panel).findByRole("link", { name: /National Library of Scotland maps/ });
-    expect(within(panel).queryByText("unchecked", { exact: true })).toBeNull();
-    expect(within(panel).getByText(/haven't been able to check these links/)).toBeInTheDocument();
+    expect(within(panel).getAllByRole("link", { name: / Not checked / })).toHaveLength(3);
+    expect(within(panel).getByRole("list", { name: "What the tags mean" })).toHaveTextContent(
+      /^Not checked Nobody has checked yet that it opens\.$/,
+    );
+  });
+
+  it("shows a link whose check /meta has no words for with no tag, under a heading of its own kind", async () => {
+    const [first] = CONTEXT_LINKS.items;
+    if (!first) throw new Error("the fixture has links");
+    api.on("GET /context/links", () =>
+      json({ ...CONTEXT_LINKS, items: [{ ...first, verified: "tried_twice", shows: "radio_archives" }] }),
+    );
+    renderShell("/elsewhere?lon=-1.8542&lat=51.4286");
+    const panel = await screen.findByRole("complementary", { name: "Open elsewhere" });
+    expect(await within(panel).findByRole("heading", { name: "radio_archives" })).toBeInTheDocument();
+    expect(
+      within(panel).getByRole("link", { name: /^Historic England Aerial Photo Explorer England \(opens/ }),
+    ).toBeVisible();
+    expect(within(panel).queryByRole("list", { name: "What the tags mean" })).toBeNull();
   });
 });
 
@@ -547,10 +574,10 @@ describe("the record search panel", () => {
     const panel = await screen.findByRole("complementary", { name: "Search the records" });
     const first = await within(panel).findByRole("link", { name: AVENUE_RECORD.name });
     expect(first).toHaveAttribute("href", `/r/${AVENUE_RECORD.id}`);
-    // Each result names its source, with the licence as a link to its terms.
+    // Each result names its source, with the licence's short name as a link to its terms.
     const findCard = within(panel).getByRole("link", { name: FIND_RECORD.name }).closest("li") as HTMLElement;
-    expect(findCard).toHaveTextContent(`From ${FIND_RECORD.source.name} · ${FIND_RECORD.source.licence}`);
-    expect(within(findCard).getByRole("link", { name: FIND_RECORD.source.licence })).toHaveAttribute(
+    expect(findCard).toHaveTextContent(`From ${FIND_RECORD.source.name} · ${FIND_RECORD.source.licence_label}`);
+    expect(within(findCard).getByRole("link", { name: FIND_RECORD.source.licence_label })).toHaveAttribute(
       "href",
       FIND_RECORD.source.licence_url,
     );
@@ -698,17 +725,44 @@ describe("live sources", () => {
     expect(screen.getAllByText(new RegExp(WILTSHIRE_LIVE.attribution.replace(/[()]/g, "\\$&"))).length).toBeGreaterThan(
       0,
     );
-    const credit = screen.getByText(/Each record links to its page at/);
-    expect(credit).toHaveTextContent(
-      `${WILTSHIRE_LIVE.credit}. No licence stated. Each record links to its page at Wiltshire Council.`,
-    );
+    // The source asks for its credit beside each record, so each listed record carries it.
+    const credit = screen.getByText(/Each record shows its credit/);
+    expect(credit).toHaveTextContent("Each record shows its credit, and links to its page at Wiltshire Council.");
     expect(within(credit).getByRole("link", { name: "Wiltshire Council" })).toHaveAttribute(
       "href",
       WILTSHIRE_LIVE.homepage,
     );
+    for (const item of within(list).getAllByRole("listitem")) {
+      expect(item).toHaveTextContent(`${WILTSHIRE_LIVE.credit}, No licence stated`);
+    }
     expect(screen.queryByText(new RegExp(WILTSHIRE_LIVE.licence.slice(0, 20)))).toBeNull();
     // Nothing the source sent went to our server.
     for (const call of api.calls) expect(JSON.stringify([call.url.href, call.body])).not.toContain("MWI");
+  });
+
+  it("credits a source once, and not beside each record, when it asks for its credit on the layer", async () => {
+    api.on("GET /context/live-sources", () => json({ items: [{ ...WILTSHIRE_LIVE, credit_placement: "layer" }] }));
+    outside.set("maps.wiltshire.gov.uk", () => json(WILTSHIRE_RECORDED_ANSWER));
+    const { user } = await openLive();
+    await user.click(await screen.findByRole("switch", { name: WILTSHIRE_LIVE.name }));
+    const list = await screen.findByRole("list", { name: `Records from ${WILTSHIRE_LIVE.name}` });
+    expect(screen.getByText(/Each record links to its page at/)).toHaveTextContent(
+      `${WILTSHIRE_LIVE.credit}. No licence stated. Each record links to its page at Wiltshire Council.`,
+    );
+    for (const item of within(list).getAllByRole("listitem")) {
+      expect(item).not.toHaveTextContent(String(WILTSHIRE_LIVE.credit));
+    }
+  });
+
+  it("credits each record as the source asks when it names no placement, as an older server may", async () => {
+    api.on("GET /context/live-sources", () => json({ items: [{ ...WILTSHIRE_LIVE, credit_placement: null }] }));
+    outside.set("maps.wiltshire.gov.uk", () => json(WILTSHIRE_RECORDED_ANSWER));
+    const { user } = await openLive();
+    await user.click(await screen.findByRole("switch", { name: WILTSHIRE_LIVE.name }));
+    const list = await screen.findByRole("list", { name: `Records from ${WILTSHIRE_LIVE.name}` });
+    for (const item of within(list).getAllByRole("listitem")) {
+      expect(item).toHaveTextContent(`${WILTSHIRE_LIVE.credit}, No licence stated`);
+    }
   });
 
   it("turns off quietly, and stays off, when a source refuses this browser or fails", async () => {

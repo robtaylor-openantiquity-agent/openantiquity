@@ -26,6 +26,12 @@ export interface LiveSource extends LiveReading {
   credit: string;
   /** The licence to show with the credit, as the server gives it. */
   licence: string | null;
+  /**
+   * Where the credit must be shown: `layer`, once for the source wherever its
+   * records are listed, or `record`, beside each record. The server takes it
+   * as `record` where the research didn't say, and so does this.
+   */
+  creditPlacement: "layer" | "record";
   /** The publisher's home page, where the catalogue names one. */
   homepage: string | null;
   coverage: string;
@@ -102,6 +108,7 @@ export function liveSourceFrom(item: LiveSourceOut): LiveSource | null {
     publisher: item.publisher,
     credit: item.credit,
     licence: item.licence_label,
+    creditPlacement: item.credit_placement ?? "record",
     homepage: item.homepage,
     coverage: item.coverage,
     query,

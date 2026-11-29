@@ -6,10 +6,14 @@ import { DEM_SOURCE, DEM_TERRAIN_SOURCE, overlaySourceId, viewSourceId } from ".
 import { applyTileChanges, changedTiles, tileAddresses } from "./tileRefresh.js";
 
 /** The fixture with every terrain address given a new version token. */
+/** The terrain views OpenAntiquity draws itself, whose tokens change with the data. Other publishers' hillshades keep theirs. */
+const OWN_TERRAIN = ["composite", "local_relief", "sky_view", "multi_shade", "slope", "openness"];
+
 function withNewToken(meta: Meta, token: string): Meta {
   const next = structuredClone(meta);
   for (const view of next.layers.views) {
-    if (view.type === "raster" && view.group === "lidar") view.tiles = view.tiles.map((url) => `${url}&v=${token}`);
+    if (view.type === "raster" && OWN_TERRAIN.includes(view.id))
+      view.tiles = view.tiles.map((url) => `${url}&v=${token}`);
   }
   next.layers.dem.tiles = next.layers.dem.tiles.map((url) => `${url}?v=${token}`);
   return next;
@@ -47,13 +51,10 @@ describe("changedTiles", () => {
   it("finds every terrain source whose token changed, and leaves the rest", () => {
     const changes = changedTiles(metaFixture, withNewToken(metaFixture, "new"));
     expect([...changes.keys()].sort()).toEqual(
-      [
-        DEM_SOURCE,
-        DEM_TERRAIN_SOURCE,
-        ...["composite", "local_relief", "sky_view", "multi_shade", "slope", "openness"].map(viewSourceId),
-      ].sort(),
+      [DEM_SOURCE, DEM_TERRAIN_SOURCE, ...OWN_TERRAIN.map(viewSourceId)].sort(),
     );
     expect(changes.has(viewSourceId("osm_standard"))).toBe(false);
+    expect(changes.has(viewSourceId("ea_hillshade"))).toBe(false);
     expect(changes.get(DEM_SOURCE)?.[0]).toMatch(/\?v=new$/);
   });
 

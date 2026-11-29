@@ -32,7 +32,9 @@ describe("the guide's catalogue", () => {
     expect(listed.map(({ view }) => view.id)).toEqual(
       metaFixture.layers.views.filter((view) => view.group === "lidar").map((view) => view.id),
     );
-    expect(listed.every(({ note }) => note !== undefined)).toBe(true);
+    // The guide has a note for each view OpenAntiquity draws. Other publishers' hillshades have none yet.
+    const unnoted = listed.filter(({ note }) => note === undefined).map(({ view }) => view.id);
+    expect(unnoted).toEqual(["ea_hillshade", "nls_hillshade"]);
   });
 
   it("leaves out a view /meta doesn't list, and shows one it doesn't know with no note", () => {

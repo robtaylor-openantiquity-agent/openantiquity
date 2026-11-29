@@ -3,6 +3,8 @@ import { Crosshair, ExternalLink, Globe, Unplug } from "lucide-react";
 import { type ReactNode, useEffect } from "react";
 import { useLocation, useNavigate, useSearchParams } from "react-router";
 import { isTransient } from "../../api/client.js";
+import type { LinkVerifiedTerm, Vocab } from "../../api/meta.js";
+import { useMeta } from "../../api/useMeta.js";
 import { safeHref } from "../../map/attribution.js";
 import { coordinateText } from "../../map/StatusBar.js";
 import { useMapStore } from "../../map/store.js";
@@ -12,75 +14,62 @@ import { Skeleton } from "../../ui/Skeleton.js";
 import { useDebounced } from "../../ui/useDebounced.js";
 import { useDocumentTitle } from "../placeholders.js";
 import { PanelFrame } from "../shell/PanelFrame.js";
-import { type ContextLink, fetchContextLinks, type LinkShows, recordKeys } from "./api.js";
+import { type ContextLink, fetchContextLinks, recordKeys } from "./api.js";
 import { ELSEWHERE_PATH, elsewherePath } from "./paths.js";
 import { useRecordSelection } from "./shape.js";
 import "./records.css";
 
-/**
- * Names for the areas the link catalogue's viewers cover, most local first.
- * A coverage it gains later is shown under its own name until it has one here.
- */
-const COVERAGE_LABELS: Readonly<Record<string, string>> = {
-  england: "England",
-  scotland: "Scotland",
-  wales: "Wales",
-  northern_ireland: "Northern Ireland",
-  gb: "Great Britain",
-  uk: "The whole UK",
-  wider: "Anywhere",
-};
-const COVERAGE_ORDER = Object.keys(COVERAGE_LABELS);
-
-/** Headings for what a viewer shows (`ContextLink.shows`), in the order the panel lists them. */
-const SHOWS_LABELS: Readonly<Record<LinkShows, string>> = {
-  lidar: "LIDAR",
-  historic_maps: "Old maps",
-  aerial_photographs: "Aerial photographs",
-  photographs: "Photographs",
-  records: "Heritage records",
-  other: "Other viewers",
-};
-const SHOWS_ORDER = Object.keys(SHOWS_LABELS);
-
-export function coverageLabel(coverage: string): string {
-  return COVERAGE_LABELS[coverage] ?? coverage;
+/** A term's place in `/meta`'s list, which is the order to show it in. One the list lacks goes last. */
+function rankIn(terms: readonly { id: string }[], id: string): number {
+  const index = terms.findIndex((term) => term.id === id);
+  return index === -1 ? terms.length : index;
 }
 
-function rankIn(order: readonly string[], value: string): number {
-  const index = order.indexOf(value);
-  return index === -1 ? order.length : index;
+/** The area a viewer covers in `/meta`'s words, or the code as it is for an area it doesn't name yet. */
+export function coverageLabel(vocab: Pick<Vocab, "link_coverages">, coverage: string): string {
+  return vocab.link_coverages.find((term) => term.id === coverage)?.label ?? coverage;
 }
 
 /** How long the map must hold still before the links for its middle are asked for. */
 const LINKS_SETTLE_MS = 500;
 
-/** True for a link the catalogue says was checked to open at the right place. */
-function isChecked(link: Pick<ContextLink, "verified">): boolean {
+/** True for a link the research saw open at the right place, which needs no tag. */
+function opened(link: Pick<ContextLink, "verified">): boolean {
   return link.verified === "yes";
 }
 
-/** One sentence about the links nobody could check, or nothing when every one was checked. */
-function uncheckedNote(unchecked: number, total: number): string {
-  if (unchecked === 0) return "";
-  if (unchecked === total)
-    return " We haven't been able to check these links, so a few may not open at the exact spot.";
-  return " We haven't been able to check the ones marked “unchecked”, so they may not open at the exact spot.";
+/** The words for what the research found when it opened a link, or none for one `/meta` doesn't name. */
+function verifiedTerm(vocab: Pick<Vocab, "link_verified">, link: Pick<ContextLink, "verified">) {
+  return opened(link) ? undefined : vocab.link_verified.find((term) => term.id === link.verified);
+}
+
+/**
+ * What each tag on the links means: one entry for each finding of the
+ * research among them other than that the link opened, in `/meta`'s order.
+ */
+export function verifiedNotes(links: readonly ContextLink[], vocab: Pick<Vocab, "link_verified">): LinkVerifiedTerm[] {
+  return vocab.link_verified.filter((term) => links.some((link) => !opened(link) && link.verified === term.id));
 }
 
 export interface LinkGroup {
-  shows: LinkShows;
+  shows: string;
   label: string;
+  /** What the viewers in the group show, in `/meta`'s words, or null for a kind it doesn't name. */
+  description: string | null;
   links: ContextLink[];
 }
 
 /**
  * The links grouped by what each viewer shows, such as old maps or aerial
- * photographs, and within a group the most local viewer first. Links that
- * aren't web addresses are dropped.
+ * photographs, in `/meta`'s order and words, and within a group the most
+ * local viewer first. A kind or an area `/meta` doesn't name yet goes last,
+ * under its code. Links that aren't web addresses are dropped.
  */
-export function groupLinks(links: readonly ContextLink[]): LinkGroup[] {
-  const groups = new Map<LinkShows, ContextLink[]>();
+export function groupLinks(
+  links: readonly ContextLink[],
+  vocab: Pick<Vocab, "link_shows" | "link_coverages">,
+): LinkGroup[] {
+  const groups = new Map<string, ContextLink[]>();
   for (const link of links) {
     if (!safeHref(link.url)) continue;
     const list = groups.get(link.shows) ?? [];
@@ -88,12 +77,18 @@ export function groupLinks(links: readonly ContextLink[]): LinkGroup[] {
     groups.set(link.shows, list);
   }
   return [...groups.entries()]
-    .sort(([a], [b]) => rankIn(SHOWS_ORDER, a) - rankIn(SHOWS_ORDER, b))
-    .map(([shows, list]) => ({
-      shows,
-      label: SHOWS_LABELS[shows] ?? shows,
-      links: [...list].sort((a, b) => rankIn(COVERAGE_ORDER, a.coverage) - rankIn(COVERAGE_ORDER, b.coverage)),
-    }));
+    .sort(([a], [b]) => rankIn(vocab.link_shows, a) - rankIn(vocab.link_shows, b))
+    .map(([shows, list]) => {
+      const term = vocab.link_shows.find((known) => known.id === shows);
+      return {
+        shows,
+        label: term?.label ?? shows,
+        description: term?.description ?? null,
+        links: [...list].sort(
+          (a, b) => rankIn(vocab.link_coverages, a.coverage) - rankIn(vocab.link_coverages, b.coverage),
+        ),
+      };
+    });
 }
 
 function readPoint(params: URLSearchParams): { lon: number; lat: number } | null {
@@ -104,16 +99,17 @@ function readPoint(params: URLSearchParams): { lon: number; lat: number } | null
   return { lon: Number(lon.toFixed(5)), lat: Number(lat.toFixed(5)) };
 }
 
-function LinkItem({ link, tagged }: { link: ContextLink; tagged: boolean }) {
+function LinkItem({ link, vocab }: { link: ContextLink; vocab: Vocab }) {
   const href = safeHref(link.url);
   if (!href) return null;
+  const tag = verifiedTerm(vocab, link);
   return (
     <li className="fc-elsewhere__link">
       <a href={href} target="_blank" rel="noopener noreferrer external">
         <ExternalLink size={16} aria-hidden />
         <span className="fc-elsewhere__name">{link.title}</span>
-        <span className="fc-elsewhere__coverage">{coverageLabel(link.coverage)}</span>
-        {tagged && !isChecked(link) ? <span className="fc-elsewhere__tag">unchecked</span> : null}
+        <span className="fc-elsewhere__coverage">{coverageLabel(vocab, link.coverage)}</span>
+        {tag ? <span className="fc-elsewhere__tag">{tag.label}</span> : null}
         <span className="fc-visually-hidden"> (opens in a new tab)</span>
       </a>
     </li>
@@ -130,6 +126,7 @@ export function OpenElsewherePanel() {
   const { pathname } = useLocation();
   const navigate = useNavigate();
   const camera = useMapStore((state) => state.camera);
+  const vocab = useMeta().data?.vocab;
   useDocumentTitle("Open elsewhere");
 
   const given = readPoint(params);
@@ -158,11 +155,13 @@ export function OpenElsewherePanel() {
     return () => useRecordSelection.getState().setShape(null);
   }, [ringed]);
 
-  const groups = query.data ? groupLinks(query.data.items) : [];
-  const shownLinks = groups.flatMap((group) => group.links);
-  const unchecked = shownLinks.filter((link) => !isChecked(link)).length;
-  // Tags pick out the unchecked links among checked ones. When none was checked, one sentence says so.
-  const tagged = unchecked > 0 && unchecked < shownLinks.length;
+  const groups = query.data && vocab ? groupLinks(query.data.items, vocab) : [];
+  const notes = vocab
+    ? verifiedNotes(
+        groups.flatMap((group) => group.links),
+        vocab,
+      )
+    : [];
   let body: ReactNode;
   if (query.isError) {
     body = (
@@ -179,7 +178,7 @@ export function OpenElsewherePanel() {
         <p>{query.error.message}</p>
       </EmptyState>
     );
-  } else if (!query.data) {
+  } else if (!query.data || !vocab) {
     body = (
       <div role="status">
         <span className="fc-visually-hidden">Loading the links</span>
@@ -198,9 +197,10 @@ export function OpenElsewherePanel() {
         <h3 className="fc-record__heading" id={`elsewhere-${group.shows}`}>
           {group.label}
         </h3>
+        {group.description ? <p className="fc-field__hint">{group.description}</p> : null}
         <ul className="fc-elsewhere__links">
           {group.links.map((link) => (
-            <LinkItem key={link.key} link={link} tagged={tagged} />
+            <LinkItem key={link.key} link={link} vocab={vocab} />
           ))}
         </ul>
       </section>
@@ -226,11 +226,17 @@ export function OpenElsewherePanel() {
             <p className="fc-field__hint">Right-click the map to choose another spot.</p>
           )}
         </div>
-        <p className="fc-field__hint">
-          Each opens in a new tab, on the publisher's own site.
-          {uncheckedNote(unchecked, shownLinks.length)}
-        </p>
+        <p className="fc-field__hint">Each opens in a new tab, on the publisher's own site.</p>
         {body}
+        {notes.length > 0 ? (
+          <ul className="fc-elsewhere__notes" aria-label="What the tags mean">
+            {notes.map((note) => (
+              <li key={note.id}>
+                <span className="fc-elsewhere__tag">{note.label}</span> {note.description}
+              </li>
+            ))}
+          </ul>
+        ) : null}
       </div>
     </PanelFrame>
   );

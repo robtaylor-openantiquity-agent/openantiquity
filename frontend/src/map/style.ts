@@ -599,7 +599,8 @@ export function applyMapState(
  * are showing. The records overlay has no attribution of its own in the
  * catalogue. Its credits are the `sources` list in /meta: those named in
  * `recordSources`, the keys of the sources drawn on screen, or all of them
- * while that is not known.
+ * while that is not known. A source is credited by its short `credit`; its
+ * terms in full are for the about page.
  */
 export function visibleAttributions(
   meta: Meta,
@@ -619,7 +620,7 @@ export function visibleAttributions(
     add(overlay.attribution);
     if (overlay.type === "records") {
       for (const source of meta.sources) {
-        if (recordSources === null || recordSources.includes(source.key)) add(source.attribution);
+        if (recordSources === null || recordSources.includes(source.key)) add(source.credit);
       }
     }
   }

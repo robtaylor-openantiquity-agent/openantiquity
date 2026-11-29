@@ -12,6 +12,8 @@ function source(overrides: Partial<SourceSummary>): SourceSummary {
     licence: "Open Government Licence v3.0",
     licence_url: "https://www.nationalarchives.gov.uk/doc/open-government-licence/version/3/",
     attribution: "© Historic England 2026",
+    licence_label: "OGL v3",
+    credit: "© Historic England 2026",
     homepage: "https://historicengland.org.uk/",
     category: "designation",
     access: "bulk",
@@ -54,10 +56,13 @@ describe("creditGroups", () => {
   it("credits layers that share an attribution once, naming them all", () => {
     const layers = creditGroups(META, [])[0];
     const lidar = layers?.credits.find((credit) => credit.attribution?.includes("Environment Agency"));
-    expect(lidar?.name).toBe("Composite, Local relief, Sky-view, Multi-direction shade, Slope, Openness");
-    // Every attribution the map shows is in the list once.
-    const attributions = layers?.credits.map((credit) => credit.attribution) ?? [];
-    expect(new Set(attributions).size).toBe(attributions.length);
+    expect(lidar?.name).toBe(
+      "Composite, Local relief, Sky-view, Multi-direction shade, Slope, Openness, Environment Agency hillshade",
+    );
+    // Every attribution the map shows is in the list once for each licence it comes under, as the two
+    // geology maps share a credit under different terms.
+    const terms = layers?.credits.map((credit) => `${credit.attribution}|${credit.licence}`) ?? [];
+    expect(new Set(terms).size).toBe(terms.length);
   });
 
   it("names two layers apart when they share a name but are credited differently", () => {
@@ -79,7 +84,7 @@ describe("creditGroups", () => {
     const credited = layers?.credits.filter((credit) => credit.attribution === ea) ?? [];
     expect(credited.map((credit) => [credit.name, credit.licence, credit.licenceUrl])).toEqual([
       [
-        "Composite, Local relief, Sky-view, Multi-direction shade, Openness",
+        "Composite, Local relief, Sky-view, Multi-direction shade, Openness, Environment Agency hillshade",
         "OGL v3.0",
         "https://www.nationalarchives.gov.uk/doc/ogl/",
       ],

@@ -16,6 +16,13 @@ describe("parseMeta", () => {
     expect(parseMeta(structuredClone(metaFixture))).toEqual(metaFixture);
   });
 
+  it("accepts an overview whose build can't be read, which the server sends as null", () => {
+    const meta = broken((m) => {
+      m.terrain.overview.built = null;
+    });
+    expect(() => parseMeta(meta)).not.toThrow();
+  });
+
   it("accepts the example from the architecture document", () => {
     const meta = broken((m) => {
       m.layers.views = [
@@ -126,6 +133,30 @@ describe("parseMeta", () => {
       "a line length limit given as text",
       (m: Breakable) => (m.shapes.line_max_length_m = "600000"),
       '"shapes" needs every limit',
+    ],
+    ["no terrain facts", (m: Breakable) => delete m.terrain, '"terrain" needs the zoom of the one-metre data'],
+    [
+      "a fine zoom given as text",
+      (m: Breakable) => (m.terrain.fine_minzoom = "13"),
+      '"terrain" needs the zoom of the one-metre data',
+    ],
+    [
+      "no word on the overview",
+      (m: Breakable) => delete m.terrain.overview,
+      '"terrain.overview" needs whether it is built',
+    ],
+    [
+      "an overview built flag given as text",
+      (m: Breakable) => (m.terrain.overview.built = "yes"),
+      '"terrain.overview" needs whether it is built',
+    ],
+    ["no link kinds", (m: Breakable) => delete m.vocab.link_shows, '"vocab.link_shows" is not a list'],
+    ["no link coverages", (m: Breakable) => delete m.vocab.link_coverages, '"vocab.link_coverages" is not a list'],
+    ["no link checks", (m: Breakable) => delete m.vocab.link_verified, '"vocab.link_verified" is not a list'],
+    [
+      "a link coverage with no label",
+      (m: Breakable) => delete m.vocab.link_coverages[0].label,
+      'each of "vocab.link_coverages" needs an id and a label',
     ],
   ])("rejects %s", (_name, change, message) => {
     const value = _name === "not an object" ? null : broken(change as (meta: Breakable) => void);

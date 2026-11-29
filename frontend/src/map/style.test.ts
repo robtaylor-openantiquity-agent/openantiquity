@@ -708,8 +708,10 @@ describe("visibleAttributions", () => {
     const state = stateFor(metaFixture);
     const osmOverlayAttribution = metaFixture.layers.overlays.find((overlay) => overlay.id === "osm")?.attribution;
     expect(osmOverlayAttribution).toContain("OpenMapTiles");
-    const recordsCredit = metaFixture.sources[0]?.attribution;
+    // A record source is credited by its short credit line, not its terms in full.
+    const recordsCredit = metaFixture.sources[0]?.credit;
     expect(recordsCredit).toContain("Historic England");
+    expect(recordsCredit).not.toBe(metaFixture.sources[0]?.attribution);
     const flat = visibleAttributions(metaFixture, state, ["composite", null]);
     expect(flat).toEqual([
       "© Environment Agency copyright and/or database right 2022. All rights reserved.",
@@ -745,7 +747,8 @@ describe("visibleAttributions", () => {
         {
           ...(metaFixture.sources[0] as Meta["sources"][number]),
           key: "pas",
-          attribution: "© Portable Antiquities Scheme",
+          attribution: "© Portable Antiquities Scheme. Research note: credit the finder where the record names one.",
+          credit: "© Portable Antiquities Scheme",
         },
         // Two sources from one publisher are credited once.
         { ...(metaFixture.sources[0] as Meta["sources"][number]), key: "nhle-listed" },
@@ -755,6 +758,7 @@ describe("visibleAttributions", () => {
     const shown = visibleAttributions(meta, state, ["composite"]);
     expect(shown.filter((line) => line.includes("Historic England"))).toHaveLength(1);
     expect(shown).toContain("© Portable Antiquities Scheme");
+    expect(shown.some((line) => line.includes("Research note"))).toBe(false);
 
     const hidden = visibleAttributions(
       meta,

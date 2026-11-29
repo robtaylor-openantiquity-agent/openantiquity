@@ -14,6 +14,9 @@ import type { Meta, NextStepRule, RasterView, Vocab } from "../../api/meta.js";
  *   service is slow at times and now and then leaves a tile unanswered.
  * - The elevation source is the Terrarium tile set on AWS Open Data.
  * - The map view is the OpenStreetMap standard layer.
+ * - The layers other publishers serve (two hillshades, a satellite picture
+ *   and two geology maps) are as the backend's catalogue sends them, word
+ *   for word, as read from `GET /meta` on 28 November 2026.
  * - The overlay is OpenFreeMap's OpenMapTiles build.
  *
  * Records tiles and the findings endpoint keep their contract paths, which
@@ -589,6 +592,86 @@ const vocab: Vocab = {
       needs_verification: true,
     },
   ],
+  link_shows: [
+    {
+      id: "records",
+      label: "Heritage records",
+      description: "What a register or database of known sites holds here.",
+    },
+    {
+      id: "historic_maps",
+      label: "Old maps",
+      description: "Maps of this place from the last two hundred years.",
+    },
+    {
+      id: "aerial_photographs",
+      label: "Aerial photographs",
+      description: "Photographs of this place taken from the air.",
+    },
+    {
+      id: "lidar",
+      label: "LIDAR",
+      description: "The shape of the ground here, from laser survey, in another viewer.",
+    },
+    {
+      id: "photographs",
+      label: "Photographs",
+      description: "Photographs people have taken here on the ground.",
+    },
+    {
+      id: "other",
+      label: "Other",
+      description: "Something else about this place, such as a report or a place-name.",
+    },
+  ],
+  link_coverages: [
+    {
+      id: "england",
+      label: "England",
+    },
+    {
+      id: "scotland",
+      label: "Scotland",
+    },
+    {
+      id: "wales",
+      label: "Wales",
+    },
+    {
+      id: "northern_ireland",
+      label: "Northern Ireland",
+    },
+    {
+      id: "gb",
+      label: "Great Britain",
+    },
+    {
+      id: "uk",
+      label: "The United Kingdom",
+    },
+    {
+      id: "wider",
+      label: "Beyond the UK too",
+    },
+  ],
+  link_verified: [
+    {
+      id: "yes",
+      label: "Checked",
+      description: "When it was last checked, the page opened.",
+    },
+    {
+      id: "redirect_only",
+      label: "Redirects",
+      description:
+        "When it was last checked, the address sent the browser on to a new one, but the page it reached wasn't seen.",
+    },
+    {
+      id: "not_tested",
+      label: "Not checked",
+      description: "Nobody has checked yet that it opens.",
+    },
+  ],
   report_reasons: [
     {
       id: "location_risk",
@@ -694,6 +777,62 @@ export const metaFixture: Meta = {
         ...OGL,
       },
       {
+        id: "ea_hillshade",
+        title: "Environment Agency hillshade",
+        description: "The publisher's own grey hillshade, lit from one side. For comparing with the views above.",
+        group: "lidar",
+        type: "raster",
+        tiles: [
+          "https://environment.data.gov.uk/spatialdata/lidar-composite-digital-terrain-model-dtm-1m/wmts?service=WMTS&version=1.0.0&request=GetTile&layer=Lidar_Composite_Hillshade_DTM_1m&style=hillshade&tilematrixset=WebMercatorQuad&format=image/png&tilematrix={z}&tilerow={y}&tilecol={x}",
+        ],
+        tile_size: 256,
+        minzoom: 6,
+        maxzoom: 19,
+        attribution: "© Environment Agency copyright and/or database right 2022. All rights reserved.",
+        licence: "Open Government Licence v3.0",
+        licence_url: "https://www.nationalarchives.gov.uk/doc/open-government-licence/version/3/",
+        reuse: "open",
+        bounds: null,
+        default: false,
+      },
+      {
+        id: "nls_hillshade",
+        title: "Three-light hillshade (NLS)",
+        description:
+          "The National Library of Scotland's own picture of the same survey, lit from three sides as Multi-direction shade is. For comparing the two.",
+        group: "lidar",
+        type: "raster",
+        tiles: ["https://mapseries-tilesets.s3.amazonaws.com/lidar/england/{z}/{x}/{y}.png"],
+        tile_size: 256,
+        minzoom: 1,
+        maxzoom: 18,
+        attribution:
+          "© Environment Agency copyright and/or database right 2022. All rights reserved. Processing by Richard Pearson using RVT, National Library of Scotland",
+        licence: "Open Government Licence v3.0",
+        licence_url: "https://www.nationalarchives.gov.uk/doc/open-government-licence/version/3/",
+        reuse: "open",
+        bounds: [-6.4665, 49.8506, 1.7782, 55.8782],
+        default: false,
+      },
+      {
+        id: "eox_sentinel_2016",
+        title: "Satellite, 2016",
+        description: "A cloud-free satellite picture at 10 metres. Shows field patterns, not cropmarks or earthworks.",
+        group: "imagery",
+        type: "raster",
+        tiles: ["https://tiles.maps.eox.at/wmts/1.0.0/s2cloudless_3857/default/g/{z}/{y}/{x}.jpg"],
+        tile_size: 256,
+        minzoom: 0,
+        maxzoom: 14,
+        attribution:
+          "Sentinel-2 cloudless - https://s2maps.eu by EOX IT Services GmbH (Contains modified Copernicus Sentinel data 2016)",
+        licence: "Creative Commons Attribution 4.0 International",
+        licence_url: "https://creativecommons.org/licenses/by/4.0/",
+        reuse: "open",
+        bounds: null,
+        default: false,
+      },
+      {
         id: "osm_standard",
         title: "OpenStreetMap",
         description: "The standard OpenStreetMap map, for roads, paths and place names.",
@@ -706,6 +845,46 @@ export const metaFixture: Meta = {
         attribution: OSM_ATTRIBUTION,
         ...ODBL,
         bounds: null,
+      },
+      {
+        id: "bgs_bedrock_625k",
+        title: "Bedrock geology",
+        description: "The rock under the soil across the UK, at 1:625,000. Up to zoom 12.",
+        group: "geology",
+        type: "raster",
+        tiles: [
+          "https://ogc.bgs.ac.uk/cgi-bin/BGS_Bedrock_and_Superficial_Geology/wms?service=WMS&version=1.3.0&request=GetMap&layers=GBR_BGS_625k_BLS&styles=&format=image/png&transparent=true&crs=EPSG:3857&width=256&height=256&bbox={bbox-epsg-3857}",
+        ],
+        tile_size: 256,
+        minzoom: 0,
+        maxzoom: 12,
+        attribution: "Contains British Geological Survey materials © UKRI 2026",
+        licence: "BGS 1:625k DiGMap terms: all uses, no resale",
+        licence_url:
+          "https://ogc.bgs.ac.uk/cgi-bin/BGS_Bedrock_and_Superficial_Geology/wms?service=WMS&request=GetCapabilities",
+        reuse: "open",
+        bounds: null,
+        default: false,
+      },
+      {
+        id: "bgs_superficial_50k",
+        title: "Superficial deposits",
+        description:
+          "Clay, sand, gravel and peat laid over the rock, at 1:50,000, where the survey has mapped them. From zoom 13.",
+        group: "geology",
+        type: "raster",
+        tiles: [
+          "https://map.bgs.ac.uk/arcgis/services/BGS_Detailed_Geology/MapServer/WMSServer?service=WMS&version=1.3.0&request=GetMap&layers=BGS.50k.Superficial.deposits&styles=&format=image/png&transparent=true&crs=EPSG:3857&width=256&height=256&bbox={bbox-epsg-3857}",
+        ],
+        tile_size: 256,
+        minzoom: 13,
+        maxzoom: 20,
+        attribution: "Contains British Geological Survey materials © UKRI 2026",
+        licence: "Open Government Licence v3.0",
+        licence_url: "https://www.nationalarchives.gov.uk/doc/open-government-licence/version/3/",
+        reuse: "open",
+        bounds: null,
+        default: false,
       },
     ],
     dem: {
@@ -746,6 +925,8 @@ export const metaFixture: Meta = {
       publisher: "Historic England",
       licence: "OGL v3.0",
       attribution: "© Historic England. Contains Ordnance Survey data © Crown copyright and database right.",
+      licence_label: "OGL v3",
+      credit: "© Historic England",
       homepage: "https://historicengland.org.uk/listing/the-list/",
       category: "designation",
       access: "bulk",

@@ -208,10 +208,10 @@ describe("a view whose tiles fail", () => {
     await waitFor(() => expect(compare.listenerCount("move")).toBeGreaterThan(0));
     vi.useFakeTimers();
 
-    failTwice(compare, "view-osm_standard");
-    expect(screen.getByRole("alert")).toHaveTextContent("The OpenStreetMap layer isn't loading.");
+    failTwice(compare, "view-eox_sentinel_2016");
+    expect(screen.getByRole("alert")).toHaveTextContent("The Satellite, 2016 layer isn't loading.");
     fireEvent.click(screen.getByRole("button", { name: "Try again" }));
-    expect(compare.refreshTiles).toHaveBeenLastCalledWith("view-osm_standard");
+    expect(compare.refreshTiles).toHaveBeenLastCalledWith("view-eox_sentinel_2016");
   });
 });
 

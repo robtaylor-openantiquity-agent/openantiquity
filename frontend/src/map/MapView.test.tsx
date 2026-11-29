@@ -128,7 +128,7 @@ describe("comparing two layers", () => {
 
     // At the left limit there is no room for the left-hand layer's name, so it is left out.
     const labels = document.querySelectorAll(".fc-swipe__label");
-    expect([...labels].map((label) => label.textContent)).toEqual(["OpenStreetMap"]);
+    expect([...labels].map((label) => label.textContent)).toEqual(["Satellite, 2016"]);
   });
 });
 

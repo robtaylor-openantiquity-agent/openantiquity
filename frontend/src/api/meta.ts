@@ -202,6 +202,29 @@ export interface ReportReason {
   due_hours: number | null;
 }
 
+/**
+ * What an outside viewer in `GET /context/links` shows, such as old maps,
+ * in the order the Open elsewhere panel lists them, with the words for each.
+ */
+export interface LinkShowsTerm {
+  id: string;
+  label: string;
+  description: string;
+}
+
+/** Where an outside viewer has something to show, most local first, such as "Great Britain". */
+export interface LinkCoverageTerm {
+  id: string;
+  label: string;
+}
+
+/** What the research found when it opened an outside viewer: a link's `verified`, in words. */
+export interface LinkVerifiedTerm {
+  id: string;
+  label: string;
+  description: string;
+}
+
 export interface Vocab {
   feature_classes: FeatureClass[];
   periods: Period[];
@@ -215,6 +238,10 @@ export interface Vocab {
   /** Which steps a second look meets, and which evidence meets the rest. Checked by `parseMeta`. */
   next_steps: NextStepRule[];
   report_reasons: ReportReason[];
+  /** The `shows`, `coverage` and `verified` values of `GET /context/links`, with their words. Checked by `parseMeta`. */
+  link_shows: LinkShowsTerm[];
+  link_coverages: LinkCoverageTerm[];
+  link_verified: LinkVerifiedTerm[];
 }
 
 export interface SourceSummary {
@@ -225,6 +252,14 @@ export interface SourceSummary {
   /** Where the licence is published, when the source says. */
   licence_url?: string | null;
   attribution: string;
+  /**
+   * What to show a visitor beside the map: the licence's short name, such as
+   * "OGL v3", and the credit line. `licence` and `attribution` are the terms
+   * in full, with the research's notes, for the about page's list of sources.
+   * The server fills these from them when a source has none of its own.
+   */
+  licence_label: string;
+  credit: string;
   homepage: string | null;
   category: string;
   /** "bulk" for a source whose records are stored here. Any other value is a source that may only be linked (Decision 0007). */
@@ -281,8 +316,8 @@ export interface Meta {
     contribution_licence: string;
     /**
      * Who to write to about OpenAntiquity: `FIELDCLUB_CONTACT` in the backend's
-     * settings. The backend doesn't send it yet, so the about pages say
-     * where it will be given until it appears.
+     * settings, or null when it is unset. The backend always sends it; it is
+     * typed as possibly absent because older fixtures lack it.
      */
     contact?: string | null;
     /** The commit the running build was made from, 40 hex digits, or null when the server can't tell. */
@@ -295,8 +330,8 @@ export interface Meta {
     providers: SignInProvider[];
     /**
      * True when the server offers `POST /auth/dev-login`, which only a
-     * development or test server does. The backend doesn't send it yet, so
-     * the sign-in sheet offers the development sign-in only when it appears.
+     * development or test server does. The backend always sends it; it is
+     * typed as possibly absent because older fixtures lack it.
      */
     dev_login?: boolean;
     /** The contributor terms. Always sent by the backend; optional here because older fixtures lack it. */
@@ -321,10 +356,9 @@ export interface Meta {
   /**
    * Facts for the map's terrain notices: the zoom from which tiles are drawn
    * from the one-metre data, and whether the national overview below it is
-   * built (null when its manifest can't be read). Typed as possibly absent
-   * because `parseMeta` doesn't check it, and the map works without it.
+   * built (null when its manifest can't be read). Checked by `parseMeta`.
    */
-  terrain?: TerrainFacts;
+  terrain: TerrainFacts;
   shapes: ShapeLimits;
 }
 
@@ -392,8 +426,20 @@ export function parseMeta(value: unknown): Meta {
     "record_categories",
     "next_steps",
     "report_reasons",
+    "link_shows",
+    "link_coverages",
+    "link_verified",
   ]) {
     check(Array.isArray(vocab[key]), `"vocab.${key}" is not a list`);
+  }
+  // The Open elsewhere panel names every group, area and check by these.
+  for (const key of ["link_shows", "link_coverages", "link_verified"]) {
+    for (const term of vocab[key] as unknown[]) {
+      check(
+        isRecord(term) && typeof term.id === "string" && typeof term.label === "string",
+        `each of "vocab.${key}" needs an id and a label`,
+      );
+    }
   }
   // Which steps are blind rests on these, so a rule that can't be read stops here rather than listing a
   // second look's finding by name in help wanted (Decision 0008).
@@ -430,6 +476,13 @@ export function parseMeta(value: unknown): Meta {
       ].every((key) => isFiniteNumber(shapes[key])) &&
       typeof shapes.curve === "string",
     '"shapes" needs every limit on a line or shape',
+  );
+
+  const { terrain } = value;
+  check(isRecord(terrain) && isFiniteNumber(terrain.fine_minzoom), '"terrain" needs the zoom of the one-metre data');
+  check(
+    isRecord(terrain.overview) && (terrain.overview.built === null || typeof terrain.overview.built === "boolean"),
+    '"terrain.overview" needs whether it is built',
   );
 
   check(isRecord(layers), '"layers" is missing');

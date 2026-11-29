@@ -111,6 +111,7 @@ describe("a finding's head", () => {
         grid_ref: "SU 1025 6996",
         nation: "england",
         elevation: 160,
+        elevation_status: "ready",
         place: { name: "Avebury", kind: "village", distance_m: 640, source: null },
       }),
     );
@@ -128,6 +129,7 @@ describe("a finding's head", () => {
         grid_ref: "SU 10 69",
         nation: "england",
         elevation: 160,
+        elevation_status: "ready",
         place: { name: "Avebury", kind: "village", distance_m: 640, source: null },
       }),
     );
@@ -682,7 +684,7 @@ describe("evidence", () => {
     expect(card.queryByRole("link", { name: "Open it" })).not.toBeInTheDocument();
     // Its source and licence, as every list of records gives them.
     expect(card.getByText(AVENUE_RECORD.source.name, { exact: false })).toBeInTheDocument();
-    expect(card.getByRole("link", { name: AVENUE_RECORD.source.licence })).toHaveAttribute(
+    expect(card.getByRole("link", { name: AVENUE_RECORD.source.licence_label })).toHaveAttribute(
       "href",
       AVENUE_RECORD.source.licence_url,
     );

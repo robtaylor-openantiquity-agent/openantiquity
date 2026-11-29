@@ -25,11 +25,12 @@ test.describe("desktop", () => {
     await expect(page.locator(".fc-map__pane--main")).toHaveAttribute("data-view", "slope");
     await expect(page).toHaveURL(/#.*\bv=slope\b/);
 
+    // The comparison opens on the first view of another group: the satellite picture.
     await panel.getByRole("switch", { name: "Compare two layers" }).check();
-    await expect(page.locator(".fc-map__pane--compare")).toHaveAttribute("data-view", "osm_standard");
+    await expect(page.locator(".fc-map__pane--compare")).toHaveAttribute("data-view", "eox_sentinel_2016");
     await expect(page.locator(".fc-map__pane--compare canvas")).toBeVisible();
-    await expect(page).toHaveURL(/#.*\bc=osm_standard\b/);
-    await expect.poll(() => network.served["osm-raster"] ?? 0, { message: "map tiles requested" }).toBeGreaterThan(0);
+    await expect(page).toHaveURL(/#.*\bc=eox_sentinel_2016\b/);
+    await expect.poll(() => network.served.satellite ?? 0, { message: "satellite tiles requested" }).toBeGreaterThan(0);
 
     const divide = page.getByRole("slider", { name: "Comparison divide" });
     await expect(divide).toHaveAttribute("aria-valuenow", "50");

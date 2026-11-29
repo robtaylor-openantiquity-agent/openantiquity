@@ -142,12 +142,12 @@ describe("Shell", () => {
     await user.click(within(panel).getByRole("switch", { name: "Compare two layers" }));
     await waitFor(() => expect(liveMaps()).toHaveLength(2));
     const [, compare] = liveMaps() as [FakeMap, FakeMap];
-    expect(useMapStore.getState().compareView).toBe("osm_standard");
-    await waitFor(() => expect(compare.isVisible(viewLayerId("osm_standard"))).toBe(true));
+    expect(useMapStore.getState().compareView).toBe("eox_sentinel_2016");
+    await waitFor(() => expect(compare.isVisible(viewLayerId("eox_sentinel_2016"))).toBe(true));
     expect(compare.isVisible(RAKING_LAYER)).toBe(false);
     expect(screen.getByRole("slider", { name: "Comparison divide" })).toHaveAttribute("aria-valuenow", "50");
     expect(within(panel).getByRole("tab", { name: /^Left/ })).toHaveTextContent("Raking light");
-    expect(within(panel).getByRole("tab", { name: /^Right/ })).toHaveTextContent("OpenStreetMap");
+    expect(within(panel).getByRole("tab", { name: /^Right/ })).toHaveTextContent("Satellite, 2016");
 
     // The two cameras move together.
     act(() => map.userMove({ zoom: 16, lng: -1.83 }));
@@ -158,8 +158,8 @@ describe("Shell", () => {
     expect(useMapStore.getState().camera.zoom).toBe(12);
 
     await user.click(within(panel).getByRole("button", { name: "Swap sides" }));
-    expect(useMapStore.getState().mainView).toBe("osm_standard");
-    expect(map.isVisible(viewLayerId("osm_standard"))).toBe(true);
+    expect(useMapStore.getState().mainView).toBe("eox_sentinel_2016");
+    expect(map.isVisible(viewLayerId("eox_sentinel_2016"))).toBe(true);
     expect(compare.isVisible(RAKING_LAYER)).toBe(true);
 
     await user.click(within(panel).getByRole("switch", { name: "Compare two layers" }));

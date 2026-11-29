@@ -44,10 +44,12 @@ test.describe("the layer panel", () => {
     const layers = panel(page, "Layers");
     const terrain = layers.getByRole("group", { name: "Terrain from LIDAR" });
     await expect(terrain.getByRole("radio").first()).toHaveAccessibleName("Composite");
-    // Every tiled preview loads, from the view's own address.
+    // Every tiled preview loads, from the view's own address, the other publishers' hillshades among them.
     const previews = terrain.locator(".fc-view-preview img");
-    await expect(previews).toHaveCount(6);
+    await expect(previews).toHaveCount(8);
     for (const preview of await previews.all()) {
+      // Previews load lazily, so the ones lower down the panel are brought into view first.
+      await preview.scrollIntoViewIfNeeded();
       await expect.poll(() => preview.evaluate((image: HTMLImageElement) => image.naturalWidth)).toBeGreaterThan(0);
     }
     await expect(terrain.locator(".fc-view-preview--raking")).toBeVisible();
