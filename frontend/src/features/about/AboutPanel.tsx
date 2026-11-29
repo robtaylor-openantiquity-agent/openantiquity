@@ -9,7 +9,7 @@ import { ISSUES_URL, SOURCE_URL, shortCommit } from "../problem/repository.js";
 import { PanelFrame } from "../shell/PanelFrame.js";
 import { Credits } from "./Credits.js";
 import { minimumAge } from "./facts.js";
-import { ContactAddress, DraftBanner, findNotice, NOTICES, type NoticeEntry } from "./notices.js";
+import { DraftBanner, findNotice, Licence, NOTICES, type NoticeEntry, PublicNote, ReachUs } from "./notices.js";
 import "../guide/guide.css";
 import "./about.css";
 
@@ -80,7 +80,8 @@ export function AboutPanel({ meta }: { meta: Meta }) {
             Who runs it
           </h3>
           <p>
-            {name} is run by volunteers. To get in touch, write to <ContactAddress meta={meta} />.
+            {name} is run by volunteers. To get in touch, <ReachUs meta={meta} here />.
+            <PublicNote meta={meta} />
           </p>
           <p>
             It is free and non-commercial. There are no adverts, nothing to pay, and no data for sale. That's also why
@@ -126,7 +127,7 @@ export function AboutPanel({ meta }: { meta: Meta }) {
           </h3>
           <p>
             {name} is built on other people's open data. Each source below is credited as its licence asks. What members
-            add is published under {meta.app.contribution_licence}.
+            add is published under <Licence meta={meta} words={meta.app.contribution_licence} />.
           </p>
           <Credits meta={meta} />
         </section>

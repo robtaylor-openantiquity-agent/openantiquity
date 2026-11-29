@@ -12,15 +12,9 @@ import { FilePenLine } from "lucide-react";
 import type { ReactNode } from "react";
 import { Link } from "react-router";
 import type { Meta } from "../../api/meta.js";
-import {
-  ageBandWords,
-  licenceAddress,
-  minimumAge,
-  offersEmailLink,
-  orList,
-  signInProviders,
-  takesUnder18s,
-} from "./facts.js";
+import { safeHref } from "../../map/attribution.js";
+import { ISSUES_URL } from "../problem/repository.js";
+import { ageBandWords, minimumAge, offersEmailLink, orList, signInProviders, takesUnder18s } from "./facts.js";
 
 export type NoticeId = "terms" | "privacy" | "reporting" | "takedown";
 
@@ -32,18 +26,17 @@ export interface NoticeEntry {
   Body: (props: { meta: Meta }) => ReactNode;
 }
 
-/**
- * The address to write to, from `/meta` when the backend sends it. Until
- * then it is said once, on the about page, and the notices point there.
- */
-export function ContactAddress({ meta }: { meta: Meta }) {
-  const contact = meta.app.contact?.trim();
-  if (!contact) {
-    return <>the address that will be given here before OpenAntiquity opens to everyone</>;
-  }
-  if (contact.startsWith("https://")) {
+/** The contact address `/meta` gives, trimmed, or null while there is none. */
+function contactOf(meta: Meta): string | null {
+  return meta.app.contact?.trim() || null;
+}
+
+/** The contact address as a link: a web address opens in another tab, and anything else is an email address. */
+function ContactAddress({ contact }: { contact: string }) {
+  const web = contact.startsWith("https://") ? safeHref(contact) : null;
+  if (web) {
     return (
-      <a href={contact} target="_blank" rel="noopener noreferrer">
+      <a href={web} target="_blank" rel="noopener noreferrer">
         {contact}
       </a>
     );
@@ -52,14 +45,48 @@ export function ContactAddress({ meta }: { meta: Meta }) {
   return <a href={`mailto:${email}`}>{email}</a>;
 }
 
-/** In a notice: the address itself once `/meta` sends it, and until then the about page, which says where it will be. */
-function WriteTo({ meta }: { meta: Meta }) {
-  if (meta.app.contact?.trim()) return <ContactAddress meta={meta} />;
+/** GitHub's list of issues, where anyone can raise one, in another tab. */
+function IssueLink() {
+  return (
+    <a href={ISSUES_URL} target="_blank" rel="noopener noreferrer">
+      open an issue on GitHub
+    </a>
+  );
+}
+
+/**
+ * How to reach the people who run OpenAntiquity, as the end of a sentence:
+ * "write to" the address `/meta` gives, or, while it gives none, the report
+ * form and GitHub's issues, which are the ways there are today. No address
+ * is promised. `here` is for the about page, whose report button is below.
+ */
+export function ReachUs({ meta, here = false }: { meta: Meta; here?: boolean }) {
+  const contact = contactOf(meta);
+  if (contact) {
+    return (
+      <>
+        write to <ContactAddress contact={contact} />
+      </>
+    );
+  }
   return (
     <>
-      the contact address on the <Link to="/about">about page</Link>
+      use “Report a problem”{" "}
+      {here ? (
+        "below"
+      ) : (
+        <>
+          on the <Link to="/about">about page</Link>
+        </>
+      )}
+      , or <IssueLink />
     </>
   );
+}
+
+/** Said after `ReachUs` while there is no contact address, because an issue is read by anyone. */
+export function PublicNote({ meta }: { meta: Meta }) {
+  return contactOf(meta) ? null : <> An issue on GitHub is public, so put nothing private in one.</>;
 }
 
 /** The mark at the top of every notice that it is a draft. */
@@ -98,18 +125,16 @@ function More({ title, children }: { title: string; children: ReactNode }) {
   );
 }
 
-/** The contribution licence, linked where this build knows its address. */
-function Licence({ meta }: { meta: Meta }) {
-  const licence = meta.app.contribution_licence;
-  const address = licenceAddress(licence);
-  if (!address) return <>the {licence} licence</>;
+/** The contribution licence, linked to where `/meta` says it can be read. */
+export function Licence({ meta, words }: { meta: Meta; words?: string }) {
+  const { contribution_licence: licence, contribution_licence_url: url } = meta.app;
+  const text = words ?? `${licence} licence`;
+  const href = safeHref(url);
+  if (!href) return <>{text}</>;
   return (
-    <>
-      the{" "}
-      <a href={address} target="_blank" rel="noopener noreferrer">
-        {licence} licence
-      </a>
-    </>
+    <a href={href} target="_blank" rel="noopener noreferrer">
+      {text}
+    </a>
   );
 }
 
@@ -120,7 +145,8 @@ function Terms({ meta }: { meta: Meta }) {
       <InShort>
         <li>Anyone can look. To add anything you need an account, and must be {minimumAge(meta)} or over.</li>
         <li>
-          What you add is public, published under <Licence meta={meta} />, so anyone may reuse it if they credit you.
+          What you add is public, published under the <Licence meta={meta} />, so anyone may reuse it if they credit
+          you.
         </li>
         <li>Add only your own work, or work you may share. Nothing about people that they haven't made public.</li>
         <li>Be civil, and never use OpenAntiquity to plan digging, detecting or trespass.</li>
@@ -224,7 +250,8 @@ function Privacy({ meta }: { meta: Meta }) {
       <h4>Who looks after your information</h4>
       <p>
         OpenAntiquity is a free, non-commercial project. Who runs it will be named here before it opens to everyone. To
-        ask about your information, write to <WriteTo meta={meta} />.
+        ask about your information, <ReachUs meta={meta} />.
+        <PublicNote meta={meta} />
       </p>
 
       <More title="Looking without an account">
@@ -353,8 +380,9 @@ function Privacy({ meta }: { meta: Meta }) {
 
       <h4>Your rights</h4>
       <p>
-        You can ask to see what we hold about you, to correct it or to have it deleted. Write to <WriteTo meta={meta} />
-        . We'll reply within a month. If you're not happy with the answer, you can complain to the{" "}
+        You can ask to see what we hold about you, to correct it or to have it deleted. To ask, <ReachUs meta={meta} />.
+        <PublicNote meta={meta} /> We'll reply within a month. If you're not happy with the answer, you can complain to
+        the{" "}
         <a href="https://ico.org.uk/make-a-complaint/" target="_blank" rel="noopener noreferrer">
           Information Commissioner's Office
         </a>
@@ -399,8 +427,8 @@ function Reporting({ meta }: { meta: Meta }) {
 
       <h4>If you don't have an account</h4>
       <p>
-        Landowners and anyone else affected can write to <WriteTo meta={meta} />. See{" "}
-        <Link to="/about/takedown">asking for something to be taken down</Link>.
+        Landowners and anyone else affected can <ReachUs meta={meta} />.
+        <PublicNote meta={meta} /> See <Link to="/about/takedown">asking for something to be taken down</Link>.
       </p>
     </>
   );
@@ -418,8 +446,9 @@ function Takedown({ meta }: { meta: Meta }) {
 
       <h4>Asking us to take something down</h4>
       <p>
-        If something on OpenAntiquity is about you or your land, is untrue, or shouldn't be public, write to{" "}
-        <WriteTo meta={meta} />, whether or not you have an account. Please send:
+        If something on OpenAntiquity is about you or your land, is untrue, or shouldn't be public,{" "}
+        <ReachUs meta={meta} />, whether or not you have an account.
+        <PublicNote meta={meta} /> Please send:
       </p>
       <ul>
         <li>a link to the page, and which part of it you mean</li>

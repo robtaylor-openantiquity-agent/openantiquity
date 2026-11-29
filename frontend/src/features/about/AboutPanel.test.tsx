@@ -41,7 +41,6 @@ describe("the about page", () => {
     expect(panel.getByText(metaFixture.notices.sensitivity)).toBeInTheDocument();
     expect(panel.getByText(/Contributors are 16 or over\./)).toBeInTheDocument();
     expect(panel.getByText(/There are no private messages, because/)).toBeInTheDocument();
-    expect(panel.getByText(/the address that will be given here before OpenAntiquity opens/)).toBeInTheDocument();
     for (const title of ["Contributor terms", "Privacy notice", "Reporting something"]) {
       expect(panel.getByRole("link", { name: new RegExp(title) })).toBeInTheDocument();
     }
@@ -54,6 +53,44 @@ describe("the about page", () => {
       "href",
       "mailto:hello@fieldclub.example",
     );
+    expect(panel.queryByText(/open an issue on GitHub/)).toBeNull();
+  });
+
+  it("gives a web address from /meta as a link in another tab", async () => {
+    serve({ ...metaFixture, app: { ...metaFixture.app, contact: "https://openantiquity.example/contact" } });
+    const panel = await openPanel("/about", "About OpenAntiquity");
+    const link = panel.getByRole("link", { name: "https://openantiquity.example/contact" });
+    expect(link).toHaveAttribute("href", "https://openantiquity.example/contact");
+    expect(link).toHaveAttribute("target", "_blank");
+  });
+
+  it("with no contact address, says how to reach the project today and promises no address", async () => {
+    serve();
+    const panel = await openPanel("/about", "About OpenAntiquity");
+    const who = within(panel.getByRole("region", { name: "Who runs it" }));
+    expect(who.getByText(/To get in touch, use “Report a problem” below/)).toBeInTheDocument();
+    expect(who.getByRole("link", { name: "open an issue on GitHub" })).toHaveAttribute(
+      "href",
+      "https://github.com/robtaylor/openantiquity/issues",
+    );
+    expect(who.getByText(/An issue on GitHub is public/)).toBeInTheDocument();
+    expect(panel.queryByText(/will be given|address to come|write to\s*\./i)).toBeNull();
+    expect(who.queryByRole("link", { name: /^mailto:|@/ })).toBeNull();
+  });
+
+  it("links the contribution licence through the address /meta gives", async () => {
+    serve({
+      ...metaFixture,
+      app: {
+        ...metaFixture.app,
+        contribution_licence: "CC BY-SA 4.0",
+        contribution_licence_url: "https://creativecommons.org/licenses/by-sa/4.0/",
+      },
+    });
+    const panel = await openPanel("/about", "About OpenAntiquity");
+    const link = panel.getByRole("link", { name: "CC BY-SA 4.0" });
+    expect(link).toHaveAttribute("href", "https://creativecommons.org/licenses/by-sa/4.0/");
+    expect(link).toHaveAttribute("target", "_blank");
   });
 
   it("links to the source and the issue tracker, each in another tab", async () => {
@@ -182,7 +219,60 @@ describe("the notices", () => {
     expect(first).toHaveAttribute("open");
   });
 
-  it("follows the minimum age, providers and licence /meta gives, and says the contact address only once", async () => {
+  it("links the licence in the terms through the address /meta gives, whatever the licence", async () => {
+    serve({
+      ...metaFixture,
+      app: {
+        ...metaFixture.app,
+        contribution_licence: "CC0 1.0",
+        contribution_licence_url: "https://creativecommons.org/publicdomain/zero/1.0/",
+      },
+    });
+    const panel = await openPanel("/about/terms", "Contributor terms");
+    expect(panel.getByRole("link", { name: "CC0 1.0 licence" })).toHaveAttribute(
+      "href",
+      "https://creativecommons.org/publicdomain/zero/1.0/",
+    );
+  });
+
+  it.each([
+    ["/about/privacy", "Privacy notice"],
+    ["/about/reporting", "Reporting something"],
+    ["/about/takedown", "Asking for something to be taken down"],
+  ])(
+    "in %s, with no contact address, says to use the report form or GitHub, and promises nothing",
+    async (path, title) => {
+      serve();
+      const panel = await openPanel(path, title);
+      expect(panel.getAllByText(/use “Report a problem” on the/).length).toBeGreaterThan(0);
+      for (const link of panel.getAllByRole("link", { name: "about page" }))
+        expect(link).toHaveAttribute("href", "/about");
+      for (const link of panel.getAllByRole("link", { name: "open an issue on GitHub" })) {
+        expect(link).toHaveAttribute("href", "https://github.com/robtaylor/openantiquity/issues");
+      }
+      expect(
+        panel.getAllByText(/An issue on GitHub is public, so put nothing private in one\./).length,
+      ).toBeGreaterThan(0);
+      expect(panel.queryByText(/will be given|contact address on the/)).toBeNull();
+    },
+  );
+
+  it.each([
+    ["/about/privacy", "Privacy notice"],
+    ["/about/reporting", "Reporting something"],
+    ["/about/takedown", "Asking for something to be taken down"],
+  ])("in %s, with a contact address, says to write to it", async (path, title) => {
+    serve({ ...metaFixture, app: { ...metaFixture.app, contact: "hello@fieldclub.example" } });
+    const panel = await openPanel(path, title);
+    for (const link of panel.getAllByRole("link", { name: "hello@fieldclub.example" })) {
+      expect(link).toHaveAttribute("href", "mailto:hello@fieldclub.example");
+    }
+    expect(panel.getAllByText(/write to/).length).toBeGreaterThan(0);
+    expect(panel.queryByText(/Report a problem”/)).toBeNull();
+    expect(panel.queryByText(/An issue on GitHub is public/)).toBeNull();
+  });
+
+  it("follows the minimum age, providers and licence /meta gives", async () => {
     serve({
       ...metaFixture,
       app: { ...metaFixture.app, contribution_licence: "CC BY-SA 4.0" },
@@ -197,9 +287,6 @@ describe("the notices", () => {
     expect(panel.queryByText(/16 and 17 year olds/)).toBeNull();
     expect(panel.queryByText(/From the sign-in provider/)).toBeNull();
     expect(panel.getByText(/If you ask for an emailed link: your email address/)).toBeInTheDocument();
-    // The address isn't given yet: the notice points to the about page, which says so once.
-    expect(panel.queryByText(/the address that will be given here/)).toBeNull();
-    expect(panel.getAllByRole("link", { name: "about page" })[0]).toHaveAttribute("href", "/about");
   });
 
   it("explains how anyone asks for something to be taken down, and links the other notices", async () => {

@@ -1,15 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { Meta } from "../../api/meta.js";
 import { metaFixture } from "../../test/fixtures/meta.js";
-import {
-  ageBandWords,
-  licenceAddress,
-  minimumAge,
-  offersEmailLink,
-  orList,
-  signInProviders,
-  takesUnder18s,
-} from "./facts.js";
+import { ageBandWords, minimumAge, offersEmailLink, orList, signInProviders, takesUnder18s } from "./facts.js";
 
 const withBands = (age_bands: string[]): Meta => ({ ...metaFixture, auth: { ...metaFixture.auth, age_bands } });
 
@@ -37,9 +29,8 @@ describe("the facts the notices take from /meta", () => {
     expect(offersEmailLink(emailOnly)).toBe(true);
   });
 
-  it("links a licence only where it knows the address", () => {
-    expect(licenceAddress("CC BY 4.0")).toBe("https://creativecommons.org/licenses/by/4.0/");
-    expect(licenceAddress("CC0 1.0")).toBeNull();
+  it("joins a list with commas and a last “or”", () => {
     expect(orList(["Google", "Apple", "OpenStreetMap"])).toBe("Google, Apple or OpenStreetMap");
+    expect(orList(["Google"])).toBe("Google");
   });
 });
