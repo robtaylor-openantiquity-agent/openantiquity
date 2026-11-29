@@ -268,7 +268,7 @@ describe("finding drafts", () => {
   });
 
   it("becomes the body of POST /findings, with a shape as its path alone and the reference that makes a resend harmless", () => {
-    expect(createBody(draft, "draft-1")).toEqual({
+    expect(createBody(draft, "draft-1", meta)).toEqual({
       client_ref: "draft-1",
       path: draft.path,
       feature_class: "enclosure",
@@ -279,14 +279,14 @@ describe("finding drafts", () => {
   });
 
   it("sends a title only when the person typed one", () => {
-    expect(createBody({ ...draft, title: "Ring ditch" }, "draft-1").title).toBe("Ring ditch");
-    expect(createBody(draft, "draft-1")).not.toHaveProperty("title");
+    expect(createBody({ ...draft, title: "Ring ditch" }, "draft-1", meta).title).toBe("Ring ditch");
+    expect(createBody(draft, "draft-1", meta)).not.toHaveProperty("title");
   });
 
   it("sends a spot as its location alone", () => {
     const spot = composeFinding(fields(), meta, map);
     if (!spot.ok) throw new Error(spot.message);
-    const body = createBody(spot.draft, "draft-2");
+    const body = createBody(spot.draft, "draft-2", meta);
     expect(body.location).toEqual({ type: "Point", coordinates: AVEBURY });
     expect(body).not.toHaveProperty("path");
     expect(body).not.toHaveProperty("outline");

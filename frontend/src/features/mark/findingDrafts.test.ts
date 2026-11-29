@@ -1,5 +1,7 @@
 // @vitest-environment node
 import { describe, expect, it } from "vitest";
+import { metaFixture } from "../../test/fixtures/meta.js";
+import { suggestTitle } from "./describe.js";
 import { createBody, parseFindingDraft } from "./findingDrafts.js";
 
 /** A finding draft as the outline tool kept it, before paths: a placed point and an outline as GeoJSON. */
@@ -24,7 +26,22 @@ describe("a draft's title", () => {
     const draft = parseFindingDraft({ ...OLD, title: "" });
     expect(draft?.title).toBe("");
     if (!draft) throw new Error("A draft with no title wasn't read");
-    expect(createBody(draft, "d-1")).not.toHaveProperty("title");
+    expect(createBody(draft, "d-1", metaFixture)).not.toHaveProperty("title");
+  });
+
+  it("isn't sent when an older build kept its own suggestion as the title", () => {
+    const draft = parseFindingDraft(OLD);
+    if (!draft) throw new Error("The old draft wasn't read");
+    expect(draft.title).toBe(
+      suggestTitle(metaFixture, OLD.feature_class, [OLD.point[0], OLD.point[1]] as [number, number]),
+    );
+    expect(createBody(draft, "d-1", metaFixture)).not.toHaveProperty("title");
+  });
+
+  it("is sent when it was typed", () => {
+    const draft = parseFindingDraft({ ...OLD, title: "Ring ditch by the road" });
+    if (!draft) throw new Error("The draft wasn't read");
+    expect(createBody(draft, "d-1", metaFixture).title).toBe("Ring ditch by the road");
   });
 });
 
@@ -75,7 +92,7 @@ describe("a draft kept before paths", () => {
   it("is sent as its path alone, as the drawing tool sends a shape", () => {
     const draft = parseFindingDraft({ ...OLD, outline: { type: "Polygon", coordinates: [RING] } });
     if (!draft) throw new Error("The old draft wasn't read");
-    const body = createBody(draft, "old-1");
+    const body = createBody(draft, "old-1", metaFixture);
     expect(body.path?.closed).toBe(true);
     expect(body).not.toHaveProperty("location");
     expect(body).not.toHaveProperty("outline");

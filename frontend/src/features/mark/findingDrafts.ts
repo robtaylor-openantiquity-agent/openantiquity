@@ -13,13 +13,14 @@
 
 import { create } from "zustand";
 import { isFiniteNumber, isRecord } from "../../api/guards.js";
+import type { Meta } from "../../api/meta.js";
 import { useMapStore } from "../../map/store.js";
 import { onPersonChanged } from "../account/session.js";
 import { defineDraftKind } from "../drafts/savers.js";
 import { DRAFT_KINDS } from "../drafts/store.js";
 import { createFinding } from "../findings/api.js";
 import type { FeatureClassId, FindingCreate, FindingDetail, PeriodId } from "../findings/types.js";
-import { unsavedName } from "./describe.js";
+import { suggestTitle, unsavedName } from "./describe.js";
 import { apiPath, type LngLat, type Path, type PathPoint, pathFromOutline, plainPoints } from "./path.js";
 
 /**
@@ -102,9 +103,12 @@ export function parseFindingDraft(value: unknown): FindingDraft | null {
  *
  * A spot is sent as its `location` alone. A line or shape is sent as its
  * `path` alone, and the server chooses where to anchor it (Decision 0028).
- * A title goes only when the person typed one.
+ * A title goes only when the person typed one. A draft an older build kept
+ * holds that build's suggestion (`suggestTitle`) as its title when nothing
+ * was typed, so a title equal to the suggestion for the same marking isn't
+ * sent either. Without `meta` that can't be told, and the title is sent.
  */
-export function createBody(draft: FindingDraft, clientRef: string): FindingCreate {
+export function createBody(draft: FindingDraft, clientRef: string, meta: Meta | null): FindingCreate {
   const body: FindingCreate = {
     client_ref: clientRef,
     ...(draft.path
@@ -114,8 +118,10 @@ export function createBody(draft: FindingDraft, clientRef: string): FindingCreat
     period: draft.period as PeriodId,
     view_state: draft.view_state,
   };
-  // A title the person typed. Without one, the server names the finding and renames it as it moves.
-  if (draft.title) body.title = draft.title;
+  // A title the person typed. Without one, the server names the finding and renames it as it moves. A draft
+  // kept by an older build holds that build's suggestion when nothing was typed, which isn't sent either.
+  const suggested = meta === null ? null : suggestTitle(meta, draft.feature_class, draft.point);
+  if (draft.title && draft.title !== suggested) body.title = draft.title;
   if (draft.description) body.description = draft.description;
   return body;
 }
@@ -158,7 +164,9 @@ export const findingDrafts = defineDraftKind<FindingDraft>({
   label: "Finding",
   parse: parseFindingDraft,
   save: async (data, { draftId }) => {
-    useSavedDrafts.getState().record(draftId, await createFinding(createBody(data, draftId)));
+    useSavedDrafts
+      .getState()
+      .record(draftId, await createFinding(createBody(data, draftId, useMapStore.getState().meta)));
   },
   describe: (data) => unsavedName(useMapStore.getState().meta, data.title, data.feature_class),
 });

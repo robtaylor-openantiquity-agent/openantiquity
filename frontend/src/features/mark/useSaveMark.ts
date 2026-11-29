@@ -128,7 +128,7 @@ export function useSaveMark(meta: Meta): () => Promise<void> {
         featureClass: draft.feature_class,
       });
       try {
-        const finding = await createFinding(createBody(draft, clientRef.current));
+        const finding = await createFinding(createBody(draft, clientRef.current, meta));
         clientRef.current = newId();
         openSavedFinding(client, navigate, finding);
         // The mark stays until the map and the list have the real finding.
