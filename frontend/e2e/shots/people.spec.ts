@@ -17,7 +17,7 @@ import {
   youngProfileFixture,
 } from "../../src/test/fixtures/people.js";
 import { fakeSession, meWith } from "../support/account.js";
-import { isPhone, openMap } from "../support/app.js";
+import { openMap, sheetTo } from "../support/app.js";
 import { fakeFindingPage } from "../support/findingPage.js";
 import { fakeModeration } from "../support/moderation.js";
 import { apiRoute, stubNetwork } from "../support/network.js";
@@ -40,12 +40,6 @@ async function shoot(page: Page, name: string): Promise<void> {
 
 const MORAG = meWith({ handle: "ModMorag", display_name: "Morag Kerr", role: "moderator" });
 const FOUND = findingsData.features.slice(0, 3).map((feature) => findingSummary(feature));
-
-async function fullSheet(page: Page): Promise<void> {
-  if (!isPhone(page)) return;
-  const grip = page.getByRole("button", { name: /Panel is .* Press to resize\./ });
-  await grip.click();
-}
 
 async function servePhotos(page: Page): Promise<void> {
   await page.route(/\/api\/v1\/media\/\d+(?:\?|$)/, (route) =>
@@ -72,7 +66,7 @@ test("profile", async ({ page }) => {
   const panel = page.getByRole("complementary", { name: "Mary Anning" });
   await panel.getByRole("list", { name: "Findings" }).waitFor();
   await shoot(page, "profile");
-  await fullSheet(page);
+  await sheetTo(page, "full");
   await shoot(page, "profile-full");
   await panel.getByRole("tab", { name: /Helped/ }).click();
   await panel.getByRole("list", { name: "Helped with" }).waitFor();
@@ -110,7 +104,7 @@ test("profile young and own", async ({ page }) => {
   const panel = page.getByRole("complementary", { name: "Ada Lovelace" });
   await panel.getByRole("tab", { name: "Points" }).click();
   await panel.getByRole("list", { name: "Where your points came from" }).waitFor();
-  await fullSheet(page);
+  await sheetTo(page, "full");
   await shoot(page, "profile-points");
 });
 
@@ -205,7 +199,7 @@ test("moderation queue", async ({ page }) => {
   const panel = page.getByRole("complementary", { name: "Moderation" });
   await panel.getByRole("list", { name: "Open reports" }).waitFor();
   await shoot(page, "mod-reports");
-  await fullSheet(page);
+  await sheetTo(page, "full");
   await shoot(page, "mod-reports-full");
   await panel.getByRole("button", { name: "Uphold" }).first().click();
   await page.getByRole("dialog", { name: "Uphold this report?" }).waitFor();
@@ -265,7 +259,7 @@ test("finding page as a moderator", async ({ page }) => {
   });
   await openMap(page, `/f/${finding.public_id}`);
   const panel = page.getByRole("complementary", { name: finding.title });
-  await fullSheet(page);
+  await sheetTo(page, "full");
   await panel.locator(".fc-evidence").first().scrollIntoViewIfNeeded();
   await shoot(page, "finding-evidence");
   await panel.locator(".fc-comment").first().scrollIntoViewIfNeeded();
@@ -295,7 +289,7 @@ test("photo upload", async ({ page }) => {
   });
   await openMap(page, `/f/${finding.public_id}`);
   const panel = page.getByRole("complementary", { name: finding.title });
-  await fullSheet(page);
+  await sheetTo(page, "full");
   await panel.locator(".fc-evidence").first().scrollIntoViewIfNeeded();
   await shoot(page, "photo-placeholder");
   await panel.getByRole("button", { name: "Add evidence" }).click();

@@ -10,7 +10,7 @@ import {
   WILTSHIRE_LIVE,
   WOLVERHAMPTON_LIVE,
 } from "../src/test/fixtures/records.js";
-import { isPhone, openMap, pressMap } from "./support/app.js";
+import { isPhone, openMap, panelTitled, pressMap } from "./support/app.js";
 import { expect, test } from "./support/fixtures.js";
 import { CENTRE, type MarkerPoint, offset, serveRecordTiles } from "./support/markerTiles.js";
 import { blend, colourDistance, decodePng, hexToRgb, pixelAt, type Rgb } from "./support/png.js";
@@ -50,11 +50,6 @@ async function colourAt(page: Page, at: { x: number; y: number }) {
   return pixelAt(decodePng(await page.screenshot()), at.x, at.y);
 }
 
-/** The panel, or on a phone the sheet, with this title. */
-function panel(page: Page, title: string | RegExp): Locator {
-  return page.locator(".fc-panel").filter({ has: page.getByRole("heading", { name: title, level: 2 }) });
-}
-
 /** Every link inside goes to this site or to an http or https address. */
 async function expectOnlyWebLinks(scope: Locator): Promise<void> {
   for (const href of await scope.locator("a").evaluateAll((links) => links.map((a) => a.getAttribute("href") ?? ""))) {
@@ -85,7 +80,7 @@ test.describe("on the map", () => {
 
     await pressMap(page, at);
     await expect(page).toHaveURL(new RegExp(`/r/${AVENUE_RECORD.id}`));
-    await expect(panel(page, AVENUE_RECORD.name)).toBeVisible();
+    await expect(panelTitled(page, AVENUE_RECORD.name)).toBeVisible();
 
     await page.goto(`/?panel=layers${VIEW_HASH}`);
     await expect(page.locator(".fc-map")).toHaveAttribute("data-ready", "true");
@@ -122,7 +117,7 @@ test.describe("on the map", () => {
 test.describe("a record's page", () => {
   test("shows a record's source, licence and original, and how exact its position is", async ({ page }) => {
     await openMap(page, `/r/${AVENUE_RECORD.id}`);
-    const record = panel(page, AVENUE_RECORD.name);
+    const record = panelTitled(page, AVENUE_RECORD.name);
     await expect(record.getByText("Scheduled monument", { exact: true })).toBeVisible();
     await expect(record.getByText(/Exact to within about 5 m/)).toBeAttached();
     // Beside the record, the licence's short name and the credit line, not the terms in full.
@@ -141,16 +136,16 @@ test.describe("a record's page", () => {
 
     await page.goto(`/r/${FIND_RECORD.id}`);
     await expect(
-      panel(page, FIND_RECORD.name).getByText(/No finding has been linked to this record yet/),
+      panelTitled(page, FIND_RECORD.name).getByText(/No finding has been linked to this record yet/),
     ).toBeAttached();
     await expect(
-      panel(page, FIND_RECORD.name).getByText(/Published only to the one-kilometre square SU\d{4}/),
+      panelTitled(page, FIND_RECORD.name).getByText(/Published only to the one-kilometre square SU\d{4}/),
     ).toBeAttached();
   });
 
   test("shows a hostile record's words as text and links only to web addresses", async ({ page }) => {
     await openMap(page, `/r/${HOSTILE_RECORD.id}`);
-    const record = panel(page, HOSTILE_RECORD.name);
+    const record = panelTitled(page, HOSTILE_RECORD.name);
     await expect(record).toBeVisible();
     await expect(record.getByText(HOSTILE_RECORD.summary ?? "")).toBeAttached();
     await expect(record.locator("script, img, iframe, b")).toHaveCount(0);
@@ -191,7 +186,7 @@ test.describe("the search box", () => {
     await page.keyboard.press("Enter");
 
     await expect(page).toHaveURL(new RegExp(`/r/${AVENUE_RECORD.id}#m=16/`));
-    await expect(panel(page, AVENUE_RECORD.name)).toBeVisible();
+    await expect(panelTitled(page, AVENUE_RECORD.name)).toBeVisible();
     await expect(box).toHaveValue(AVENUE_RECORD.name);
 
     await box.focus();
@@ -219,7 +214,7 @@ test.describe("the record search", () => {
     page,
   }) => {
     await openMap(page, "/records");
-    const search = panel(page, "Search the records");
+    const search = panelTitled(page, "Search the records");
     await expect(search.getByRole("link", { name: AVENUE_RECORD.name })).toBeVisible();
     await expect(search.getByText(`From ${FIND_RECORD.source.name}`)).toBeAttached();
     expect(log.recordSearches[0]?.get("bbox")).toMatch(/^-?\d/);
@@ -239,7 +234,7 @@ test.describe("the record search", () => {
     for (const feature of body.features) expect(feature.properties.licence).toEqual(expect.any(String));
 
     await search.getByRole("link", { name: AVENUE_RECORD.name }).click();
-    await expect(panel(page, AVENUE_RECORD.name)).toBeVisible();
+    await expect(panelTitled(page, AVENUE_RECORD.name)).toBeVisible();
   });
 });
 
@@ -253,7 +248,7 @@ test.describe("open elsewhere", () => {
     } else {
       await page.locator(".fc-map__pane--main canvas").click({ button: "right", position: { x: 700, y: 400 } });
     }
-    const elsewhere = panel(page, "Open elsewhere");
+    const elsewhere = panelTitled(page, "Open elsewhere");
     await expect(elsewhere.getByRole("heading", { name: "Aerial photographs" })).toBeVisible();
     await expect(elsewhere.getByRole("heading", { name: "Old maps" })).toBeVisible();
     await expect(elsewhere.getByText(isPhone(page) ? "The middle of the map" : "The spot you chose")).toBeVisible();

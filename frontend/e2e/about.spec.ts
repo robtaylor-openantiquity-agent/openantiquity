@@ -1,6 +1,5 @@
-import type { Locator, Page } from "@playwright/test";
 import { metaFixture } from "../src/test/fixtures/meta.js";
-import { openMap } from "./support/app.js";
+import { openMap, panelTitled } from "./support/app.js";
 import { expect, test } from "./support/fixtures.js";
 import { withMetaApp } from "./support/meta.js";
 
@@ -13,32 +12,30 @@ import { withMetaApp } from "./support/meta.js";
 
 const ISSUES = "https://github.com/robtaylor/openantiquity/issues";
 
-function panel(page: Page, title: string): Locator {
-  return page.getByRole("complementary", { name: title });
-}
-
 test("with no contact address, the about page says how to reach the project today", async ({ page }) => {
   await openMap(page, "/about");
-  const who = panel(page, "About OpenAntiquity").getByRole("region", { name: "Who runs it" });
+  const who = panelTitled(page, "About OpenAntiquity").getByRole("region", { name: "Who runs it" });
   await expect(who).toContainText("To get in touch, use “Report a problem” below, or open an issue on GitHub.");
   await expect(who).toContainText("An issue on GitHub is public, so put nothing private in one.");
   await expect(who.getByRole("link", { name: "open an issue on GitHub" })).toHaveAttribute("href", ISSUES);
   await expect(who).not.toContainText("will be given");
   // The report form it points to is on the same page.
-  await expect(panel(page, "About OpenAntiquity").getByRole("button", { name: "Report a problem" })).toBeVisible();
+  await expect(
+    panelTitled(page, "About OpenAntiquity").getByRole("button", { name: "Report a problem" }),
+  ).toBeVisible();
 });
 
 test("with a contact address, the about page and the notices give it", async ({ page }) => {
   await withMetaApp(page, { contact: "hello@openantiquity.example" });
   await openMap(page, "/about");
-  const about = panel(page, "About OpenAntiquity");
+  const about = panelTitled(page, "About OpenAntiquity");
   await expect(about.getByRole("link", { name: "hello@openantiquity.example" })).toHaveAttribute(
     "href",
     "mailto:hello@openantiquity.example",
   );
   await expect(about.getByText("open an issue on GitHub")).toHaveCount(0);
   await about.getByRole("link", { name: /Taking something down/ }).click();
-  const notice = panel(page, "Taking something down");
+  const notice = panelTitled(page, "Taking something down");
   await expect(notice).toContainText("shouldn't be public, write to hello@openantiquity.example, whether or not");
   await expect(notice.getByText("An issue on GitHub is public")).toHaveCount(0);
 });
@@ -47,13 +44,13 @@ test("with no contact address, a notice points to the report form and GitHub, an
   page,
 }) => {
   await openMap(page, "/about/takedown");
-  const notice = panel(page, "Taking something down");
+  const notice = panelTitled(page, "Taking something down");
   await expect(notice).toContainText("shouldn't be public, use “Report a problem” on the about page, or open an issue");
   await expect(notice.getByRole("link", { name: "about page" }).first()).toHaveAttribute("href", "/about");
   await expect(notice.getByRole("link", { name: "open an issue on GitHub" }).first()).toHaveAttribute("href", ISSUES);
   await expect(notice).not.toContainText("will be given");
   await notice.getByRole("link", { name: "about page" }).first().click();
-  await expect(panel(page, "About OpenAntiquity")).toBeVisible();
+  await expect(panelTitled(page, "About OpenAntiquity")).toBeVisible();
 });
 
 test("the contribution licence is linked through the address /meta gives", async ({ page }) => {
@@ -62,11 +59,11 @@ test("the contribution licence is linked through the address /meta gives", async
     contribution_licence_url: "https://creativecommons.org/licenses/by-sa/4.0/",
   });
   await openMap(page, "/about/terms");
-  const link = panel(page, "Contributor terms").getByRole("link", { name: "CC BY-SA 4.0 licence" });
+  const link = panelTitled(page, "Contributor terms").getByRole("link", { name: "CC BY-SA 4.0 licence" });
   await expect(link).toHaveAttribute("href", "https://creativecommons.org/licenses/by-sa/4.0/");
   await expect(link).toHaveAttribute("target", "_blank");
   await openMap(page, "/about");
-  await expect(panel(page, "About OpenAntiquity").getByRole("link", { name: "CC BY-SA 4.0" })).toHaveAttribute(
+  await expect(panelTitled(page, "About OpenAntiquity").getByRole("link", { name: "CC BY-SA 4.0" })).toHaveAttribute(
     "href",
     "https://creativecommons.org/licenses/by-sa/4.0/",
   );
@@ -74,7 +71,7 @@ test("the contribution licence is linked through the address /meta gives", async
 
 test("the guide states the ladder's weights and thresholds from /meta", async ({ page }) => {
   await openMap(page, "/guide");
-  const guide = panel(page, "Guide");
+  const guide = panelTitled(page, "Guide");
   await guide.getByRole("button", { name: "How a finding climbs" }).click();
   const ladder = guide.getByRole("region", { name: "How a finding climbs" });
   await expect(ladder.getByRole("heading", { name: "How a finding climbs" })).toBeFocused();

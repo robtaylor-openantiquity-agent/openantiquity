@@ -20,6 +20,18 @@ export async function openMap(page: Page, path = BARE_MAP, wait?: { timeout: num
   await expect(page.locator(".fc-map__pane--main canvas")).toBeVisible(wait);
 }
 
+/**
+ * Avebury on the composite view at zoom 16, with the street map, the
+ * records and the findings switched on but hidden, so the terrain shows
+ * alone. Add it after a path, such as `/?panel=none${AVEBURY}`.
+ */
+export const AVEBURY = "#m=16/51.4286/-1.851/0/0&v=composite&o=osm:80:h,records:100:h,findings:100:h";
+
+/** The panel, or on a phone the sheet, whose title is `title`. */
+export function panelTitled(page: Page, title: string | RegExp): Locator {
+  return page.locator(".fc-panel").filter({ has: page.getByRole("heading", { name: title, level: 2 }) });
+}
+
 /** True at phone width, where the panel is a sheet and the map takes taps. */
 export function isPhone(page: Page): boolean {
   return (page.viewportSize()?.width ?? 0) < 720;

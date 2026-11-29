@@ -1,6 +1,5 @@
-import type { Locator, Page } from "@playwright/test";
 import { metaFixture } from "../src/test/fixtures/meta.js";
-import { BARE_MAP, openMap } from "./support/app.js";
+import { AVEBURY, BARE_MAP, openMap, panelTitled } from "./support/app.js";
 import { expect, test } from "./support/fixtures.js";
 import { serveRecordTiles } from "./support/markerTiles.js";
 
@@ -11,14 +10,8 @@ import { serveRecordTiles } from "./support/markerTiles.js";
  * service answered by a stand-in (`support/network.ts`).
  */
 
-const AVEBURY = "#m=16/51.4286/-1.851/0/0&v=composite&o=osm:80:h,records:100:h,findings:100:h";
 /** The same place with the heritage records on and the rest off. */
 const AVEBURY_RECORDS = "#m=16/51.4286/-1.851/0/0&v=composite&o=osm:80:h,records:100,findings:100:h";
-
-/** The panel, or on a phone the sheet, with this title. */
-function panel(page: Page, title: string): Locator {
-  return page.locator(".fc-panel").filter({ has: page.getByRole("heading", { name: title, level: 2 }) });
-}
 
 const NHLE = metaFixture.sources.find((source) => source.key === "nhle-scheduled");
 
@@ -53,7 +46,7 @@ for (const { id, group, served } of PUBLISHER_LAYERS) {
   test(`draws ${id} from its group, and credits it while it is on`, async ({ page, network }) => {
     if (!view) throw new Error(`the fixture has ${id}`);
     await openMap(page, `/?panel=layers${AVEBURY}`);
-    const layers = panel(page, "Layers");
+    const layers = panelTitled(page, "Layers");
     const radio = layers.getByRole("group", { name: group }).getByRole("radio", { name: view.title });
     const before = network.served[served] ?? 0;
     await radio.check();

@@ -1,8 +1,7 @@
-import type { Locator, Page } from "@playwright/test";
 import type { FindingDetail } from "../src/features/finding/types.js";
 import { FINDER, finderView } from "../src/test/fixtures/findingPage.js";
 import { fakeSession, meWith } from "./support/account.js";
-import { boxOf, isPhone, openMap, tapMap } from "./support/app.js";
+import { boxOf, isPhone, openMap, panelTitled, tapMap } from "./support/app.js";
 import { fakeFindingPage } from "./support/findingPage.js";
 import { fakeFindings } from "./support/findings.js";
 import { expect, test } from "./support/fixtures.js";
@@ -20,10 +19,6 @@ import { apiRoute } from "./support/network.js";
 const VIEW = "#m=16/51.4286/-1.8542/0/0&v=composite";
 const THE_FINDER = meWith({ handle: FINDER.handle, display_name: FINDER.display_name });
 
-function panelOf(page: Page, name: string | RegExp): Locator {
-  return page.getByRole("complementary", { name });
-}
-
 test("a spot its finder moves takes the title the server renamed it to", async ({ page }) => {
   await fakeSession(page, THE_FINDER);
   const finding = finderView({ title: "Round barrow or mound in SU 10 69" });
@@ -38,8 +33,8 @@ test("a spot its finder moves takes the title the server renamed it to", async (
     return route.fulfill({ contentType: "application/json", body: JSON.stringify(moved) });
   });
   await openMap(page, `/f/${finding.public_id}${VIEW}`);
-  await panelOf(page, finding.title).getByRole("button", { name: "Change the shape" }).click();
-  const tool = panelOf(page, "Change the shape");
+  await panelTitled(page, finding.title).getByRole("button", { name: "Change the shape" }).click();
+  const tool = panelTitled(page, "Change the shape");
   await expect(tool).toBeVisible();
   const handle = page.getByRole("button", { name: /^Point 1 of 1,/ });
   await handle.focus();
@@ -47,8 +42,8 @@ test("a spot its finder moves takes the title the server renamed it to", async (
   if (isPhone(page)) await page.getByRole("button", { name: "Done" }).click();
   await tool.getByRole("button", { name: "Save the shape" }).click();
 
-  await expect(panelOf(page, moved.title)).toBeVisible();
-  await expect(panelOf(page, moved.title).getByRole("heading", { name: moved.title })).toBeVisible();
+  await expect(panelTitled(page, moved.title)).toBeVisible();
+  await expect(panelTitled(page, moved.title).getByRole("heading", { name: moved.title })).toBeVisible();
   expect(sent).toHaveLength(1);
   expect(sent[0]).not.toHaveProperty("title");
 });
@@ -62,7 +57,7 @@ test("a line saved with no title typed is sent with none, and named by the serve
   await tapMap(page, middle.x - 60, middle.y - 30);
   await tapMap(page, middle.x + 40, middle.y - 10);
   await page.getByRole("button", { name: "Finish" }).click();
-  const form = panelOf(page, "Mark a finding");
+  const form = panelTitled(page, "Mark a finding");
   await form.getByRole("radio", { name: "Linear bank or ditch" }).click();
   // The client's guess at the name is a placeholder only, never a value.
   const title = form.getByLabel("Title");
@@ -74,5 +69,5 @@ test("a line saved with no title typed is sent with none, and named by the serve
   const [body] = findings.created;
   expect(body?.path?.points).toHaveLength(2);
   expect(body).not.toHaveProperty("title");
-  await expect(panelOf(page, /^Linear bank or ditch in SU \d{2} \d{2}$/)).toBeVisible();
+  await expect(panelTitled(page, /^Linear bank or ditch in SU \d{2} \d{2}$/)).toBeVisible();
 });

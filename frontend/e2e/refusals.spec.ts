@@ -1,5 +1,5 @@
 import type { Locator, Page } from "@playwright/test";
-import { openMap } from "./support/app.js";
+import { AVEBURY, openMap, panelTitled } from "./support/app.js";
 import { expect, test } from "./support/fixtures.js";
 import { apiRoute } from "./support/network.js";
 import { answerCompositeTiles, drawCompositeHere, repeated, serveProfile } from "./support/terrain.js";
@@ -14,8 +14,6 @@ import { answerCompositeTiles, drawCompositeHere, repeated, serveProfile } from 
  */
 
 test.use({ pageProblems: "page-errors" });
-
-const AVEBURY = "#m=16/51.4286/-1.851/0/0&v=composite&o=osm:80:h,records:100:h,findings:100:h";
 
 function notice(page: Page): Locator {
   return page.getByTestId("coverage-notice");
@@ -115,10 +113,6 @@ test.describe("a refused height profile", () => {
     return tally;
   }
 
-  function profilePanel(page: Page): Locator {
-    return page.locator(".fc-panel").filter({ has: page.getByRole("heading", { name: "Height profile", level: 2 }) });
-  }
-
   test("says why it waits when the server limits it, asks again once after the wait, and draws it", async ({
     page,
   }) => {
@@ -134,7 +128,7 @@ test.describe("a refused height profile", () => {
       });
     });
     await openMap(page, `${LINE}${AVEBURY}`);
-    const profile = profilePanel(page);
+    const profile = panelTitled(page, "Height profile");
     await expect(
       profile.getByText("Too many height profiles have been asked for just now. Asking again in 2 seconds."),
     ).toBeVisible();
@@ -156,7 +150,7 @@ test.describe("a refused height profile", () => {
       });
     });
     await openMap(page, `${LINE}${AVEBURY}`);
-    const profile = profilePanel(page);
+    const profile = panelTitled(page, "Height profile");
     await expect(profile.getByRole("heading", { name: "The heights couldn't be loaded" })).toBeVisible();
     await expect(
       profile.getByText("The heights along this line can't be read just now. Try again in a moment."),

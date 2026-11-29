@@ -1,5 +1,5 @@
-import type { Locator, Page } from "@playwright/test";
-import { isPhone, openMap, pressMap, tabTo } from "./support/app.js";
+import type { Page } from "@playwright/test";
+import { AVEBURY, isPhone, openMap, panelTitled, pressMap, tabTo } from "./support/app.js";
 import { expect, test } from "./support/fixtures.js";
 import { serveBorderCoverage, serveProfile } from "./support/terrain.js";
 
@@ -8,13 +8,6 @@ import { serveBorderCoverage, serveProfile } from "./support/terrain.js";
  * profile by mouse and by keyboard, 3D on and off, and where one-metre
  * elevation exists. Fixture mode, with the terrain API answered by stand-ins.
  */
-
-const AVEBURY = "#m=16/51.4286/-1.851/0/0&v=composite&o=osm:80:h,records:100:h,findings:100:h";
-
-/** The panel, or on a phone the sheet, with this title. */
-function panel(page: Page, title: string): Locator {
-  return page.locator(".fc-panel").filter({ has: page.getByRole("heading", { name: title, level: 2 }) });
-}
 
 /** Two points across the middle of the map, above the phone's sheet. */
 function linePoints(page: Page): Array<{ x: number; y: number }> {
@@ -30,7 +23,7 @@ function linePoints(page: Page): Array<{ x: number; y: number }> {
 test.describe("the layer panel", () => {
   test("lists each terrain view with a preview, the composite first, and credits what is on", async ({ page }) => {
     await openMap(page, `/?panel=layers${AVEBURY}`);
-    const layers = panel(page, "Layers");
+    const layers = panelTitled(page, "Layers");
     const terrain = layers.getByRole("group", { name: "Terrain from LIDAR" });
     await expect(terrain.getByRole("radio").first()).toHaveAccessibleName("Composite");
     // Every tiled preview loads, from the view's own address, the other publishers' hillshades among them.
@@ -56,7 +49,7 @@ test.describe("the layer panel", () => {
 
   test("works every view in compare and swipe", async ({ page }) => {
     await openMap(page, `/?panel=layers${AVEBURY}`);
-    const layers = panel(page, "Layers");
+    const layers = panelTitled(page, "Layers");
     await layers.getByRole("switch", { name: "Compare two layers" }).check();
     await expect(page.locator(".fc-map__pane--compare canvas")).toBeVisible();
     await layers.getByRole("tab", { name: /^Right/ }).click();
@@ -74,7 +67,7 @@ test.describe("the height profile", () => {
   test("is drawn with the mouse or a finger, and the marker follows along chart and line", async ({ page }) => {
     const log = await serveProfile(page);
     await openMap(page, `/profile${AVEBURY}`);
-    const profile = panel(page, "Height profile");
+    const profile = panelTitled(page, "Height profile");
     await expect(profile.getByRole("heading", { name: "Draw a line on the map" })).toBeVisible();
 
     const [start, end] = linePoints(page) as [{ x: number; y: number }, { x: number; y: number }];
@@ -108,13 +101,15 @@ test.describe("the height profile", () => {
 
     // Reloading the address brings the same profile back.
     await page.reload();
-    await expect(panel(page, "Height profile").getByRole("slider", { name: "Height along the line" })).toBeVisible();
+    await expect(
+      panelTitled(page, "Height profile").getByRole("slider", { name: "Height along the line" }),
+    ).toBeVisible();
   });
 
   test("is drawn with the keyboard alone", async ({ page }) => {
     const log = await serveProfile(page);
     await openMap(page, `/profile${AVEBURY}`);
-    const profile = panel(page, "Height profile");
+    const profile = panelTitled(page, "Height profile");
     await expect(page.getByTestId("profile-crosshair")).toBeVisible();
 
     const add = profile.getByRole("button", { name: "Add a point at the cross" });
@@ -196,7 +191,7 @@ test.describe("coverage", () => {
     await serveBorderCoverage(page);
     await openMap(page, "/?panel=layers#m=12/51.68/-2.73/0/0&v=composite&o=osm:80:h,records:100:h,findings:100:h");
     await expect(page.getByTestId("coverage-notice")).toContainText("Shaded squares have no one-metre LIDAR");
-    const layers = panel(page, "Layers");
+    const layers = panelTitled(page, "Layers");
     await layers.getByRole("switch", { name: "Where there's one-metre LIDAR" }).check();
     await expect(layers.getByTestId("coverage-summary")).toContainText(
       /In view: 2022 composite, flown between 2005 and 2022, with \d+ of \d+/,

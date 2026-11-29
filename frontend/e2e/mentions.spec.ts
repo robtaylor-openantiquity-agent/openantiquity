@@ -3,7 +3,7 @@ import type { FindingDetail } from "../src/features/finding/types.js";
 import { EXPERT, evidenceFixture, seenFixture, squareFixture } from "../src/test/fixtures/findingPage.js";
 import { mentionFixture, paperMentionFixture } from "../src/test/fixtures/mentions.js";
 import { fakeSession, meWith } from "./support/account.js";
-import { openMap } from "./support/app.js";
+import { openMap, sheetTo } from "./support/app.js";
 import { fakeFindingPage } from "./support/findingPage.js";
 import { expect, test } from "./support/fixtures.js";
 import { fakeMentions } from "./support/mentions.js";
@@ -28,23 +28,13 @@ async function openFinding(page: Page, finding: FindingDetail): Promise<Locator>
   return panel;
 }
 
-/** Bring the sheet to full on a phone, so a section low on the page has room. */
-async function fullSheet(page: Page): Promise<void> {
-  if ((page.viewportSize()?.width ?? 0) >= 720) return;
-  const handle = page.getByRole("button", { name: /Press to resize/ });
-  for (let i = 0; i < 3; i++) {
-    if ((await page.locator(".fc-shell").getAttribute("data-sheet")) === "full") return;
-    await handle.click();
-  }
-}
-
 test("a member adds a mention after seeing what it is, and finds it in the recent feed", async ({ page }) => {
   await fakeSession(page, MEMBER);
   const finding = seenFixture();
   await fakeFindingPage(page, finding, AS_MEMBER);
   const mentions = await fakeMentions(page, finding, { ...AS_MEMBER, mentions: [paperMentionFixture()] });
   const panel = await openFinding(page, finding);
-  await fullSheet(page);
+  await sheetTo(page, "full");
   const section = panel.getByRole("region", { name: "Mentions" });
   await expect(section.getByRole("link", { name: /Prehistoric round barrows/ })).toBeVisible();
 
@@ -98,7 +88,7 @@ test("a mention whose page gave nothing is saved by its address alone, and says 
     published_at: null,
   });
   const panel = await openFinding(page, finding);
-  await fullSheet(page);
+  await sheetTo(page, "full");
   const section = panel.getByRole("region", { name: "Mentions" });
   await expect(section.getByText(/Nobody has said where it was talked about yet/)).toBeVisible();
   await section.getByRole("button", { name: "Add a mention" }).click();
@@ -126,7 +116,7 @@ test.describe("a refusal", () => {
     const mentions = await fakeMentions(page, finding, AS_MEMBER);
     mentions.failNext("POST mention", 409, "mention_exists", "That's already mentioned on this finding.");
     const panel = await openFinding(page, finding);
-    await fullSheet(page);
+    await sheetTo(page, "full");
     const section = panel.getByRole("region", { name: "Mentions" });
     await section.getByRole("button", { name: "Add a mention" }).click();
     await section.getByRole("textbox", { name: "Address" }).fill(VIDEO);
@@ -151,7 +141,7 @@ test("the person who added a mention can remove it, and nobody else is offered t
   await fakeFindingPage(page, finding, AS_MEMBER);
   const mentions = await fakeMentions(page, finding, { ...AS_MEMBER, mentions: [mine, paperMentionFixture()] });
   const panel = await openFinding(page, finding);
-  await fullSheet(page);
+  await sheetTo(page, "full");
   const list = panel.getByRole("list", { name: "Mentions of this finding" });
   await expect(list.getByRole("article")).toHaveCount(2);
   await expect(list.getByRole("button", { name: "Remove" })).toHaveCount(1);
@@ -224,7 +214,7 @@ test("the timeline lists what happened on the ground, and a visit is logged afte
     }),
   );
   const panel = await openFinding(page, finding);
-  await fullSheet(page);
+  await sheetTo(page, "full");
   const timeline = panel.getByRole("region", { name: "Timeline" });
   const entries = timeline.getByRole("list", { name: "What happened, oldest first" }).getByRole("listitem");
   await expect(entries).toHaveCount(2);

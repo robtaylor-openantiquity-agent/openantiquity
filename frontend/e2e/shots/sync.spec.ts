@@ -8,7 +8,7 @@ import {
   OUT_OF_REACH_ACTIONS,
 } from "../../src/test/fixtures/people.js";
 import { fakeSession, meWith } from "../support/account.js";
-import { isPhone, openMap } from "../support/app.js";
+import { openMap, sheetTo } from "../support/app.js";
 import { withMetaApp } from "../support/meta.js";
 import { fakeModeration } from "../support/moderation.js";
 import { stubNetwork } from "../support/network.js";
@@ -33,12 +33,6 @@ async function shoot(page: Page, name: string): Promise<void> {
   await page.waitForTimeout(400);
   const size = page.viewportSize();
   await page.screenshot({ path: join(OUT, `sync-${name}-${size?.width}x${size?.height}.png`) });
-}
-
-/** On a phone, raise the sheet to its full stop. */
-async function fullSheet(page: Page): Promise<void> {
-  if (!isPhone(page)) return;
-  await page.getByRole("button", { name: /Panel is .* Press to resize\./ }).click();
 }
 
 test.beforeEach(async ({ page }) => {
@@ -70,7 +64,7 @@ test("the member lookup", async ({ page }) => {
     const lookup = page.getByRole("region", { name: "Find a member" });
     await lookup.getByRole("heading", { name: "Find a member" }).waitFor();
     await page.waitForTimeout(300);
-    await fullSheet(page);
+    await sheetTo(page, "full");
     await lookup.scrollIntoViewIfNeeded();
     await shoot(page, `lookup-${name}`);
   }
@@ -90,7 +84,7 @@ for (const [name, refusal] of [
     await openMap(page, "/mod/members?handle=KeenLynchet7");
     const lookup = page.getByRole("region", { name: "Find a member" });
     await lookup.getByRole("heading", { level: 3 }).nth(1).waitFor();
-    await fullSheet(page);
+    await sheetTo(page, "full");
     await lookup.scrollIntoViewIfNeeded();
     await shoot(page, `lookup-refused-${name}`);
   });
@@ -101,12 +95,12 @@ test("the about page and a notice, without a contact address", async ({ page }) 
   const about = page.getByRole("complementary", { name: "About OpenAntiquity" });
   await about.getByRole("region", { name: "Who runs it" }).waitFor();
   await shoot(page, "about-no-contact");
-  await fullSheet(page);
+  await sheetTo(page, "full");
   await about.getByRole("region", { name: "Where the data comes from" }).scrollIntoViewIfNeeded();
   await shoot(page, "about-licence");
   await openMap(page, "/about/takedown");
   await page.getByRole("complementary", { name: "Taking something down" }).waitFor();
-  await fullSheet(page);
+  await sheetTo(page, "full");
   await page.getByRole("heading", { name: "Asking us to take something down" }).scrollIntoViewIfNeeded();
   await shoot(page, "notice-no-contact");
 });
@@ -117,7 +111,7 @@ test("the about page and a notice, with a contact address", async ({ page }) => 
   await page.getByRole("region", { name: "Who runs it" }).waitFor();
   await shoot(page, "about-contact");
   await openMap(page, "/about/takedown");
-  await fullSheet(page);
+  await sheetTo(page, "full");
   await page.getByRole("heading", { name: "Asking us to take something down" }).scrollIntoViewIfNeeded();
   await shoot(page, "notice-contact");
 });
@@ -125,7 +119,7 @@ test("the about page and a notice, with a contact address", async ({ page }) => 
 test("the guide's ladder", async ({ page }) => {
   await openMap(page, "/guide");
   const guide = page.getByRole("complementary", { name: "Guide" });
-  await fullSheet(page);
+  await sheetTo(page, "full");
   await guide.getByRole("heading", { name: "How a finding climbs" }).scrollIntoViewIfNeeded();
   await shoot(page, "ladder-top");
   await guide.getByRole("list", { name: "The steps" }).getByRole("listitem").nth(3).scrollIntoViewIfNeeded();
