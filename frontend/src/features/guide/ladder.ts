@@ -32,7 +32,7 @@ export function shareWords(share: number): string {
 const SMALL_COUNTS = ["none", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine"];
 
 /** A count of people or kinds, in words under ten: "two", "12". */
-export function countWords(value: number): string {
+export function smallCountWords(value: number): string {
   return (Number.isInteger(value) && SMALL_COUNTS[value]) || numberWords(value);
 }
 
@@ -41,8 +41,8 @@ export function countWords(value: number): string {
  * are one exactly, and otherwise both as percentages, rounded to whole ones.
  */
 export function shareRangeWords(low: number, high: number): [string, string] {
-  const fractions = [shareWords(low), shareWords(high)];
-  if (fractions.every((words) => !words.endsWith("%"))) return [fractions[0] ?? "", fractions[1] ?? ""];
+  const fractions: [string, string] = [shareWords(low), shareWords(high)];
+  if (fractions.every((words) => !words.endsWith("%"))) return fractions;
   const percent = (share: number) => `${Math.round(share * 100)}%`;
   return [percent(low), percent(high)];
 }
@@ -70,9 +70,9 @@ type Words = (meta: Meta, label: (id: string) => string) => string;
 /** What each step above the first needs, by tier id. */
 const TIER_WORDS: Record<string, Words> = {
   seen: ({ ladder: { seen } }) =>
-    `Yes answers from other people add up to ${numberWords(seen.weight)} or more, from at least ${countWords(seen.observers)} people, and are at least ${shareWords(seen.ratio)} of the weight of every answer.`,
+    `Yes answers from other people add up to ${numberWords(seen.weight)} or more, from at least ${smallCountWords(seen.observers)} people, and are at least ${shareWords(seen.ratio)} of the weight of every answer.`,
   corroborated: ({ ladder: { corroborated: rule, evidence } }, label) =>
-    `${label("seen")}, and at least ${countWords(rule.strands)} kinds of evidence at the desk support it, each added by someone other than the finder or endorsed by someone whose answer counts for at least ${numberWords(evidence.endorsement_weight)}. Answers naming what it is add up to ${numberWords(rule.class_support)} or more, and at least ${shareWords(rule.class_agreement)} of that weight, from at least ${countWords(rule.class_people)} people, names the same thing.`,
+    `${label("seen")}, and at least ${smallCountWords(rule.strands)} kinds of evidence at the desk support it, each added by someone other than the finder or endorsed by someone whose answer counts for at least ${numberWords(evidence.endorsement_weight)}. Answers naming what it is add up to ${numberWords(rule.class_support)} or more, and at least ${shareWords(rule.class_agreement)} of that weight, from at least ${smallCountWords(rule.class_people)} people, names the same thing.`,
   probable: (meta, label) => {
     const { probable } = meta.ladder;
     const checks = listWords(

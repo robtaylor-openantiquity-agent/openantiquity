@@ -2,11 +2,11 @@ import { describe, expect, it } from "vitest";
 import type { Meta } from "../../api/meta.js";
 import { metaFixture } from "../../test/fixtures/meta.js";
 import {
-  countWords,
   ladderRules,
   numberWords,
   shareRangeWords,
   shareWords,
+  smallCountWords,
   stateRules,
   timesWords,
   weightWords,
@@ -39,10 +39,10 @@ describe("numbers in words", () => {
   });
 
   it("writes a count under ten in words", () => {
-    expect(countWords(2)).toBe("two");
-    expect(countWords(9)).toBe("nine");
-    expect(countWords(10)).toBe("10");
-    expect(countWords(2.5)).toBe("2.5");
+    expect(smallCountWords(2)).toBe("two");
+    expect(smallCountWords(9)).toBe("nine");
+    expect(smallCountWords(10)).toBe("10");
+    expect(smallCountWords(2.5)).toBe("2.5");
   });
 
   it("writes two shares in one sentence alike, as fractions only when both are", () => {

@@ -26,3 +26,15 @@ describe("how long a refused profile waits", () => {
     expect(profileWait(new Error("Failed to fetch"))).toBeNull();
   });
 });
+
+describe("why a profile was put off", () => {
+  it("is read from the refusal's code, whatever status carries it", () => {
+    expect(profileRefusal(putOff(2000, 503, "rate_limited"))?.words).toBe(
+      "Too many height profiles have been asked for just now.",
+    );
+    expect(profileRefusal(putOff(2000, 429, "elevation_unavailable"))?.words).toBe(
+      "The heights along this line can't be read just now.",
+    );
+    expect(profileRefusal(putOff(2000, 503, "tiles_busy"))).toBeNull();
+  });
+});

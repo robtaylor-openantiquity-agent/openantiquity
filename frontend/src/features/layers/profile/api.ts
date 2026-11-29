@@ -23,17 +23,17 @@ export function fetchProfile(points: readonly LngLat[], signal?: AbortSignal): P
  * in development is still adding it. A profile refused so is asked for once
  * more after the wait (`profileWait`).
  */
-const PUT_OFF: Readonly<Record<string, { status: number; words: string }>> = {
-  rate_limited: { status: 429, words: "Too many height profiles have been asked for just now." },
-  elevation_unavailable: { status: 503, words: "The heights along this line can't be read just now." },
-  elevation_preparing: { status: 503, words: "The heights along this line are being added now." },
+const PUT_OFF: Readonly<Record<string, string>> = {
+  rate_limited: "Too many height profiles have been asked for just now.",
+  elevation_unavailable: "The heights along this line can't be read just now.",
+  elevation_preparing: "The heights along this line are being added now.",
 };
 
 /** Why the server put a profile off, in a sentence, and the wait it named, or null for any other failure. */
 export function profileRefusal(error: unknown): { words: string; wait: number | null } | null {
   if (!(error instanceof ApiError) || !Object.hasOwn(PUT_OFF, error.code)) return null;
-  const known = PUT_OFF[error.code];
-  return known?.status === error.status ? { words: known.words, wait: error.retryAfterMs } : null;
+  const words = PUT_OFF[error.code];
+  return words === undefined ? null : { words, wait: error.retryAfterMs };
 }
 
 /**

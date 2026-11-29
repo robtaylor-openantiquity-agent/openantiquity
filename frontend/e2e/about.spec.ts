@@ -1,3 +1,4 @@
+import { ISSUES_URL } from "../src/features/problem/repository.js";
 import { metaFixture } from "../src/test/fixtures/meta.js";
 import { AVEBURY, openMap, panelTitled } from "./support/app.js";
 import { expect, test } from "./support/fixtures.js";
@@ -11,14 +12,12 @@ import { drawCompositeHere } from "./support/terrain.js";
  * `/meta`'s address, and the ladder's weights and thresholds from `/meta`.
  */
 
-const ISSUES = "https://github.com/robtaylor/openantiquity/issues";
-
 test("with no contact address, the about page says how to reach the project today", async ({ page }) => {
   await openMap(page, "/about");
   const who = panelTitled(page, "About OpenAntiquity").getByRole("region", { name: "Who runs it" });
   await expect(who).toContainText("To get in touch, use “Report a problem” below, or open an issue on GitHub.");
   await expect(who).toContainText("An issue on GitHub is public, so put nothing private in one.");
-  await expect(who.getByRole("link", { name: "open an issue on GitHub" })).toHaveAttribute("href", ISSUES);
+  await expect(who.getByRole("link", { name: "open an issue on GitHub" })).toHaveAttribute("href", ISSUES_URL);
   await expect(who).not.toContainText("will be given");
   // The report form it points to is on the same page.
   await expect(
@@ -58,7 +57,10 @@ test("with no contact address, a notice points to the report form and GitHub, an
   const notice = panelTitled(page, "Taking something down");
   await expect(notice).toContainText("shouldn't be public, use “Report a problem” on the about page, or open an issue");
   await expect(notice.getByRole("link", { name: "about page" }).first()).toHaveAttribute("href", "/about");
-  await expect(notice.getByRole("link", { name: "open an issue on GitHub" }).first()).toHaveAttribute("href", ISSUES);
+  await expect(notice.getByRole("link", { name: "open an issue on GitHub" }).first()).toHaveAttribute(
+    "href",
+    ISSUES_URL,
+  );
   await expect(notice).not.toContainText("will be given");
   await notice.getByRole("link", { name: "about page" }).first().click();
   await expect(panelTitled(page, "About OpenAntiquity")).toBeVisible();
