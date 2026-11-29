@@ -59,7 +59,10 @@ describe("the about page", () => {
   it("gives a web address from /meta as a link in another tab", async () => {
     serve({ ...metaFixture, app: { ...metaFixture.app, contact: "https://openantiquity.example/contact" } });
     const panel = await openPanel("/about", "About OpenAntiquity");
-    const link = panel.getByRole("link", { name: "https://openantiquity.example/contact" });
+    // It says, to a screen reader as well, that it opens in another tab.
+    const link = panel.getByRole("link", {
+      name: /^https:\/\/openantiquity\.example\/contact ?\(opens in a new tab\)$/,
+    });
     expect(link).toHaveAttribute("href", "https://openantiquity.example/contact");
     expect(link).toHaveAttribute("target", "_blank");
   });
@@ -88,7 +91,7 @@ describe("the about page", () => {
       },
     });
     const panel = await openPanel("/about", "About OpenAntiquity");
-    const link = panel.getByRole("link", { name: "CC BY-SA 4.0" });
+    const link = panel.getByRole("link", { name: /^CC BY-SA 4\.0 ?\(opens in a new tab\)$/ });
     expect(link).toHaveAttribute("href", "https://creativecommons.org/licenses/by-sa/4.0/");
     expect(link).toHaveAttribute("target", "_blank");
   });
@@ -161,7 +164,7 @@ describe("the notices", () => {
     expect(panel.getByRole("note")).toHaveTextContent("Draft");
     expect(document.getElementById("terms")).not.toBeNull();
     expect(panel.getByText(/must be 16 or over/)).toBeInTheDocument();
-    expect(panel.getByRole("link", { name: "CC BY 4.0 licence" })).toHaveAttribute(
+    expect(panel.getByRole("link", { name: /^CC BY 4\.0 licence ?\(opens in a new tab\)$/ })).toHaveAttribute(
       "href",
       "https://creativecommons.org/licenses/by/4.0/",
     );
@@ -229,7 +232,7 @@ describe("the notices", () => {
       },
     });
     const panel = await openPanel("/about/terms", "Contributor terms");
-    expect(panel.getByRole("link", { name: "CC0 1.0 licence" })).toHaveAttribute(
+    expect(panel.getByRole("link", { name: /^CC0 1\.0 licence ?\(opens in a new tab\)$/ })).toHaveAttribute(
       "href",
       "https://creativecommons.org/publicdomain/zero/1.0/",
     );

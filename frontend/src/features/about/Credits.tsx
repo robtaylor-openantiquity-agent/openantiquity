@@ -1,5 +1,4 @@
 import { useQuery } from "@tanstack/react-query";
-import { ExternalLink } from "lucide-react";
 import { useDeferredValue, useMemo, useState } from "react";
 import { isTransient } from "../../api/client.js";
 import type { Meta } from "../../api/meta.js";
@@ -9,19 +8,7 @@ import { Field } from "../../ui/Field.js";
 import { Skeleton } from "../../ui/Skeleton.js";
 import { fetchLiveSources, recordKeys } from "../records/api.js";
 import { type Credit, creditCount, creditGroups, searchCredits } from "./creditList.js";
-
-/** A link to another site, or just its words when the address isn't a web address. */
-function OutLink({ address, children }: { address: string; children: string }) {
-  const href = safeHref(address);
-  if (!href) return <>{children}</>;
-  return (
-    <a href={href} target="_blank" rel="noopener noreferrer">
-      {children}
-      <ExternalLink size={12} aria-hidden className="fc-about__external" />
-      <span className="fc-visually-hidden"> (opens in a new tab)</span>
-    </a>
-  );
-}
+import { OutLink } from "./OutLink.js";
 
 export function CreditItem({ credit }: { credit: Credit }) {
   return (

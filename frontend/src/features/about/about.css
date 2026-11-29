@@ -10,11 +10,6 @@
   font-size: 13px;
 }
 
-.fc-about__external {
-  margin-left: 3px;
-  vertical-align: -1px;
-}
-
 .fc-about__draft {
   display: flex;
   gap: 10px;

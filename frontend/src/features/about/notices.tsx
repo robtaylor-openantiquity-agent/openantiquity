@@ -16,6 +16,7 @@ import { safeHref } from "../../map/attribution.js";
 import { listWords } from "../../ui/listWords.js";
 import { ISSUES_URL } from "../problem/repository.js";
 import { ageBandWords, minimumAge, offersEmailLink, signInProviders, takesUnder18s } from "./facts.js";
+import { OutLink } from "./OutLink.js";
 
 export type NoticeId = "terms" | "privacy" | "reporting" | "takedown";
 
@@ -34,14 +35,7 @@ function contactOf(meta: Meta): string | null {
 
 /** The contact address as a link: a web address opens in another tab, and anything else is an email address. */
 function ContactAddress({ contact }: { contact: string }) {
-  const web = contact.startsWith("https://") ? safeHref(contact) : null;
-  if (web) {
-    return (
-      <a href={web} target="_blank" rel="noopener noreferrer">
-        {contact}
-      </a>
-    );
-  }
+  if (contact.startsWith("https://") && safeHref(contact)) return <OutLink address={contact}>{contact}</OutLink>;
   const email = contact.replace(/^mailto:/, "");
   return <a href={`mailto:${email}`}>{email}</a>;
 }
@@ -129,14 +123,7 @@ function More({ title, children }: { title: string; children: ReactNode }) {
 /** The contribution licence, linked to where `/meta` says it can be read. */
 export function Licence({ meta, words }: { meta: Meta; words?: string }) {
   const { contribution_licence: licence, contribution_licence_url: url } = meta.app;
-  const text = words ?? `${licence} licence`;
-  const href = safeHref(url);
-  if (!href) return <>{text}</>;
-  return (
-    <a href={href} target="_blank" rel="noopener noreferrer">
-      {text}
-    </a>
-  );
+  return <OutLink address={url}>{words ?? `${licence} licence`}</OutLink>;
 }
 
 function Terms({ meta }: { meta: Meta }) {
