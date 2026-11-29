@@ -562,6 +562,23 @@ describe("coverage", () => {
       expect(screen.queryByText(/Those parts are blank for now/)).toBeNull();
     });
 
+    it("forgets a tile given up once another attempt has drawn the terrain, with no move of the map", async () => {
+      open("/#m=15/51.4286/-1.8542/0/0&v=composite");
+      const map = await mapReady();
+      await ask(tile(), apiError(503, "elevation_unavailable", "Not now.")).done;
+      expect(await screen.findByTestId("coverage-notice")).toHaveTextContent("Those parts are blank for now.");
+      act(() => map.fire("idle"));
+      expect(screen.getByText(/Those parts are blank for now/)).toBeInTheDocument();
+      // "Try again", or the map's own second attempt, loads the source again where it stands. Refused again, it stays said.
+      await ask(tile(), apiError(503, "elevation_unavailable", "Not now.")).done;
+      act(() => map.fire("idle"));
+      expect(screen.getByText(/Those parts are blank for now/)).toBeInTheDocument();
+      // Drawn this time, with nothing refused, there is nothing left to say.
+      act(() => map.fire("sourcedata", { dataType: "source", sourceId: "view-composite", tile: {} }));
+      act(() => map.fire("idle"));
+      expect(screen.queryByText(/Those parts are blank for now/)).toBeNull();
+    });
+
     it("keeps saying a tile was given up while another is asked for again, and after that one is drawn", async () => {
       open("/#m=15/51.4286/-1.8542/0/0&v=composite");
       const map = await mapReady();

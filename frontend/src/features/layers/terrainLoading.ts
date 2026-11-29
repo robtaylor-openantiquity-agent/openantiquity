@@ -35,9 +35,9 @@ interface TerrainLoadingState {
    * The latest refusal of a tile of the terrain in view. One being asked for
    * again is forgotten once the terrain is in, or the map moves. One given
    * up leaves its part of the map blank, so it is kept until another view is
-   * chosen, or the map has moved and the terrain then drawn has come in with
-   * none of it refused. A refusal being asked for again never replaces one
-   * given up.
+   * chosen, or the map comes to rest having drawn a tile of the terrain and
+   * had none refused since it last rested. A refusal being asked for again
+   * never replaces one given up.
    */
   refusal: TerrainRefusal | null;
   setPreparing: (preparing: boolean) => void;
@@ -88,16 +88,20 @@ export function terrainTilePrefix(meta: Meta, viewId: string, origin: string): s
  *
  * A move doesn't mend a tile given up: MapLibre keeps a failed tile that is
  * still in view and doesn't ask for it again. So the refusal is forgotten
- * only once the map is idle after a move in which a tile of the terrain was
- * drawn and none was refused. A move that brought no tiles leaves it said.
+ * only once the map is idle having drawn a tile of the terrain, and had none
+ * refused, since it was last idle. That is so after a move to ground that
+ * draws, and after another attempt at the source that succeeds, which loads
+ * its tiles again with no move at all. A move that brought no tiles leaves
+ * it said.
  */
 export function useTerrainLoadingOnMap(meta: Meta, main: MapLibreMap | null): void {
   useEffect(() => {
     if (!main || !isMapLive(main)) return;
     const { setPreparing, setRefusal } = useTerrainLoading.getState();
     let timer: ReturnType<typeof setTimeout> | null = null;
-    /** Since the map last started moving with a refusal given up: whether a tile was drawn, and one refused. */
-    let moved: { drawn: boolean; refused: boolean } | null = null;
+    /** Since the map was last idle: whether a tile of the terrain was drawn, and whether one was refused. */
+    let drawn = false;
+    let refused = false;
     const watched = (event: MapDataEvent): boolean =>
       event.dataType === "source" && event.sourceId === terrainSourceOf(meta, useMapStore.getState().mainView);
     const settle = (): void => {
@@ -107,22 +111,15 @@ export function useTerrainLoadingOnMap(meta: Meta, main: MapLibreMap | null): vo
       // A tile that was asked for again is in now. One given up still leaves its part blank.
       if (useTerrainLoading.getState().refusal?.retrying) setRefusal(null);
     };
-    const forget = (): void => {
-      moved = null;
-      setRefusal(null);
-    };
     const onMoveStart = (): void => {
-      const { refusal } = useTerrainLoading.getState();
-      if (refusal === null) return;
-      if (refusal.retrying) forget();
-      else moved = { drawn: false, refused: false };
+      // The move drops the tiles that were waiting, so nothing is being asked for again.
+      if (useTerrainLoading.getState().refusal?.retrying) setRefusal(null);
     };
     const onIdle = (): void => {
       settle();
-      if (moved === null) return;
-      const { drawn, refused } = moved;
-      moved = null;
       if (drawn && !refused) setRefusal(null);
+      drawn = false;
+      refused = false;
     };
     const onLoading = (event: MapDataEvent): void => {
       if (!watched(event) || timer !== null || useTerrainLoading.getState().preparing) return;
@@ -133,18 +130,18 @@ export function useTerrainLoadingOnMap(meta: Meta, main: MapLibreMap | null): vo
     };
     const onData = (event: MapDataEvent): void => {
       if (!watched(event) || event.dataType !== "source") return;
-      if (moved !== null && event.tile) moved.drawn = true;
+      if (event.tile) drawn = true;
       if (event.isSourceLoaded) settle();
     };
     const onRefused = ({ url, code, retrying }: TileRefusal): void => {
       const prefix = terrainTilePrefix(meta, useMapStore.getState().mainView, window.location.origin);
       if (prefix === null || !url.startsWith(prefix)) return;
-      if (moved !== null) moved.refused = true;
+      refused = true;
       setRefusal({ code, retrying });
     };
     const stopListening = onTileRefused(onRefused);
     const unsubscribe = useMapStore.subscribe((next, previous) => {
-      if (next.mainView !== previous.mainView) forget();
+      if (next.mainView !== previous.mainView) setRefusal(null);
     });
     main.on("dataloading", onLoading);
     main.on("sourcedata", onData);
@@ -158,7 +155,7 @@ export function useTerrainLoadingOnMap(meta: Meta, main: MapLibreMap | null): vo
       main.off("idle", onIdle);
       main.off("movestart", onMoveStart);
       settle();
-      forget();
+      setRefusal(null);
     };
   }, [meta, main]);
 }
