@@ -2,7 +2,7 @@
 
 *Reference: the current design as it stands in the code. The why lives in the decision records linked from each section; the not-yet-built work is under [Implementation status](#implementation-status). Present tense means "true today". If a claim here is stale, the code moved and this doc didn't.*
 
-Terrain is OpenAntiquity's own drawing of the ground: England's 1 m LIDAR elevation, held in a mirror of cloud-optimised GeoTIFFs, rendered on the server into archaeological visualisations and Terrarium elevation tiles, and read for point heights, height profiles and a coverage layer ([Decision 0006](decisions/0006-terrain-tiles-are-rendered-from-raw-elevation.md)). The backend's code is `backend/src/fieldclub/terrain/`, with the routes in `api/tiles.py`, `api/terrain.py` and `api/geo_point.py`, and the terrain views of the layer catalogue in `layers.py`. The sources themselves are catalogued in [LIDAR sources](../sources/lidar.md) and [England LIDAR bulk supply](../sources/lidar-england-bulk-supply.md). How the map draws terrain, its notices and its terrain tools, the height profile panel among them, are in [Map](map.md). The full route list, the error envelope and the rate limiter are in [API](api.md). Where the mirror is hosted is in [infra/README.md](../../infra/README.md).
+Terrain is OpenAntiquity's own drawing of the ground: England's 1 m LIDAR elevation, held in a mirror of cloud-optimised GeoTIFFs, rendered on the server into archaeological visualisations and Terrarium elevation tiles, and read for point heights, height profiles and a coverage layer ([Decision 0006](decisions/0006-terrain-tiles-are-rendered-from-raw-elevation.md)). The backend's code is `backend/src/fieldclub/terrain/`, with the routes in `api/tiles.py`, `api/terrain.py` and `api/geo_point.py`, and the terrain views of the layer catalogue in `layers.py`. The sources themselves are catalogued in [LIDAR sources](../sources/lidar.md) and [England LIDAR bulk supply](../sources/lidar-england-bulk-supply.md). [Map](map.md) holds how the map draws terrain, its notices and its terrain tools, the height profile panel among them. The full route list, the error envelope and the rate limiter are in [API](api.md). Where the mirror is hosted is in [infra/README.md](../../infra/README.md).
 
 ## The catalogue
 
@@ -27,7 +27,7 @@ The mirror only adds files and never replaces one. `MirrorStore.publish` uploads
 `Mirror.ensure(name)` returns the path GDAL should open, adding the tile first when it is missing:
 
 1. A name not in the catalogue answers None.
-2. A tile the mirror holds answers its path. Tiles once seen are remembered in the process, since no mirror file is ever removed.
+2. A tile the mirror holds answers its path. Tiles once seen are remembered in the process. No code removes a mirror file.
 3. A tile that failed lately is refused at once with `elevation_unavailable`, unless `retry_failed=True`, which `fieldclub-terrain mirror` passes. The failures it remembers are in the table below.
 4. A mirror with no fetchers adds nothing: it raises `elevation_unavailable` before any lock is written.
 5. Otherwise the tile is added under three locks: a `threading.Lock` per tile in the process, an `fcntl` file lock at `<work dir>/locks/<tile>.lock` across processes, and, for a mirror in a bucket, an `ObjectLock` at `locks/<tile>.lock` in the bucket across machines. Whoever held the lock first may have added the tile, so it is looked for again.
@@ -66,7 +66,7 @@ No log line or error names the host, the port or the credentials, and no error c
 - A 404 means "no object" only when its code is `NoSuchKey` (`storage.s3_refusal`). A missing bucket or a refused key is an error, so a misnamed bucket fails at its first read and isn't taken for an empty folder (`NoSuchBucket`).
 - `ObjectLock` is the lock for a bucket. Whoever creates `locks/<tile>.lock` holds it, and a heartbeat thread rewrites it every quarter of `FIELDCLUB_TERRAIN_LOCK_STALE_S` (90 s by default). Every write carries a random value, so its ETag is new each time. A refused rewrite is tried again while the lock still names its holder, so only another owner, or none, ends a heartbeat. A waiter polls from 0.5 s, doubling up to 5 s. A lock not rewritten for `FIELDCLUB_TERRAIN_LOCK_STALE_S` is removed by its ETag, so a take-over can only remove the very lock it saw stale, and the waiters race to create it again. A waiter that has waited `FIELDCLUB_TERRAIN_LOCK_WAIT_S` (120 s) raises 503 `elevation_busy` (`LockTimeoutError`).
 
-`configure_gdal_for_s3` gives GDAL the endpoint from `AWS_ENDPOINT_URL_S3`: its host as `AWS_S3_ENDPOINT`, `AWS_HTTPS` as the address says, and `AWS_VIRTUAL_HOSTING=FALSE`, none of them a secret. It writes them into the process's environment, because an option set through rasterio reaches only the thread that set it and tiles are drawn on threads of their own. The API's lifespan (`main._lifespan`) and `terrain.cli.main` call it before starting any thread, and every `S3Folder` calls it again ([Decision 0027](decisions/0027-the-web-app-never-fetches-elevation-and-a-deploy-checks-the-mirror-first.md)).
+`configure_gdal_for_s3` gives GDAL the endpoint from `AWS_ENDPOINT_URL_S3`: its host as `AWS_S3_ENDPOINT`, `AWS_HTTPS` as the address says, and `AWS_VIRTUAL_HOSTING=FALSE`, none of them a secret. It writes them into the process's environment, where GDAL finds them on every thread. The API's lifespan (`main._lifespan`) and `terrain.cli.main` call it before starting any thread, and every `S3Folder` calls it again ([Decision 0027](decisions/0027-the-web-app-never-fetches-elevation-and-a-deploy-checks-the-mirror-first.md)).
 
 ## The national overview
 
@@ -80,7 +80,7 @@ Zooms below 13 read one national COG at 8 m instead of the 1 m tiles (`terrain/n
 4. The COG is uploaded as `england-<build>.tif`, where `<build>` is a hash of the format, the mirror's edition and the tiles it holds (`build_id`), and `national.json` is replaced to name it.
 5. Build files other than the new one and the one it replaced are removed. Only names `filename_for` makes are ever removed.
 
-So a build reads only tiles no chunk holds yet, and an interrupted build resumes at the next unfinished chunk. A build of the same tiles as the current one reports it is up to date and writes nothing. An empty mirror raises `overview_nothing_to_build`. One build runs at a time per work directory, by a file lock that answers 409 `overview_build_running`, and per bucket, by the lock object `locks/build.lock`. Each build starts by removing the staged files a killed build left. All of England needs about 8 GB of local disk: 4.2 GB of chunks, kept between builds, and the 3.5 GB COG staged before upload.
+So a build reads only tiles no chunk holds yet, and an interrupted build resumes at the next unfinished chunk. A build of the same tiles as the current one reports it is up to date and writes nothing. An empty mirror raises 500 `overview_nothing_to_build`. One build runs at a time per work directory, by a file lock that answers 409 `overview_build_running`, and per bucket, by the lock object `locks/build.lock`. Each build starts by removing the staged files a killed build left. All of England needs about 8 GB of local disk: 4.2 GB of chunks, kept between builds, and the 3.5 GB COG staged before upload.
 
 **Reading.** `Overview.snapshot()` reads `national.json` at most once a minute (`REFRESH_S = 60`) and hands out one `OverviewSnapshot` per build. A manifest that can't be read keeps the build already in use. A map tile takes one snapshot for everything it does, so its pixels, its cache key and its URL token name the same build. The snapshot's edition is `<mirror edition>.n1-<build>`, or `...n1-none` before any build (`overview_edition`).
 
@@ -126,7 +126,7 @@ A low-zoom read is cacheable when the build holds every 5 km tile it touches, wi
 A tile's elevation is read once, with the elevation buffer round it, and cached in `Storage` under `elevation/e2/<edition>/b<buffer>/<z>/<x>/<y>.npy.z`, a zlib-compressed numpy array, or the marker `empty` when it has no data. Every style and the Terrarium tile are made from that one array, so switching style never reads the mirror again. Rendered PNGs are cached under `lidar/<style>/v<version>/e2/<edition>/<z>/<x>/<y>.png` and `dem/v2/e2/<edition>/<z>/<x>/<y>.png`, the DEM key naming the fill's edition too when the fill drew part of it. A cache entry never expires in the code. Nothing is cached when the read raises, or when the selection isn't cacheable. The cache is the `tiles` namespace of `Storage` (`storage.get_storage("tiles")`); its backends are described in [Layout and conventions](layout-and-conventions.md).
 
 - **A style tile** with no data at all is a fully transparent PNG. Otherwise it is greyscale or RGB, with an alpha channel only where some pixels have no data.
-- **A Terrarium tile** is opaque everywhere, as MapLibre expects, in steps of 1/256 m. A gap no wider than the buffer takes the height of the nearest pixel with data (`fill_near_gaps`). Further out it takes the national overview's height, and where nothing has one, 0 m (`NODATA_ELEVATION_M`). Sea level is right for the sea and wrong elsewhere: it makes a step at the Welsh and Scottish borders, and the 2022 composite has no tiles over 351 km² of the North York Moors (SE89 and SE99sw), so the DEM draws a pit there with cliffs at its edge. The styles draw such gaps transparent.
+- **A Terrarium tile** is opaque everywhere, as MapLibre expects, in steps of 1/256 m. A no-data pixel within the buffer's width of data takes the height of the nearest pixel with data (`fill_near_gaps`), so a gap up to twice the buffer wide is filled. Further out it takes the national overview's height, and where nothing has one, 0 m (`NODATA_ELEVATION_M`). Sea level is right for the sea and wrong elsewhere: it makes a step at the Welsh and Scottish borders, and the 2022 composite has no tiles over 351 km² of the North York Moors (SE89 and SE99sw), so the DEM draws a pit there with cliffs at its edge. The styles draw such gaps transparent.
 
 ### Versions and URL tokens
 
@@ -146,7 +146,7 @@ Every tile carries a strong ETag, a hash of its bytes (`deps.body_etag`), and an
 |---|---|
 | Cacheable, asked for with the token of the editions it was drawn from | `public, max-age=31536000, immutable` |
 | Cacheable, asked for without a token or with another | `public, max-age=3600` |
-| Not cacheable: a low-zoom tile over tiles the build doesn't hold | `no-cache` |
+| Not cacheable: a low-zoom tile, or a DEM tile's overview fill, over tiles the build doesn't hold | `no-cache` |
 
 ### Refusals
 
@@ -180,7 +180,7 @@ No request waits for a tile to be added to the mirror ([Decision 0016](decisions
 2. asks the mirror's own longer memory of failures (`Mirror.refuse_if_failed`), which other servers sharing a bucket write too;
 3. starts adding the tile on a pool of `FIELDCLUB_TERRAIN_FETCH_CONCURRENCY` threads of its own, unless it is already being added.
 
-It returns the tiles still missing, and the read raises `elevation_preparing` naming them. A background attempt that raises something other than an `AppError` is remembered as `elevation_unavailable`. A background failure is logged as a warning when it happens, and answering it again is logged at INFO without a traceback, as every expected 5xx is.
+It returns the tiles still missing, and the read raises `elevation_preparing` naming them. A background attempt that raises something other than an `AppError` is remembered as `elevation_unavailable`. A background failure that is an `AppError` is logged as a warning when it happens, and any other at ERROR with its traceback. Answering it again is logged at INFO without a traceback, as every expected 5xx is.
 
 `Terrain.close()` stops the prefetcher's pool. On shutdown the API's lifespan calls `terrain.service.close_terrain()`, which cancels queued fetches and tile draws. A fetch already running isn't waited for, and the next request for its tile starts it again.
 
@@ -202,7 +202,7 @@ Such a server lists the mirror when it starts, on a thread of its own so a slow 
 
 A backend with `FIELDCLUB_TERRAIN_API_FETCH` true and no `DEFRA_SFTP_*` credentials draws what its mirror folder holds, and what it can convert from source files in `FIELDCLUB_TERRAIN_SOURCE_DIR`. For any other tile from zoom 13, the first request is answered `elevation_preparing`. The background attempt reaches `SftpFetcher`, whose connector raises `elevation_credentials_missing` before any connection, and for the next minute the tile is answered 503 `elevation_credentials_missing` with a `Retry-After`. The mirror doesn't record that failure, so after the minute the cycle starts again. Point heights over such tiles say `failed` while the failure is remembered and `not_mirrored` otherwise.
 
-The mirror and source folders sit under `var/`, which git ignores, so a fresh clone holds no tiles. Nobody outside the project has the supply's login, so this is what a contributor sees: every 1 m tile refused, and low zooms transparent until an overview is built from tiles someone supplied.
+The mirror and source folders sit under `var/`, which git ignores, so a fresh clone holds no tiles. A contributor without the supply's login sees every 1 m tile refused. Low-zoom style tiles are transparent, and low-zoom Terrarium tiles flat at 0 m, until an overview is built from tiles someone supplied.
 
 ## Point heights: `GET /geo/point`
 
@@ -277,13 +277,13 @@ The meta document as a whole is [API](api.md)'s.
 |---|---|
 | `mirror <tiles…>`, `--bbox=…` or `--all` | Lists the mirror once and adds the tiles it lacks, `--concurrency` at a time (1 to 4, default 2), retrying tiles that failed lately. Stops starting tiles after `elevation_supply_refused`, `elevation_credentials_missing` or 5 failures in a row (`MIRROR_FAILURES_IN_A_ROW`). Exits 1 when any failed or weren't tried |
 | `national build` | Builds the overview, `--workers` 1 to 16, default 4 |
-| `warm --bbox=…` | Renders and caches the DEM and `--styles` over a box at `--zooms`. The styles default to `multi_shade` and the zooms to 13-16 |
+| `warm --bbox=…` | Renders and caches the DEM and `--styles` over a box at `--zooms`, `--concurrency` at a time (1 to 16, default 4). The styles default to `multi_shade` and the zooms to 13-16 |
 | `years build` | Writes the capture years from the survey index, to `--out` or the packaged file |
 | `sources` | Writes the LIDAR `sources` rows |
 | `info` | The edition, the mirror, how much of the catalogue it holds, and the overview's build |
 | `check` | Whether the mirror holds the catalogue and one tile reads through GDAL on a thread of its own. It only looks |
 
-`mirror`, `national`, `years` and `sources` write the `sources` rows first, which needs the database; `--skip-sources` leaves that to a later `fieldclub-terrain sources`. The first Ctrl-C or SIGTERM starts no new job, lets the jobs in hand finish, and says what was left, and the same command resumes. A second Ctrl-C exits at once, leaving bucket locks to go stale.
+`mirror`, `national`, `years` and `sources` write the `sources` rows first, which needs the database; `--skip-sources` leaves that to a later `fieldclub-terrain sources`. The first Ctrl-C or SIGTERM starts no new job, lets the jobs in hand finish, and says what was left, and the same command resumes. A run stopped so exits 130 and says how many jobs were done, failed and not started. A second Ctrl-C exits at once, leaving bucket locks to go stale. Any other refusal prints its message and exits 1.
 
 `check` fails when more catalogue tiles are missing than `FIELDCLUB_TERRAIN_CHECK_ALLOW_MISSING` (0 by default), or when the tile it reads can't be read. `fieldclub-release` (`release.py`), which a deploy runs before replacing any machine, runs `check` first and creates the schema only when it passes (Decision 0027). How a deploy uses it is in [infra/README.md](../../infra/README.md).
 
@@ -354,11 +354,13 @@ The terrain's tests are in `backend/tests/terrain/`, over small synthetic mirror
 |---|---|---|
 | Elevation for Wales, Scotland and Northern Ireland | The catalogue, the mirror and the overview are England's 2022 composite alone | [Plan: v1 England](../plans/v1-england.md), deferred to a successor plan |
 | The North York Moors | 351 km² with no data, drawn at sea level by the DEM, until Defra's post-2022 tiles fill it | [Plan: v1 England](../plans/v1-england.md), WS2 |
-| A contributor without the supply's login | A backend without `DEFRA_SFTP_*` draws only what its mirror and source folders hold, which in a fresh clone is nothing, and refuses every other 1 m tile as `elevation_credentials_missing` | [Interface leftovers](../plans/interface-leftovers.md) |
-| Words for elevation answers | The server sends no sentence for each `elevation_status`, nor for each terrain refusal code of a tile or a profile. The interface words them | [Interface leftovers](../plans/interface-leftovers.md) |
+| A contributor without the supply's login | A backend without `DEFRA_SFTP_*` draws only what its mirror and source folders hold, which in a fresh clone is nothing. Every other 1 m tile is answered `elevation_preparing` once a minute and `elevation_credentials_missing` for the rest of it | [Interface leftovers](../plans/interface-leftovers.md) |
+| Words for elevation answers | The server sends no sentence for each `elevation_status`. Its refusal messages are in the error envelope, but the interface words each terrain refusal code itself | [Interface leftovers](../plans/interface-leftovers.md) |
 | "Not set up to fetch" | No `elevation_status` tells a server that adds nothing from an attempt that failed. Both say `failed` or `not_mirrored` | [Interface leftovers](../plans/interface-leftovers.md) |
 | A profile's limits | No route serves `MAX_PROFILE_VERTICES`, `MAX_PROFILE_SAMPLES` or `MAX_PROFILE_M`, so the interface holds copies of the first two | [Interface leftovers](../plans/interface-leftovers.md) |
-| A server that adds nothing | It answers a missing tile `elevation_preparing` once a minute before `elevation_unavailable`, where Decision 0027 point 2 has `elevation_unavailable` alone | Not tracked yet |
+| A server that adds nothing | It answers a missing tile `elevation_preparing` once a minute before `elevation_unavailable`, where Decision 0027 point 2 has `elevation_unavailable` alone | [Interface leftovers](../plans/interface-leftovers.md) |
+| Per-survey provenance | Each 5 km tile carries only the years its surveys were flown (`years.py`), not which survey each pixel came from, where Decision 0006 point 4 has per-survey provenance | [Interface leftovers](../plans/interface-leftovers.md) |
+| The default view | The map opens on `multi_shade` (`styles.DEFAULT_STYLE`), where Decision 0006 point 1 has the combined blend, `composite` | [Interface leftovers](../plans/interface-leftovers.md) |
 
 ## Decisions behind this
 

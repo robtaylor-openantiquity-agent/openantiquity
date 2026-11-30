@@ -26,7 +26,7 @@ The people tables belong to [Accounts](accounts.md), apart from `reputation_even
 | `auth_identities`: a sign-in from an outside provider | `user_id*`, `provider*`, `subject*`, `email` citext (the address the provider asserted) | Unique on `provider, subject`; `ix_auth_identities_user_id` | |
 | `sessions`: a browser session | `user_id*`, `token_hash*`, `expires_at*`, `last_used_at`, `user_agent`, `ip_hash` | `uq_sessions_token_hash`; `ix_sessions_user_id` | |
 | `magic_links`: a one-time sign-in link sent by email | `email*` citext, `token_hash*`, `user_id`, `expires_at*`, `used_at`, `browser_hash` | `uq_magic_links_token_hash`; `ix_magic_links_email` | |
-| `released_handles`: a handle someone gave up, held back from everyone else for a while | `handle` citext primary key, `released_at*`, `user_id` (who gave it up, so they may take it back) | No `id` | |
+| `released_handles`: a handle someone gave up, held back from everyone else for a year ([Accounts](accounts.md)) | `handle` citext primary key, `released_at*`, `user_id` (who gave it up, so they may take it back) | No `id` | |
 | `reputation_events`: one itemised award of points | `user_id*`, `delta*` float, `reason*`, `finding_id` | Unique on `user_id, finding_id, reason`, which `services.reputation` inserts against with `ON CONFLICT DO NOTHING`; indexes on `user_id` and `finding_id` | |
 
 Only hashes of tokens are stored: `sessions.token_hash`, `magic_links.token_hash` and `magic_links.browser_hash`. `users.age_band` and `terms_accepted_at` stay empty until the welcome step is done ([Decision 0009](decisions/0009-contributors-are-16-or-over-and-there-is-no-private-messaging.md)). `users.avatar_url` is never written, and `auth/signin.py`, `auth/onboarding.py` and `auth/accounts.py` empty it ([Decision 0020](decisions/0020-sign-in-providers-pictures-are-not-shown.md)). A deleted account keeps its `users` row, stripped of what is personal and marked by `deleted_at`, so its contributions keep an author.
@@ -74,17 +74,17 @@ Further indexes: `ix_findings_created_at_id` on `(created_at, id)` for lists sor
 
 | Table | Columns | Constraints and indexes |
 |---|---|---|
-| `observations`: one person's second look ([Confidence](confidence.md)) | `finding_id*`, `user_id*`, `visible*` (`Visible`), `feature_class`, `period`, `explanation` (`Explanation`), `not_modern`, `not_natural`, `not_artefact` bool, `note`, `updated_at*`, `withdrawn_at`, `revealed_at`, `tier_at_answer` and `state_at_answer` (the finding's before an answer given in two steps first counted, for its reveal), `role_at_answer*` (`Role`), `shape_revision` | Unique on `finding_id, user_id`; a check on each vocabulary column; `ix_observations_user_id` |
+| `observations`: one person's second look ([Confidence](confidence.md)) | `finding_id*`, `user_id*`, `visible*` (`Visible`), `feature_class`, `period`, `explanation` (`Explanation`), `not_modern`, `not_natural`, `not_artefact` bool, `note`, `updated_at*`, `withdrawn_at`, `revealed_at`, `tier_at_answer` and `state_at_answer` (the finding's tier and state before an answer given in two steps first counted, which its reveal shows), `role_at_answer*` (`Role`), `shape_revision` | Unique on `finding_id, user_id`; a check on each vocabulary column; `ix_observations_user_id` |
 | `finding_shape_changes`: one change to a finding's shape | `finding_id*`, `user_id*`, `revision*`, `kind*` (`ShapeChangeKind`), `points_before*`, `points_after*`, `length_before_m`, `length_after_m`, `added_length_m`, `added_view` jsonb, `path_before` jsonb | Unique on `finding_id, revision`; `ix_finding_shape_changes_user_id`. The columns are [Findings, "What is stored"](findings.md#what-is-stored) |
 | `shape_suggestions`: a change someone other than the keeper proposed | `finding_id*`, `user_id*`, `base_revision*`, `path*` jsonb, `outline_mid*` Geometry with no spatial index, `kind*` (`ShapeChangeKind`), `length_m*`, `state*` (`SuggestionState`, default `pending`), `decided_by`, `decided_at`, `applied_revision` | `uq_shape_suggestions_pending`, unique on `finding_id, user_id` where `state = 'pending'`; indexes on `finding_id` and `user_id`. The columns are [Findings, "What is stored"](findings.md#what-is-stored) |
-| `evidence`: something that bears on a finding | `finding_id*`, `user_id*`, `kind*` (`EvidenceKind`), `stance*` (`Stance`, default `supports`), `title`, `note`, `url`, `record_id`, `relation` (`Relation`), `media_id`, `occurred_on` date, `organisation`, `reference`, `outcome` (`Outcome`), `data` jsonb, `verified_by`, `verified_at`, `deleted_at`, `hidden_at` | Indexes on `finding_id`, `user_id` and `record_id`. `record_id` and `media_id` are `SET NULL` when the record or photo goes |
+| `evidence`: something that bears on a finding | `finding_id*`, `user_id*`, `kind*` (`EvidenceKind`), `stance*` (`Stance`, default `supports`), `title`, `note`, `url`, `record_id`, `relation` (`Relation`), `media_id`, `occurred_on` date, `organisation`, `reference`, `outcome` (`Outcome`), `data` jsonb (a saved `view`, and a record link's `source_key`), `verified_by`, `verified_at`, `deleted_at`, `hidden_at` | Indexes on `finding_id`, `user_id` and `record_id`. `record_id` and `media_id` are `SET NULL` when the record or photo goes |
 | `evidence_votes`: an endorsement or objection to a piece of evidence | `evidence_id`, `user_id`, `value*` smallint, `role_at_vote*` (`Role`) | Primary key on `evidence_id, user_id`; `value IN (-1, 1)` (`ck_evidence_votes_value_valid`). Removed with its evidence |
 | `comments`: talk on a finding | `finding_id*`, `user_id*`, `body*`, `parent_id`, `edited_at`, `deleted_at`, `hidden_at` | Indexes on `finding_id` and `user_id`. A reply is removed with its parent (`parent_id` cascades) |
 | `mentions`: somewhere a finding was talked about | `finding_id*`, `user_id`, `kind*` (`MentionKind`), `url*`, `canonical_url*`, `match_key*` (defaults to `canonical_url`), `provider`, `title`, `author_name`, `thumbnail_url`, `published_at`, `start_seconds`, `note`, `auto_detected*` (default false), `deleted_at`, `hidden_at` | `uq_mentions_finding_id_match_key`, unique on `finding_id, match_key` where `deleted_at IS NULL OR hidden_at IS NOT NULL` (`MENTION_HOLDS_ADDRESS`), so a hidden mention holds its address even once removed; `ix_mentions_finding_id` |
 | `follows`: a person following a finding | `user_id`, `finding_id` | Primary key on `user_id, finding_id`; `ix_follows_finding_id`. Removed with either |
 | `media`: an uploaded file, whose bytes live in storage under `storage_key` | `user_id*`, `storage_key*`, `content_type*`, `width`, `height`, `bytes*` bigint, `sha256*`, `approved_at`, `approved_by`, `rejected_at`, `rejected_by`, `hidden_at` | `uq_media_storage_key`; indexes on `user_id` and `sha256`; `approved_at IS NULL OR rejected_at IS NULL` (`ck_media_approved_or_rejected`). Referred to by `evidence.media_id` |
 
-`role_at_answer` and `role_at_vote` hold the person's role when they answered or voted, which sets the weight for good, so a later change of role or a ban moves no score through them ([Decision 0019](decisions/0019-answers-and-votes-keep-the-weight-they-were-given-with.md)). An observation's `withdrawn_at` keeps the row after the answer is taken back, so a later answer can't replace it, and `revealed_at` stays empty while an answer waits for its detail ([Decision 0008](decisions/0008-second-looks-are-blind.md)). A photo is shown to nobody but its uploader until `approved_at` is set (Decision 0009), and a rejected photo keeps its row, with the bytes deleted, so an identical upload can be refused by `sha256`.
+`role_at_answer` and `role_at_vote` hold the person's role when they answered or voted, which sets the answer's or vote's weight for good ([Decision 0019](decisions/0019-answers-and-votes-keep-the-weight-they-were-given-with.md)). An observation's `withdrawn_at` keeps the row after the answer is taken back, so a later answer can't replace it, and `revealed_at` stays empty while an answer waits for its detail ([Decision 0008](decisions/0008-second-looks-are-blind.md)). A photo is shown to nobody but its uploader until `approved_at` is set (Decision 0009), and a rejected photo keeps its row, with the bytes deleted, so an identical upload can be refused by `sha256`.
 
 ## Records
 
@@ -104,7 +104,7 @@ The heritage record index, in `models/records.py`. Its behaviour is [Records](re
 
 ## Collaboration around findings
 
-Investigations, square surveys, activity and notifications, in `models/collaboration.py`. Investigations and square surveys are [Investigations](investigations.md). Activity and notifications are [Activity](activity.md).
+Investigations, square surveys, activity and notifications, in `models/collaboration.py`. Investigations and square surveys are [Investigations](investigations.md). Activity and notifications are [Activity](activity.md). `watch_channels` is scanned by the channel job in [Ingest](ingest.md).
 
 | Table | Columns | Constraints and indexes | Referred to by |
 |---|---|---|---|
@@ -178,6 +178,23 @@ Text columns with no check: `notifications.kind`, `sources.category`, `places.ki
 
 **Values a version has no name for.** A deploy changes the schema before it swaps the machines, so an earlier version can meet rows a later one stored. A version passes over an activity kind or a next step it has no name for ([Decision 0033](decisions/0033-a-version-passes-over-stored-values-a-later-one-added.md)), and reads a stored feature class it has no name for as `unknown` through `vocab.stored_class` ([Decision 0035](decisions/0035-a-version-reads-a-stored-class-it-has-no-name-for-as-not-sure.md)). The stored value is left as it is. `tests/test_stored_class_is_never_read_strictly.py` fails on a call to `FeatureClass(...)` outside `vocab.stored_class`, `services.findings.create_finding` and `update_finding`, and on a response model field typed as the bare enumeration. How the schema step keeps such values in a check is under [Changing the schema](#changing-the-schema).
 
+## The engine and its connections
+
+`db.py` builds one SQLAlchemy engine for each process, at import, from `Settings.database_url`. Building it opens no connection, so a command that never touches the database runs without one. The setting is read from `FIELDCLUB_DATABASE_URL`, and `config.database_address` turns it into the address connected with ([Layout and conventions](layout-and-conventions.md)).
+
+| Setting | Value |
+|---|---|
+| Connections kept open | `FIELDCLUB_DB_POOL_SIZE`, default 5 |
+| More opened in a burst | `FIELDCLUB_DB_MAX_OVERFLOW`, default 5 |
+| A connection checked before it is used | `pool_pre_ping=True` |
+| A connection replaced after | 1,800 s (`pool_recycle`) |
+| TCP keepalives on every connection (`db.KEEPALIVES`) | `keepalives=1`, idle 30 s, interval 10 s, count 3 |
+| Sent data left unanswered before the connection ends | 30,000 ms (`tcp_user_timeout`) |
+
+The keepalives find a connection the database dropped while Fly had the machine suspended, however idle it is. Every process logs `Connected to the database at <address>` once, at the engine's first connection, and `fieldclub-api` also logs `The database is <address>` as it starts (`main.run`). Both mask the password (`db.describe`).
+
+Sessions come from `SessionLocal`, which keeps objects loaded after a commit (`expire_on_commit=False`). Inside a request the `get_db` dependency gives one session and rolls it back when the request fails. Services flush and never commit, and the router, command or job that owns the unit of work commits. `get_engine()` gives the current engine, and `configure_engine(url)` points `SessionLocal` at another database, which the tests use.
+
 ## Creating the schema
 
 There's no migration history. `db.create_schema()` builds what the database lacks from the models and `models/extras.sql`, and running it again changes nothing.
@@ -205,7 +222,7 @@ The second transaction validates each vocabulary check left `NOT VALID` (`_valid
 
 ### `extras.sql`
 
-`extras.sql` holds what `create_all` can't express, and runs after the tables exist on every run, on the live database while the earlier version still serves. Its rules:
+`extras.sql` holds what `create_all` can't express, and what it makes only with a new table. It runs after the tables exist on every run, on the live database while the earlier version still serves. Its rules:
 
 - Each statement is safe to repeat: `CREATE OR REPLACE`, `CREATE INDEX IF NOT EXISTS`, and `ADD COLUMN IF NOT EXISTS` inside a `DO` block.
 - An `ALTER TABLE` takes the strongest lock even when it changes nothing, so each one runs only when `fieldclub_has_columns(table, columns)` finds a column missing. `tests/test_db.py` proves an up-to-date schema waits for no reader.
@@ -220,7 +237,7 @@ What it holds today:
 | `fieldclub_join_text` | `array_to_string` wrapped as `IMMUTABLE`, for `records.search` |
 | The shape columns of `findings`, and `observations.shape_revision` | Added to a database made before them, with the definitions `create_all` gives, including `ck_findings_shape_kind_valid` written by hand. A test holds that check to `ShapeKind` |
 | `findings.keeper_id`, `keeping_offered_to`, `keeping_offered_at` | Added the same way, with the foreign keys under `create_all`'s names, and `ix_findings_keeper_id` and `ix_findings_keeping_offered_to` |
-| `idx_findings_outline`, `idx_findings_outline_shaped`, `idx_findings_outline_low` | GIST indexes on the shape |
+| `idx_findings_outline_shaped` | The partial GIST index on shaped findings. `idx_findings_outline` and `idx_findings_outline_low`, which `create_all` makes on a new database, are made here for one built before the shape columns |
 | `records.search` and `ix_records_search` | The generated column and its GIN index |
 | `ix_records_centroid_geography`, `ix_findings_location_geography`, `ix_findings_location_public_geography` | GIST indexes on the `geography` casts |
 | `ix_records_centroid`, `ix_records_name_prefix` | For record tiles, and for names that start with the search text |
@@ -232,10 +249,10 @@ What it holds today:
 A change reaches a deployed database through the release's `create_schema`, which only ever adds. It drops no table, column or index, renames nothing and changes no column's type.
 
 - **A new table** is a new model. `create_all` creates it with its indexes. Add it to `EXPECTED_TABLES` in `tests/test_db.py`.
-- **A new column on an existing table** goes in the model, and in `extras.sql` as a guarded `DO` block that adds it with `IF NOT EXISTS` under the names `create_all` gives, so an old database ends as a new one begins. `create_all` never adds a column to a table that exists. Every column `extras.sql` adds is nullable or has a default, so the earlier version's inserts during the swap are accepted. Nothing is backfilled by the schema step. A backfill is a command of its own, as `python -m fieldclub.services.shapes backfill` is for shapes ([Findings](findings.md#what-is-stored)).
+- **A new column on an existing table** goes in the model, and in `extras.sql` as a guarded `DO` block that adds it with `IF NOT EXISTS` under the names `create_all` gives, so an old database ends as a new one begins. `create_all` never adds a column to a table that exists. Every column `extras.sql` adds is nullable or has a default. Nothing is backfilled by the schema step. A backfill is a command of its own, as `python -m fieldclub.services.shapes backfill` is for shapes ([Findings](findings.md#what-is-stored)).
 - **A new index on an existing table** goes in `extras.sql` as `CREATE INDEX IF NOT EXISTS`, since `create_all` makes indexes only with a table it creates.
-- **A new value in a vocabulary** needs nothing but the enumeration. `create_all` makes a check only with its table, so `_sync_enum_checks` finds each `enum_check` whose stored definition lacks a value of the enumeration, drops it and adds it again `NOT VALID`, and the second transaction validates it.
-- **A value a later version added.** A check is never made narrower: a value the stored check admits that this version has no name for is kept, also when the check is made again for a value of this version's own, so an image gone back to doesn't refuse what a later one stored (Decision 0035).
+- **A new value in a vocabulary** needs nothing but the enumeration. `create_all` makes a check only with its table, so `_sync_enum_checks` makes again, `NOT VALID`, each `enum_check` whose stored definition lacks a value of the enumeration or still admits a value in `_DROPPED_VALUES`, and the second transaction validates it.
+- **A value a later version added.** A check is never made narrower. A value the stored check admits that this version has no name for is kept, even when the check is made again for a value of this version's own. An image gone back to then accepts what a later one stored (Decision 0035).
 - **A dropped value** is named in `_DROPPED_VALUES` with the value it becomes. `_move_dropped_values` rewrites the rows in the first transaction, before the check is made again, and only while the stored check still admits the dropped value. The one entry moves `findings.sensitivity` from `restricted` to `protected` (Decision 0032).
 
 `tests/test_db.py` builds databases as `main` made them before the shape columns and before keeping, and proves one run brings each to what a new database has, keeps every row, and that a second run changes nothing. It also proves a run that can't get its lock fails within the timeout and leaves no part of its change.
@@ -266,7 +283,7 @@ Each index below serves a query named in the code.
 - A column added to an existing table must be nullable or have a default, because the earlier version serves against the new schema during the swap and doesn't write it.
 - A schema step that waits more than 5 s for a table lock fails the release, and the machines keep the image they have.
 - `extras.sql` must not contain `%`, and each statement must end with a semicolon at the end of a line.
-- `reputation_events` is unique on `user_id, finding_id, reason`, and PostgreSQL treats nulls as distinct, so an award with no `finding_id` isn't held to once.
+- `reputation_events` is unique on `user_id, finding_id, reason`. Every award is written with its `finding_id` (`services.reputation`). PostgreSQL treats nulls as distinct, so the key wouldn't hold for a row whose finding was deleted, and nothing deletes a finding.
 - The `location_public` trigger can't see the grid, so a protected finding moved within its square, or left with a stale square, isn't refused by the database.
 
 ## Implementation status
@@ -278,6 +295,7 @@ Each index below serves a query named in the code.
 | The tables | `backend/src/fieldclub/models/` |
 | Column helpers, vocabulary checks, the naming convention | `backend/src/fieldclub/models/common.py`, `backend/src/fieldclub/db.py` |
 | Triggers, generated column, indexes and added columns beyond `create_all` | `backend/src/fieldclub/models/extras.sql` |
+| The engine, its connections and sessions | `backend/src/fieldclub/db.py` |
 | Building and changing the schema | `backend/src/fieldclub/db.py` (`create_schema`), `backend/src/fieldclub/release.py` |
 | The vocabularies | `backend/src/fieldclub/vocab.py` |
 | Tests | `backend/tests/test_db.py`, `backend/tests/models/test_constraints.py`, `backend/tests/test_stored_class_is_never_read_strictly.py` |

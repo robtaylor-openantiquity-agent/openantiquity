@@ -12,7 +12,7 @@ An event is a row in `activity` that says something happened to a finding or an 
 2. When there is a finding, it inserts a `notifications` row for every user in `follows` for that finding, copying the kind, actor, finding and `data`. The actor is left out, and so is `quiet_for`.
 3. It runs `pg_notify('fieldclub_events', payload)`. PostgreSQL holds the notification until the transaction commits and drops it on a rollback, so a listener hears of an event only once it is true.
 
-The payload is `{id, kind, finding, investigation, actor}`: the activity id, the kind, the finding's and investigation's public ids and the actor's handle, each null when absent (`activity.event_payload`). An assertion holds it under `MAX_PAYLOAD_BYTES = 7900`, below PostgreSQL's 8,000-byte limit on a `NOTIFY` payload. It carries no position and no text.
+The payload is `{id, kind, finding, investigation, actor}`: the activity id, the kind, the finding's and investigation's public ids and the actor's handle, each null when absent (`activity.event_payload`). An assertion holds it to at most `MAX_PAYLOAD_BYTES = 7900`, below PostgreSQL's 8,000-byte limit on a `NOTIFY` payload. It carries no position and no text.
 
 Nobody is notified of their own action. A second look's events have no actor, so the person who answered can't be left out as the actor, and `review.py` passes them as `quiet_for` instead ([Decision 0008](decisions/0008-second-looks-are-blind.md)). `record` asserts that `quiet_for` is given only when `actor` is None.
 
@@ -44,7 +44,7 @@ Notifications go to the rows of `follows` for the finding. `findings.follow` ins
 
 ## Activity kinds
 
-`vocab.ActivityKind` has sixteen kinds. Eleven are events, written by `activity.record` as an `activity` row with notifications to followers. Five are notifications to one person only, written straight to `notifications`, never to `activity` and never on the bus.
+`vocab.ActivityKind` has sixteen kinds. Eleven are events, written by `activity.record` as an `activity` row, with notifications to the finding's followers when there is a finding. Five are notifications to one person only, written straight to `notifications`, never to `activity` and never on the bus.
 
 `data` is stored as written. A client sees it only through `ActivityDetails.from_data` (`schemas/activity.py`), which copies named keys by kind, so a key reaches a client only once that model names it.
 
@@ -61,7 +61,7 @@ Notifications go to the rows of `follows` for the finding. `findings.follow` ins
 | `comment_added` | `findings.add_comment` | The commenter | Followers but the commenter | `comment_id` |
 | `mention_added` | `mentions._insert` | The member who added it, or none for one the channel scan found | Followers but the actor | `mention_id`. The row also stores the mention's `kind`, which isn't sent |
 | `investigation_published` | `investigations._record_published`, when an investigation is made public or turned public | The owner or whoever changed it | Nobody: it has no finding | None |
-| `shape_extended` | `findings.apply_shape_change`, for an extension or a reshape that leaves an open line at least `NEW_PART_LOOK_M` longer | Whoever the change is credited to, which for an accepted suggestion is the suggester | Followers but the actor | None |
+| `shape_extended` | `findings.apply_shape_change`, for an extension or a reshape that leaves an open line at least `NEW_PART_LOOK_M` (200 m) longer | Whoever the change is credited to, which for an accepted suggestion is the suggester | Followers but the actor | None |
 | `keeper_changed` | `keeping.take` | The new keeper | Followers but the new keeper | None |
 
 When an investigation stops being public, `investigations._forget_published` deletes its `investigation_published` row.
@@ -84,9 +84,9 @@ An admin's removal of an orphaned marking passes `unannounced`, so it records no
 | Withdrawing (`withdraw_finding`) | The finder | None |
 | Answering, revealing or taking back a second look (`review.py`) | None, with the answerer as `quiet_for` | None |
 | A moderator hiding or unhiding evidence (`moderation.set_hidden`) | None | None |
-| A moderator changing someone's role or standing (`moderation.reassess_standing`) | None | None |
+| A moderator changing someone's role or standing (`moderation.reassess_standing`), see [Decision 0019](decisions/0019-answers-and-votes-keep-the-weight-they-were-given-with.md) | None | None |
 
-A vote's step names no item, because with the voter as its actor it would say who voted on which item and, from the step's direction, how, while an item gives its votes only as counts. A second look's step names nothing, and `reassess` asserts that no `evidence_id` comes without an actor (Decision 0008). The item named may since have been hidden or removed, and the step stays listed when it is.
+A vote's step names no item, because with the voter as its actor it would say who voted on which item and, from the step's direction, how, while an item gives its votes only as counts. A second look's step names nothing, and `reassess` asserts that no `evidence_id` comes without an actor ([Decision 0008](decisions/0008-second-looks-are-blind.md)). The item named may since have been hidden or removed, and the step stays listed when it is.
 
 ### Notifications only
 
@@ -107,7 +107,7 @@ Taking an offer, or saying "no thanks" to it, marks the `keeping_offered` notifi
 `GET /activity` and `GET /notifications` both go through `feed._listed`, which keeps a row only while what it is about can still be seen by the viewer:
 
 - Its kind is one this version names. A row of a kind a later version added is passed over ([Decision 0033](decisions/0033-a-version-passes-over-stored-values-a-later-one-added.md)).
-- Its finding, if it has one, isn't hidden from the viewer (`findings.not_hidden_clause`) and isn't withdrawn. A withdrawn finding's events leave both lists, its `state_changed` to `withdrawn` included.
+- Its finding, if it has one, isn't hidden from the viewer (`findings.not_hidden_clause`) and isn't withdrawn. A withdrawn finding's events leave both lists. So the `state_changed` to `withdrawn` that `withdraw_finding` writes to each follower is never listed or counted as unread, and every earlier notification about the finding leaves the list at the same moment.
 - A `shape_extended` row is listed only to a viewer who sees the finding exactly: any signed-in member, and a signed-out visitor only on an open finding (`sensitivity.sees_exact_clause`).
 - Its actor isn't banned. A deleted actor is shown as no one (`feed._shown_actor`).
 - A `comment_added`, `evidence_added`, `followup_logged` or `mention_added` row is left out once the comment, evidence or mention named in `data` (`comment_id`, `evidence_id`, `mention_id`) is deleted or hidden from the viewer. A hidden comment or mention stays listed for moderators and its author. Hidden evidence, and evidence by a banned account, leaves the lists for everyone (`findings.standing_evidence_clause`). A `tier_changed` row isn't checked against its `evidence_id`.
@@ -129,19 +129,19 @@ The feed is public. Its response is private and varies by cookie, because each i
 | `person` | The actor, by handle | 404 `user_not_found` for an unknown, deleted or banned account |
 | `limit`, `cursor` | 50 by default, at most 200 | |
 
-Filtering by box can tell nobody more than the square, which everyone may see, so a shrinking box can't narrow a protected finding down to its spot. An event a second look caused has no actor, so it never matches `person`.
+Filtering by box can tell nobody more than the square, which everyone may see, so a shrinking box can't narrow a protected finding down to its spot ([Decision 0005](decisions/0005-sensitive-findings-are-generalised-by-viewer.md)). An event a second look caused has no actor, so it never matches `person`.
 
-Each item is an `ActivityOut`: `id`, `kind`, `created_at`, `actor` (a `PublicUser` or null), `finding`, `investigation` and `details`. `finding` is an `ActivityFinding`: the public id, the title as the viewer may read it (`sensitivity.visible_text`), the class, the tier, the state and the location from `schemas.findings.location_out`. These are the finding's values now, not at the time of the event. `investigation` is the public id and the title, passed through the investigation's position guard for the viewer as its page does ([Investigations](investigations.md)). No response carries `activity.location`, a comment's text or an evidence link.
+Each item is an `ActivityOut` with `id`, `kind`, `created_at`, `actor`, `finding`, `investigation` and `details`. `actor` is a `PublicUser`, or null. `finding` is an `ActivityFinding`: the public id, the title as the viewer may read it (`sensitivity.visible_text`), the class, the tier, the state and the location from `schemas.findings.location_out`. These are the finding's values now, not at the time of the event. `investigation` is the public id and the title, passed through the investigation's position guard for the viewer as its page does ([Investigations](investigations.md)). No response carries `activity.location`, a comment's text or an evidence link.
 
 ### A finding's steps for the timeline
 
-The follow-up timeline on a finding's page asks `GET /activity?finding=<id>&kind=tier_changed&limit=100` (`src/features/finding/timeline/api.ts`). The answer is the finding's `tier_changed` events, newest first, at most 100, under the listing rules above. A step whose actor has since been banned is left out, and on a withdrawn finding the list is empty. Each entry repeats the same `ActivityFinding`, so the finding's title, class, tier, state and location come back once for every step. The timeline reads `details.tier_from`, `tier_to` and `evidence_id` from each, and places a step on the follow-up its `evidence_id` names (`ladderSteps`, `placeSteps` in `followUps.ts`). How the timeline draws them is in [Evidence and discussion](evidence-and-discussion.md).
+The follow-up timeline on a finding's page asks `GET /activity?finding=<id>&kind=tier_changed&limit=100` (`src/features/finding/timeline/api.ts`). The answer is the finding's `tier_changed` events, newest first, at most 100, under the listing rules above. A step whose actor has since been banned is left out while the ban lasts and comes back if it is lifted, though a banned person's votes keep counting ([Decision 0019](decisions/0019-answers-and-votes-keep-the-weight-they-were-given-with.md)). So the timeline can lose the step a vote caused while the tier it reached stays. On a withdrawn finding the list is empty. Each entry repeats the same `ActivityFinding`, so the finding's title, class, tier, state and location come back once for every step. The timeline reads `details.tier_from`, `tier_to` and `evidence_id` from each, and places a step on the follow-up its `evidence_id` names (`ladderSteps`, `placeSteps` in `followUps.ts`). How the timeline draws them is in [Evidence and discussion](evidence-and-discussion.md).
 
 ### `GET /notifications` and `POST /notifications/read`
 
 Both need a session and nothing more: a signed-in person who hasn't finished joining has notifications too. Every query is limited to the caller's own rows.
 
-`GET /notifications` answers a `NotificationPageOut`: the page of `NotificationOut` items and `unread_count`, the number of the person's listed notifications still unread. An item has `id`, `kind`, `created_at`, `read`, `actor`, `finding` (an `ActivityFinding`), `investigation` (a public id, set only for an invitation) and `details`. `limit` and `cursor` are as for the feed.
+`GET /notifications` answers a `NotificationPageOut`: the page of `NotificationOut` items and `unread_count`, the number of the person's listed notifications still unread. An item has `id`, `kind`, `created_at`, `read`, `actor`, `finding`, `investigation` and `details`. `finding` is an `ActivityFinding`, and `investigation` is a public id, set only for an invitation. `limit` and `cursor` are as for the feed.
 
 `POST /notifications/read` takes `{"ids": [...]}`, 1 to 200 ids (`MAX_MARK_IDS`), or `{"all": true}`, optionally with `up_to`, the newest id the person has seen, so one that arrived meanwhile stays unread. Anything else is 422: both or neither of `ids` and `all`, `up_to` without `all`, or an id outside 1 to 2^63−1. Ids that aren't the caller's are skipped without a word. The answer is `{marked, unread_count}`. It is limited to 600 an hour.
 
@@ -167,13 +167,13 @@ For each payload, when any client is connected, the hub parses it (`Announcement
 
 A client whose queue is full, `FIELDCLUB_EVENTS_QUEUE_SIZE` events behind, is dropped: its queue is emptied and given `dropped`, and it is sent nothing more. It keeps its place under the caps until its response ends (`unsubscribe`), because a client that stopped reading may still hold the connection.
 
-The listener reconnects after any failure, waiting 0.25, 1, 2, 5 and then 10 seconds after failures in a row (`RETRY_DELAYS_S`), and sends `resync` to every client once back, because events sent meanwhile are lost. It runs `SELECT 1` every 15 s (`IDLE_CHECK_S`) whatever arrives, and at once when a client subscribes, and gives the connection up when no answer comes within 10 s (`CHECK_TIMEOUT_S`). Making the connection and running its `LISTEN` each have the same 10 s limit, so a reconnect can't hang on a peer that accepts it and never answers. TCP keepalives and a 30 s user timeout (`db.KEEPALIVES`) watch the connection in between, so one that went silent while Fly had the machine suspended is replaced within seconds of the first visitor after the resume. Should the listener stop all the same, the next subscriber starts it again.
+The listener reconnects after any failure, waiting 0.25, 1, 2, 5 and then 10 seconds after failures in a row (`RETRY_DELAYS_S`), and sends `resync` to every client once back, because events sent meanwhile are lost. It runs `SELECT 1` every 15 s (`IDLE_CHECK_S`) whatever arrives, and at once when a client subscribes, and gives the connection up when no answer comes within 10 s (`CHECK_TIMEOUT_S`). Making the connection and running its `LISTEN` each have the same 10 s limit, so a reconnect can't hang on a peer that accepts it and never answers. TCP keepalives and a 30 s user timeout (`db.KEEPALIVES`), which every connection asks for, watch the connection in between, so one that went silent while Fly had the machine suspended is replaced within seconds of the first visitor after the resume. Should the listener stop all the same, the next subscriber starts it again.
 
 `events.stop_hub()` ends every stream with `closed`. `fieldclub-api` calls it before uvicorn waits for open responses, and the app's lifespan calls it on shutdown, so shutdown doesn't wait for streams (`main.py`).
 
 ### The bus needs a direct connection
 
-`LISTEN` hears nothing through a transaction pooler, so `config.database_address` turns Fly's pooled host `pgbouncer.<cluster>.flympg.net` into its direct one, `direct.<cluster>.flympg.net`, and gives every address the `postgresql+psycopg` driver. It finds the host with SQLAlchemy's own URL pattern, so a password holding a raw `/`, or an address with options and no database name, is rewritten too. It applies to `FIELDCLUB_DATABASE_URL` and, on a Fly machine only, to `DATABASE_URL`, which is read when the first is unset. The hub connects with `events.conninfo()`, the engine's address as a libpq string. Settings and the connection's logging are in [Layout and conventions](layout-and-conventions.md).
+`LISTEN` hears nothing through a transaction pooler, so `config.database_address` turns Fly's pooled host `pgbouncer.<cluster>.flympg.net` into its direct one, `direct.<cluster>.flympg.net`, and gives every address the `postgresql+psycopg` driver. It finds the host with SQLAlchemy's own URL pattern, so a password holding a raw `/`, or an address with options and no database name, is rewritten too. It applies to `FIELDCLUB_DATABASE_URL` and, on a Fly machine only, to `DATABASE_URL`, which is read when the first is unset. The hub connects with `events.conninfo()`, the engine's address as a libpq string. The settings are in [Layout and conventions](layout-and-conventions.md).
 
 ### Limits on streams
 
@@ -186,7 +186,7 @@ The listener reconnects after any failure, waiting 0.25, 1, 2, 5 and then 10 sec
 | Seconds between pings | 15 | `FIELDCLUB_EVENTS_HEARTBEAT_S` | |
 | Longest stream | 1,800 s | `FIELDCLUB_EVENTS_MAX_STREAM_S` | |
 
-Settings refuse to load when the per-address cap is more than a quarter of the process's (`Settings._check_consistency`), so a few addresses can't take every stream.
+Settings refuse to load when the per-address cap is more than a quarter of the process's (`Settings._check_consistency`).
 
 ## The activity feed in the interface
 
@@ -206,7 +206,7 @@ The filters are "Where" and "What", kept in a zustand store outside the panel (`
 
 `kinds.ts` writes the names, because `/meta` has none for activity kinds. Its map is typed over every `ActivityKind` but the five notification-only kinds (`NOTIFICATION_ONLY`), so a new kind in the generated schema doesn't build until it is placed in a group. The filter bar also links to "Recent mentions", which belongs to the Activity mode.
 
-`describe.ts` turns an item into a sentence from what the server sent and nothing more. An event with no actor, which is every event a second look caused (Decision 0008), every event by a deleted account and anything the system did, names nobody and never guesses. Steps, states, explanations and evidence kinds take their words from `/meta`. `EventRow.tsx` draws the sentence, an icon for the kind and the time in words (`time.ts`). Each row opens its finding, marked on the map as Explore marks it, or its investigation, or for `keeper_gone` the admins' list of markings without a keeper. A finding whose place the viewer may not see is given by its square.
+`describe.ts` turns an item into a sentence from what the server sent and nothing more. An event with no actor, which is every event a second look caused ([Decision 0008](decisions/0008-second-looks-are-blind.md)), every event by a deleted account and anything the system did, names nobody and never guesses. Steps, states, explanations and evidence kinds take their words from `/meta`. `EventRow.tsx` draws the sentence, an icon for the kind and the time in words (`time.ts`). Each row opens its finding, marked on the map as Explore marks it, or its investigation, or for `keeper_gone` the admins' list of markings without a keeper. A finding whose place the viewer may not see is given by its square.
 
 A line under the filters says what the live stream means for the feed: that new activity shows as it happens, that it is checked every minute or so, or that the reader is offline.
 
@@ -214,7 +214,7 @@ A line under the filters says what the live stream means for the feed: that new 
 
 Notifications live in `src/features/notifications/`. Nothing is asked for, and no count is shown, unless someone is signed in.
 
-The first page of `GET /notifications`, 20 at a time (`NOTIFICATIONS_PAGE_SIZE`), carries the unread count. It sits on the Account item of the mode rail, and on a phone on "More" and on the Account item under it (`NotificationCount.tsx`). It is drawn small for sight, as "99+" beyond 99, and said in words in the link's name (`unreadWords`). While the blind second-look queue is open, the count isn't shown and isn't asked for, because notifications carry findings' titles and steps (`useUnreadCount`, Decision 0008). When the count goes up, one hidden polite live region in the shell (`NotificationAnnouncer.tsx`) says the new count. It says nothing for the count the page loads with, nor when the count goes down.
+The first page of `GET /notifications`, 20 at a time (`NOTIFICATIONS_PAGE_SIZE`), carries the unread count. It sits on the Account item of the mode rail, and on a phone on "More" and on the Account item under it (`NotificationCount.tsx`). It is drawn small for sight, as "99+" beyond 99, and said in words in the link's name (`unreadWords`). While the blind second-look queue is open, the count isn't shown and isn't asked for, because notifications carry findings' titles and steps (`useUnreadCount`, [Decision 0008](decisions/0008-second-looks-are-blind.md)). When the count goes up, one hidden polite live region in the shell (`NotificationAnnouncer.tsx`) says the new count. It says nothing for the count the page loads with, nor when the count goes down.
 
 The list is the first section of the account page (`NotificationsSection.tsx`), drawn with the feed's `EventRow`. An unread notification is marked read once 60% of its row has been on screen (`useSeen.ts`, an `IntersectionObserver`). Rows seen within 800 ms of each other go in one `POST /notifications/read`, in chunks of at most 200 ids. A row keeps its "New" mark for as long as the page stays open. "Mark all as read" sends `{all: true, up_to}` with the newest id shown. Both show at once and are put back with a toast if the server refuses (`useMarkRead`, `readState.ts`).
 
@@ -233,7 +233,7 @@ An event is a hint, never data to show. `liveRefetch.ts` invalidates the queries
 | Notifications | When someone is signed in and the event's actor isn't them | 2 s |
 | The map and the Explore list | `finding_created`, `tier_changed`, `state_changed`, `shape_extended` | 5 s |
 
-The feed and notifications ask only for their first page again when the reader has paged further, and put what is new in front of what is already shown (`withNewestPage`), so reading far back doesn't multiply the requests. A tier change caused anywhere shows on an open finding's page within the 250 ms wait. `onLiveEvent` lets another feature hear each event for queries of its own. An open investigations list or page (`investigations/useLiveInvestigations.ts`) asks the lists, and that investigation, again on `investigation_published`.
+The feed and notifications ask only for their first page again when the reader has paged further, and put what is new in front of what is already shown (`withNewestPage`), so reading far back doesn't multiply the requests. A tier change caused anywhere shows on an open finding's page within the 250 ms wait. The page's badge is keyed on the tier and state (`FindingHead.tsx`), so a new step or state swaps it in with the `fc-badge-in` animation (`finding.css`). Reduced motion turns every animation off (`ui/base.css`), and the badge then swaps without moving. `onLiveEvent` lets another feature hear each event for queries of its own. An open investigations list or page (`investigations/useLiveInvestigations.ts`) asks the lists, and that investigation, again on `investigation_published`.
 
 `resync` refetches every query on screen except `/meta`, the session and the blind queue (`resyncs`).
 
@@ -244,7 +244,7 @@ When the stream stops, `LiveStream` does this:
 - After a refusal before it starts, which a browser never retries, it tries again after a growing wait: five seconds, doubling, up to five minutes, each spread by a fifth either way (`retryDelay`). Meanwhile it asks `GET /activity?limit=1` every minute (`POLL_MS`), and refetches what is on screen when the newest id has moved on.
 - Any reopening after events may have gone by unheard, and a return from hidden or offline, refetches what is on screen.
 
-An `activity` event whose kind this build doesn't know, or whose fields aren't strings or null, is ignored (`parseStreamEvent`). A browser with no `EventSource` gets the status `unsupported`, and the feed says it is checked every minute or so.
+An `activity` event whose kind this build doesn't know, or whose fields aren't strings or null, is ignored (`parseStreamEvent`). A browser with no `EventSource` gets the status `unsupported`, and `LiveStream.start` returns without polling (`liveStream.ts`). The feed then says it is checked every minute or so, but nothing asks again until the reader does: `useActivityFeed` has no refetch interval.
 
 ## Tests
 
@@ -259,6 +259,8 @@ The backend's tests are in `backend/tests/activity/`: the feed and its filters (
 - `activity.location` is a square's centre, so a box filter is only as fine as 1 km.
 - An `ActivityFinding` carries the finding's values at the time of reading. A row can't say what a finding's title or class was when the event happened.
 - The timeline reads at most 100 steps of a finding.
+- A follower is written a notification when a finding is withdrawn, and never sees it: notifications on withdrawn findings aren't listed.
+- A step whose actor is later banned leaves the timeline while the ban lasts.
 - Notifications are written when the event is recorded, to the followers at that moment. Following a finding later brings none of its earlier events.
 - Activity kinds have no words in `/meta`. The interface writes them in `kinds.ts` and `describe.ts`.
 
@@ -282,6 +284,9 @@ The backend's tests are in `backend/tests/activity/`: the feed and its filters (
 
 | Part | Gap | Tracking |
 |---|---|---|
+| Telling followers of a withdrawal | `withdraw_finding` writes a `state_changed` notification to each follower, but notifications on a withdrawn finding are never listed, so nobody sees it | [Interface leftovers](../plans/interface-leftovers.md) |
+| A banned actor's steps on the timeline | A step whose actor is banned leaves the feed, and so the timeline, while the ban lasts, though the person's votes keep counting | [Interface leftovers](../plans/interface-leftovers.md) |
+| Checking for news without `EventSource` | The feed says it is checked every minute or so, but nothing polls when the browser has no `EventSource` | [Interface leftovers](../plans/interface-leftovers.md) |
 | A finding's steps with the finding | The timeline asks `GET /activity` for the steps on every finding page, each entry repeating the finding, and a step with no item can't say why it happened | [Interface leftovers](../plans/interface-leftovers.md) |
 
 ## Decisions behind this
@@ -290,4 +295,5 @@ The backend's tests are in `backend/tests/activity/`: the feed and its filters (
 - [Decision 0005 — Sensitive findings are generalised by viewer](decisions/0005-sensitive-findings-are-generalised-by-viewer.md)
 - [Decision 0008 — Second looks are blind](decisions/0008-second-looks-are-blind.md)
 - [Decision 0009 — Contributors are 16 or over and there is no private messaging](decisions/0009-contributors-are-16-or-over-and-there-is-no-private-messaging.md)
+- [Decision 0019 — Answers and votes keep the weight they were given with](decisions/0019-answers-and-votes-keep-the-weight-they-were-given-with.md)
 - [Decision 0033 — A version passes over stored values a later one added](decisions/0033-a-version-passes-over-stored-values-a-later-one-added.md)

@@ -16,7 +16,7 @@ An investigation is `private`, `unlisted` or `public`. Its owner always holds an
 | `unlisted` | anyone with the link | owner, editor | owner |
 | `private` | the owner | the owner | the owner |
 
-A private investigation has exactly one member, its owner ([Decision 0009](decisions/0009-contributors-are-16-or-over-and-there-is-no-private-messaging.md), point 5). Inviting someone needs it public or unlisted first, and one with other members or invitations waiting can't be made private: either is 409 `private_investigation_has_one_member`. The service checks the rule (`add_member`, `set_visibility`), and two triggers in `models/extras.sql`, `investigation_members_private_check` and `investigations_private_check`, refuse the same write with the same code for anything that skips the service. `check_members` asserts the rule for one investigation.
+A private investigation has exactly one member, its owner ([Decision 0009](decisions/0009-contributors-are-16-or-over-and-there-is-no-private-messaging.md), point 5). Inviting someone needs it public or unlisted first, and one with other members or invitations waiting can't be made private: either is 409 `private_investigation_has_one_member`. The service checks the rule (`add_member`, `set_visibility`), and two triggers in `models/extras.sql`, `investigation_members_private_check` and `investigations_private_check`, refuse the same write for anything that skips the service, with a database `check_violation` whose message starts with that code. `check_members` asserts the rule for one investigation.
 
 `load(db, public_id, viewer, need, lock=)` finds an investigation and the viewer's role. Anyone the rules don't let read it gets 404 `investigation_not_found`, so an id says nothing about a private one. A banned or deleted account counts as signed out. Needing to edit without being owner or editor is 403 `investigation_forbidden`, and needing to own it is 403 `investigation_owner_only`. Every change takes the investigation's row lock first, so membership, visibility and the order of items change one request at a time.
 
@@ -36,7 +36,7 @@ Every investigation response is private to its reader (`Cache-Control` private a
 | `PATCH /investigations/{public_id}` | owner or editor; `visibility` the owner's alone | `InvestigationDetail`. 422 `invalid_investigation` for a null `title` or `visibility`; 403 `investigation_owner_only` for an editor's change of visibility; 409 `private_investigation_has_one_member` |
 | `DELETE /investigations/{public_id}` | owner | 204. Items, members and the investigation's events go with it |
 | `GET /investigations/{public_id}/items` | anyone who may read it | A page of `InvestigationItemOut` in order |
-| `POST /investigations/{public_id}/items` | owner or editor | 201 with the item, added at the end. 422 `invalid_item`, 409 `too_many_items`, 409 `finding_withdrawn` |
+| `POST /investigations/{public_id}/items` | owner or editor | 201 with the item, added at the end. 422 `invalid_item`, 409 `too_many_items`, 404 `finding_not_found` for a finding the adder can't see, 409 `finding_withdrawn`, 404 `record_not_found` |
 | `PATCH /investigations/{public_id}/items/{id}` | owner or editor | The item. 404 `item_not_found`, 422 `invalid_item`, 409 `item_unavailable` |
 | `POST /investigations/{public_id}/items/{id}/move` `{after}` | owner or editor | The item, now straight after `after`, or first when it is null. 404 `item_not_found` |
 | `DELETE /investigations/{public_id}/items/{id}` | owner or editor | 204 |
@@ -57,9 +57,9 @@ The rate limits are per caller over an hour: `investigations_create` 30, `invest
 - `public` lists public investigations, with hidden ones only for their owner and moderators.
 - `mine` lists every one the reader has accepted, whatever its visibility.
 - `invited` lists the ones whose invitation the reader hasn't answered.
-- `unlisted` lists every unlisted one, for moderators, so collaborators never have a place moderators can't find (Decision 0009, point 5).
+- `unlisted` lists every unlisted one, for moderators (Decision 0009, point 5).
 
-`bbox` matches the investigation's area as the reader is shown it. An area near a finding the reader sees only as a square is matched by `area_squares`, the whole 1 km squares it covers ([Sensitivity](sensitivity.md)).
+`bbox` matches the investigation's area as the reader is shown it. An area near a finding the reader sees only as a square is matched by `area_squares`, the whole 1 km squares its bounding box on the grid covers (`sensitivity.square_cover`, [Decision 0023](decisions/0023-what-is-drawn-near-a-protected-finding-is-judged-by-distance-and-shown-as-whole-squares.md), [Sensitivity](sensitivity.md)).
 
 ### The area
 
@@ -75,8 +75,8 @@ An investigation holds at most 500 items (`MAX_ITEMS`). Each has a kind, an opti
 
 | Kind | Holds | Required |
 |---|---|---|
-| `finding` | A finding, by public id | The finding, which the adder can see and which isn't withdrawn |
-| `record` | A record of the index, by id | The record |
+| `finding` | A finding, by public id | The finding, which the adder can see, or 404 `finding_not_found`, and which isn't withdrawn |
+| `record` | A record of the index, by id | The record, or 404 `record_not_found` |
 | `view` | A saved map view: `centre` and the finding view's fields (`layer`, `zoom`, `bearing`, `pitch`, `sun_azimuth`, `sun_altitude`, `exaggeration`), with `compare_layer` | The view |
 | `profile` | A height profile's line, 2 to 200 points (`PROFILE_MAX_POINTS`), and `samples`, 2 to 1,000, default 200 | The line |
 | `reference` | `url`, an http or https address of at most 2,000 characters, and `citation` | A title |
@@ -86,13 +86,13 @@ A view, profile or reference keeps its content in `investigation_items.data`. A 
 
 `move_item` puts an item straight after another, or first, and renumbers every place from 0. The places carry a deferred unique constraint on investigation and position.
 
-`item_views` resolves each item for the reader. An item whose target can't be shown comes back with `unavailable` set and no `finding` or `record`:
+`item_views` resolves each item for the reader. An item whose target can't be shown comes back with `unavailable` set and no `finding` or `record`. A finding item's own `title` and `note` still come, with every position in them removed (`investigations.item_text`). The printable report prints the title and not the note, and the notebook's page shows neither:
 
 | `unavailable` | When |
 |---|---|
 | `hidden` | A moderator hid the finding and the reader may not see hidden findings |
 | `withdrawn` | The finder withdrew the finding |
-| `gone` | The record has left the index, or the finding no longer exists |
+| `gone` | The record has left the index or its source is turned off (`records_by_id`). A deleted finding takes its items with it |
 | `near_protected` | A saved view or a height profile near a finding the reader sees only as its square, held back by the position guard |
 
 A finding item's title and note can't be changed while its finding isn't shown to the editor: 409 `item_unavailable`. Everything written and drawn in an investigation, from its title to each reference's link, goes through the reader's `sensitivity.PositionGuard` (`investigations.position_guards`), whose rules are in [Sensitivity](sensitivity.md).
@@ -113,7 +113,7 @@ A finding item's title and note can't be changed while its finding isn't shown t
 
 `GET /investigations/{public_id}/export` serves the investigation in the notebook's order, built by `investigation_exports.gather` for the reader. Each file is named `openantiquity-investigation-<public_id>` and sent with `X-Content-Type-Options: nosniff`. GeoJSON is the default.
 
-Positions follow the download rule: a protected finding is carried at its 1 km square unless the reader is its finder or trusted ([Decision 0005](decisions/0005-sensitive-findings-are-generalised-by-viewer.md), [Sensitivity](sensitivity.md)). Each finding's row is made by `services.exports`, as a finding's own download is ([Evidence and discussion](evidence-and-discussion.md)). The rest goes through the position guard built with `download=True`, so a view or profile near a finding carried at its square is left without its place, and a finding item's text is read as a reader who doesn't download that finding exactly would read it. Every record carries its source's licence and attribution, and everything members wrote is under the contribution licence ([Decision 0004](decisions/0004-field-club-is-non-commercial.md), point 4).
+Positions follow the download rule: a protected finding is carried at its 1 km square unless the reader is its finder or trusted ([Decision 0005](decisions/0005-sensitive-findings-are-generalised-by-viewer.md), [Sensitivity](sensitivity.md)). Each finding's row is made by `services.exports`, as a finding's own download is ([Evidence and discussion](evidence-and-discussion.md)). The rest goes through the position guard built with `download=True`, so a view or profile near a finding carried at its square is left without its place, and a finding item's text is read as a reader who doesn't download that finding exactly would read it. Every record carries its source's licence and attribution, and everything members wrote is under the contribution licence ([Decision 0004](decisions/0004-field-club-is-non-commercial.md), points 4 and 5).
 
 - **GeoJSON** is sent as `application/geo+json`, an attachment. It is a `FeatureCollection` with the investigation as the foreign member `investigation`: `public_id`, `title`, `summary`, `notes`, `url`, `owner`, `exported_at`, `licence` and `licence_note`. Each available item is a feature with `item_id`, `item_kind`, `item_position`, `item_title`, `item_note` and `item_added_by`. A finding is its download feature, a record its record feature, a view a point with the view's settings, and a profile a `LineString` with `samples`. A note and a reference have no geometry. A withheld view or profile has no geometry and says why in `withheld`. Hidden, withdrawn and gone items are left out.
 - **CSV** is sent as `text/csv`, an attachment. It has one row per available finding and record, with the findings export's columns and then `attribution`, `source`, `item_kind` and `item_note` (`CSV_COLUMNS`). A record's grid reference has 4 digits when its precision is 1,000 m or coarser, and 8 otherwise.
@@ -121,7 +121,7 @@ Positions follow the download rule: a protected finding is carried at its 1 km s
 
 ### Notes in the report
 
-The report reads the investigation's notes and each item's note with `notes_markdown.render`, the same part of Markdown the notebook reads: headings, paragraphs, bulleted and numbered lists, strong, emphasis and links. HTML stays as the characters it is, there are no images, and a link is written only for an http or https address with a host (`safe_href`), with `rel="noopener noreferrer external nofollow"`. The investigation's first-level headings become `h3` and an item's become `h4`. The work is bounded: each run of text remembers its last search for each closing marker, every look ahead draws on one budget of 40 characters per character of the note plus 1,000 (`BUDGET_PER_CHAR`), each stop of a search costs 20 more (`STOP_COST`), emphasis nests at most 8 deep (`MAX_DEPTH`), and an address is at most 2,048 characters (`MAX_ADDRESS`). Once the budget is spent, the rest is shown as written.
+The report reads the investigation's notes and each item's note with `notes_markdown.render`, the same part of Markdown the notebook reads: headings, paragraphs, bulleted and numbered lists, strong, emphasis and links. HTML stays as the characters it is, there are no images, and a link is written only for an http or https address with a host (`safe_href`), with `rel="noopener noreferrer external nofollow"`. The investigation's first-level headings become `h3` and an item's become `h4`. The work is bounded: each run of text remembers its last search for each closing marker, each paragraph, heading or list item has one budget for its looks ahead of 40 characters per character of its text plus 1,000 (`BUDGET_PER_CHAR`), each stop of a search costs 20 more (`STOP_COST`), emphasis nests at most 8 deep (`MAX_DEPTH`), and an address is at most 2,048 characters (`MAX_ADDRESS`). Once the budget is spent, the rest is shown as written.
 
 Markup can join figures into a grid reference the typed text doesn't hold, as `SU 123**456**` reads `SU 123456`. When the rendered words hold a position and the typed text doesn't, the report shows the note as plain escaped text. The notebook's page has no such check, which [Sensitivity](sensitivity.md) records as a gap.
 
@@ -137,7 +137,7 @@ Markup can join figures into a grid reference the typed text doesn't hold, as `S
 
 `/i/:id` (`InvestigationPage.tsx`) shows the visibility, the owner and the date it was started, a notice when a moderator has hidden it, the invitation waiting for the reader, the summary, the notes, the items in order, who works on it (`People.tsx`), its area, who can see it, the downloads and deleting it (`Settings.tsx`). When an item's finding is shown to the reader only as its square, a notice under the summary says that views and profiles near it are held back, its area is shown as whole 1 km squares, grid references in it are hidden, and that what is hidden is kept when the reader edits (`GENERALISED_NOTICE` in `describe.ts`).
 
-Notes, and every item's own note, are read by `notesSyntax.ts` into plain data that `Markdown.tsx` renders as React elements, so HTML in a note stays as the characters it is, and a link becomes one only for an address `safeHref` allows. The parse follows the backend's: each search for a closing marker or a link's `](` is remembered for the rest of the run, every look ahead draws on a budget of 40 characters per character of the note plus 1,000, emphasis nests at most 8 deep, and an address is at most 2,048 characters. Every block pattern is anchored with a fixed prefix, and a heading's closing hashes are stripped with string operations, so a line takes linear time whatever it holds. A note's first-level headings are drawn as `h4`.
+Notes, and every item's own note, are read by `notesSyntax.ts` into plain data that `Markdown.tsx` renders as React elements, so HTML in a note stays as the characters it is, and a link becomes one only for an address `safeHref` allows. The parse follows the backend's: each search for a closing marker or a link's `](` is remembered for the rest of the run, each paragraph, heading or list item has one budget for its looks ahead of 40 characters per character of its text plus 1,000, emphasis nests at most 8 deep, and an address is at most 2,048 characters. Every block pattern is anchored with a fixed prefix, and a heading's closing hashes are stripped with string operations, so a line takes linear time whatever it holds. A note's first-level headings are drawn as `h4`.
 
 Each kind of item is drawn for what it is (`ItemBody.tsx`): a finding with Explore's `FindingLink`, as the reader may see it; a record with its category and compact credit; a saved view with its grid reference, layers and zoom, and "Show this view", which restores the layer, the comparison layer, the light, the tilt and the place (`showSavedView` in `savedView.ts`); a height profile with the profile panel's chart and a link that opens it on the map; a reference, whose link is named by its site; a note. An unavailable item shows its kind and one line saying why, with none of its title, note or who added it, and can be moved or taken out but not edited. A view or profile held back as `near_protected` keeps its title, which the server has cleared of positions.
 
@@ -176,15 +176,15 @@ A banned account's results don't count in the ranking or in coverage while the b
 
 ### Results
 
-A result is `nothing`, `marked` or `skipped`, with `findings_count` and `seconds`. `marked` needs at least one finding and the others none, the count is at most 100 (`MAX_FINDINGS`), and the time at most 86,400 seconds (`MAX_SECONDS`), or 422 `invalid_survey`. A person has one result for a square, and a second replaces the first (`record_survey`). A result counts as kept from then on, whatever happens later to the findings marked there.
+A result is `nothing`, `marked` or `skipped`, with `findings_count` and `seconds`. `marked` needs at least one finding and the others none, or 422 `invalid_survey`. The count is at most 100 (`MAX_FINDINGS`) and the time at most 86,400 seconds (`MAX_SECONDS`). `SurveyIn` refuses more with 422 `validation_error`. A person has one result for a square, and a second replaces the first (`record_survey`). A result counts as kept from then on, whatever happens later to the findings marked there.
 
 ### Routes
 
 | Route | Who | Answer, and refusals | Limit an hour |
 |---|---|---|---|
-| `GET /squares/next?lon=&lat=&exclude=` | anyone | `SquareOut`: `square`, `grid_ref` as people write it (`SU 10 69`), `centre`, `bbox`, `geometry` and `scans`, the people who scanned it without skips. 400 `invalid_point` for one of `lon` and `lat` alone; 400 `invalid_square`; 404 `no_square_available`. `exclude` is repeated, at most 100 (`MAX_EXCLUDE`) | 600, `squares_next` |
+| `GET /squares/next?lon=&lat=&exclude=` | anyone | `SquareOut`: `square`, `grid_ref` as people write it (`SU 10 69`), `centre`, `bbox`, `geometry` and `scans`, the people who scanned it without skips. 400 `invalid_point` for one of `lon` and `lat` alone; 400 `invalid_square`; 404 `no_square_available`. `exclude` is repeated, at most 100 (`MAX_EXCLUDE`). Private to its reader | 600, `squares_next` |
 | `PUT /squares/{ref}` | a contributor | 201 `SurveyOut` for a first result, 200 for a replaced one. 400 `invalid_square`; 422 `invalid_survey`; 422 `square_has_no_elevation` | 300, `squares_record` |
-| `GET /squares/coverage?bbox=` | anyone | GeoJSON of the squares touching the box that someone has scanned, each with `square`, `scans` and `marked`. 400 `bbox_too_large` over 2,500 km² (`MAX_COVERAGE_KM2`). `Cache-Control: public, max-age=300`, the same for everyone | 1,200 by address alone, `squares_coverage`, so the public answer never carries a session cookie |
+| `GET /squares/coverage?bbox=` | anyone | GeoJSON of the squares touching the box that someone has scanned, each with `square`, `scans` and `marked`. 400 `bbox_too_large` over 2,500 km² (`MAX_COVERAGE_KM2`). `Cache-Control: public, max-age=300`, the same for everyone | 1,200 by address alone, `squares_coverage` |
 
 ### The scan in the interface
 
@@ -193,7 +193,7 @@ A result is `nothing`, `marked` or `skipped`, with `findings_count` and `seconds
 - **Asking for a square.** `/scan` (`ScanPanel.tsx`) asks `GET /squares/next` once, near the middle of the uncovered map rounded to about 100 m (`nearFrom` from the second-look queue), with `exclude` naming every square passed in this visit and every square waiting as a draft. The newest 100 are sent, and the drafts go last so they are kept first (`squaresToLeaveOut`). A square offered that this browser has already done is passed over and asked again, up to three times (`nextSquareNotDone`, `MAX_REPEATS`).
 - **The store.** The square lives in `scanStore.ts`, outside the panel, so the layer panel or marking a finding over it doesn't end the scan. The store is kept in `sessionStorage` under `fieldclub.scan`, so a provider's sign-in comes back to the same square and the visit's count.
 - **Framing.** `ScanLayer`, mounted by the shell, frames each new square once, after the panel or the sheet has settled, so it fills 80% of the uncovered map's narrower side (`SQUARE_FILL`, `frameSquare` in `square.ts`), north up and flat, no closer than zoom 17, with 64 px left below for "Mark a finding" and, while there are drafts, 52 px above for the drafts bar. A square still framed as it was when the first draft appeared is framed again. "Back to the whole square" frames it on demand.
-- **Marking from the scan.** Marking opened from the scan sets `features/mark/markReturn.ts`, so saving the finding, keeping it as a draft or closing the marking panel goes back to the scan, and the marking panel offers "Back to the square". A finding saved this way says so in a toast with "Open it". Going to marking and back keeps the ground in the middle of the map where it was (`keepMiddle`), because on a phone the sheet drops from half-way to peek for marking, which would otherwise move the cross that "Add a point at the cross" uses out of the square. That ground is taken in the render that changes the stage, before the shell publishes its new cover, and every change of cover brings it back to the middle at once, until the person moves the map, places the first point or leaves. "Add a point at the cross" pressed before the map has caught up puts the first point on that ground. Coming back frames the square again only when less than half of it is in sight.
+- **Marking from the scan.** Marking opened from the scan sets `features/mark/markReturn.ts`, so saving the finding, keeping it as a draft or closing the marking panel goes back to the scan, and the marking panel offers "Back to the square". A finding saved this way says so in a toast with "Open it". Going to marking and back keeps the ground in the middle of the map where it was (`keepMiddle`). On a phone the sheet drops from half-way to peek for marking, and keeping the middle keeps the cross that "Add a point at the cross" uses inside the square. That ground is taken in the render that changes the stage, before the shell publishes its new cover, and every change of cover brings it back to the middle at once, until the person moves the map, places the first point or leaves. "Add a point at the cross" pressed before the map has caught up puts the first point on that ground. Coming back frames the square again only when less than half of it is in sight.
 - **On the map.** While `/scan`, or marking opened from it, is on screen, `useScanOnMap` draws the square on both panes as a 2 px outline in `--accent-strong`, with the ground outside it shaded in `--bg` at 38% (`SHADE_OPACITY`), under the findings' markers.
 - **Ending a square.** The panel names the square and how many people have looked it over, and ends it with one of three presses (`useFinishSquare.ts`). "Nothing obvious" and "I marked something" count at once. Both wait, with a line saying so, while the terrain is still being prepared (`useTerrainLoading`). A skip doesn't wait. Once something is marked in the square, "I marked something" comes first as the primary button. Signed in and through the welcome step, the result goes to `PUT /squares/{ref}` with the whole seconds spent, and a refusal takes it back with a toast. Otherwise it is a `square` draft (`squareDrafts.ts`), which replaces an earlier draft for the same square and is saved after sign-in ([Decision 0002](decisions/0002-accounts-required-to-save.md)). A skip asks for the next square at once. Signed in, it is sent too, for the ranking. Signed out, it is only left out of the visit and never becomes a draft.
 - **What counts as marked.** "I marked something" is offered once a finding counts towards the square: a finding draft placed in it since it came up (`inSquare`, from `kmSquareAt`), or one of the person's own findings that `GET /findings?bbox=&author=` lists in it, dated no more than five minutes before it came up, for clocks that disagree (`useMarkedInSquare.ts`, `CLOCK_SLACK_MS`).
@@ -202,7 +202,7 @@ A result is `nothing`, `marked` or `skipped`, with `findings_count` and `seconds
 
 ## Scan coverage
 
-The scan coverage overlay is the `coverage` overlay that `/meta` lists, "Scan coverage" (`layers.py`). While it is on, `useScanOnMap` fills it from `GET /squares/coverage` for the main map's view pushed out to a 0.02 degree grid (`coverageBox` in `square.ts`). A view wider than 2,500 km² asks nothing, clears the layer, and says to zoom in, in the layer panel and in the scan panel (`ScanCoverageStatus.tsx`). The scan panel offers the overlay's switch too. A failed request marks the overlay's source as failing, which shows the layer panel's notice with "Try again", and the scan panel's switch says the same. Squares are shaded in `--accent` from 10% for one scan to 25% for ten, with a 0.75 px edge, and from zoom 12 carry their count where the map has glyphs (`coverageLayers` in `map/overlayLayers.ts`). A result saved, at once or from a draft after sign-in, asks for coverage again.
+The scan coverage overlay is the `coverage` overlay that `/meta` lists, "Scan coverage" (`layers.py`), filled from `GET /squares/coverage`. How the map asks for it and draws it, and what a failed request does, is in [Map](map.md). The scan panel offers the overlay's switch with its status line (`ScanCoverageStatus.tsx`), and a result saved, at once or from a draft after sign-in, asks for coverage again.
 
 Coverage counts each person's result as given, without skips. A square someone marked stays marked after the finding marked there is hidden, withdrawn or deleted, and the answer shows no more than that somebody marked something in a 1 km square.
 
@@ -216,7 +216,7 @@ The backend's tests are in `backend/tests/investigations/`, which covers the ser
 - A private investigation has one member, its owner, and the database enforces it.
 - An area is a `Polygon` or `MultiPolygon` of at most 2,000 points in the British Isles.
 - Only squares with a catalogued tile and a centre in England are offered or recorded. A coastal square whose centre is just offshore is never offered, and one whose centre is just inland may be mostly sea.
-- A coverage box covers at most 2,500 km², about zoom 10 on a desktop screen.
+- A coverage request covers at most 2,500 km².
 - The server takes at most 100 squares in `exclude`, so a browser that has done more relies on passing over repeats, up to three times.
 - Dates in the notebook are formatted in the browser's own time zone (`dateText` in `describe.ts`). [Interface](interface.md) holds the gap across the interface.
 
@@ -232,13 +232,13 @@ The backend's tests are in `backend/tests/investigations/`, which covers the ser
 | Squares, results and coverage | `backend/src/fieldclub/services/squares.py`, `api/squares.py`, `schemas/squares.py` |
 | The notebook's list and page | `frontend/src/features/investigations/` |
 | Scan a square | `frontend/src/features/scan/` |
-| The coverage overlay's layers | `frontend/src/map/overlayLayers.ts` |
 
 **Deferred:**
 
 | Part | Gap | Tracking |
 |---|---|---|
-| Notes on the notebook's page | Markup that joins figures into a grid reference, such as `SU 123**456**`, is drawn joined on the page. Only the printable report shows such a note as plain text. [Sensitivity](sensitivity.md) holds the gap | [Plan: interface leftovers](../plans/interface-leftovers.md) |
+| Notes on the notebook's page | Markup that joins figures into a grid reference is drawn joined on the page. Held by [Sensitivity](sensitivity.md) | [Plan: interface leftovers](../plans/interface-leftovers.md) |
+| An unavailable finding item's text | For a hidden, withdrawn or gone finding item, the API sends the item's own title and note with positions removed, and the printable report prints the title, while the notebook's page shows neither | [Plan: interface leftovers](../plans/interface-leftovers.md) |
 | Dates | The notebook formats dates in the browser's time zone, not one fixed zone. [Interface](interface.md) holds the gap across the interface | [Plan: interface leftovers](../plans/interface-leftovers.md) |
 | The scan limits | No route serves `MAX_EXCLUDE`, `MAX_SECONDS`, `MAX_FINDINGS` or `MAX_COVERAGE_KM2`, so `features/scan/api.ts` holds copies. The notebook's text limits are copied the same way in `LIMITS` in `features/investigations/api.ts` | [Plan: interface leftovers](../plans/interface-leftovers.md) |
 
@@ -248,3 +248,4 @@ The backend's tests are in `backend/tests/investigations/`, which covers the ser
 - [Decision 0004 — Field Club is non-commercial](decisions/0004-field-club-is-non-commercial.md)
 - [Decision 0005 — Sensitive findings are generalised by viewer](decisions/0005-sensitive-findings-are-generalised-by-viewer.md)
 - [Decision 0009 — Contributors are 16 or over and there is no private messaging](decisions/0009-contributors-are-16-or-over-and-there-is-no-private-messaging.md)
+- [Decision 0023 — What is drawn near a protected finding is judged by distance and shown as whole squares](decisions/0023-what-is-drawn-near-a-protected-finding-is-judged-by-distance-and-shown-as-whole-squares.md)

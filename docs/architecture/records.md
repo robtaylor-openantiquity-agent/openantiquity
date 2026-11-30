@@ -17,7 +17,7 @@ Each source carries two pairs of terms:
 
 ### Access modes
 
-`access` is `bulk`, `live` or `deeplink` (`vocab.SourceAccess`, [Decision 0007](decisions/0007-the-record-index-stores-only-what-licences-allow.md)). Every source that stores rows in the index declares `bulk`. Live sources and deep links aren't rows of `sources`: they're the two catalogues in `fieldclub/data/`, described under [Live sources and links to other viewers](#live-sources-and-links-to-other-viewers).
+`access` is `bulk`, `live` or `deeplink` (`vocab.SourceAccess`, [Decision 0007](decisions/0007-the-record-index-stores-only-what-licences-allow.md)). Every source declares `bulk`, the terrain's included. Live sources and deep links aren't rows of `sources`: they're the two catalogues in `fieldclub/data/`, described under [Live sources and links to other viewers](#live-sources-and-links-to-other-viewers).
 
 A finding's evidence that links a record keeps the record's identifier in `reference` and its address in `url`, with the source's key in `data`, whether the record is stored or not. For a stored record it keeps `record_id` too, which ingest empties when a full run removes the record, and the evidence stays a working reference (`check_evidence_fields` and `add_evidence` in `services/findings.py`). Evidence is described in [Evidence and discussion](evidence-and-discussion.md).
 
@@ -32,7 +32,7 @@ A row of `records` is one record from one source, unique on `source_key` and `ex
 - `category` is one of `designation`, `monument`, `find`, `event`, `document`, `community` and `map_label`. `/meta` names each, with a label and a colour (`vocab.RECORD_CATEGORIES`). The category picks the colour a record is drawn in and drives the map's and the search's filters. The `map_label` records are the antiquities lettered on the Ordnance Survey six-inch maps of about 1900, from the GB1900 gazetteer.
 - `geom` is the record's geometry, of any type. `centroid` is a point that lies on it, never empty (`centroid_not_empty`). Distances and tiles' counts use `centroid`, and tiles' features and the box filters use `geom`.
 - `precision_m` is how exact the position is, in metres, when the source says. A record placed only to a 1 km square has 1000. From 1000 up the map and the record's page draw the square, never a point.
-- `url` is the record's page at its source. A source that has no page for each record, named in `MATERIAL_VIEWERS` in `services/context.py`, is served with the address of the outside viewer that holds its material, opened at the record's place, and nothing is stored. The one such source today is the GB1900 gazetteer, whose records open the National Library of Scotland's viewer of the old maps at zoom 16 (`RecordResult.url`).
+- `url` is the record's page at its source. A source that has no page for each record, named in `MATERIAL_VIEWERS` in `services/context.py`, is served with the address of the outside viewer that holds its material, opened at the record's place, and nothing is stored. The one such source today is the GB1900 gazetteer, whose records open the National Library of Scotland's viewer of the old maps at zoom 16 (`RecordResult.url`). A GeoJSON download carries the stored `url` instead, which is empty for a GB1900 record (`record_feature`).
 - `record_type`, `monument_types` and `periods` are the source's own words. `raw` keeps what the connector chose to keep of the source's row.
 - `search` is a generated `tsvector`: the name weighted `A`, the type terms next and the summary `C` (`models/extras.sql`).
 
@@ -46,8 +46,8 @@ A record whose `record_type` is in `vocab.COVERAGE_RECORD_TYPES`, today only "Ma
 
 `services/geo.py` answers where a point is, from those two tables alone:
 
-- `locate` gives the nation and county whose boundaries cover a point, the smaller area winning where two overlap. A point no nation covers has none: the grid a point lies on is never taken for its nation, because the Irish Grid covers the whole island.
-- `nations_near` gives the nations within `NEAR_NATION_M`, 10 km, nearest first, so a point in the Severn or the Wash gets the nations either side. `nation_of` gives the one nation a geometry lies in, or none when it meets two.
+- `locate` gives the nation and county whose boundaries cover a point, the smaller area winning where two overlap. A point no nation covers has none, and the grid a point lies on is never taken for its nation.
+- `nations_near` gives the nations within `NEAR_NATION_M`, 10 km, nearest first, so a point in the Severn or the Wash gets the nations either side. `nation_of` gives the one nation a geometry lies in, or none when it meets two. A geometry wholly at sea takes the nearest nation within `NEAR_NATION_M`, 10 km.
 - `nearest_place` gives the nearest settlement within 10 km (`NEAREST_PLACE_M`), counting places of `rank` 400 and up (`SETTLEMENT_RANK`).
 - `check_in_british_isles` refuses a geometry outside a coarse outline of Great Britain, Ireland and their islands, or off both grids, with 422 `outside_british_isles`. The Channel Islands are outside.
 - `locality_sources` gives the boundary sources to credit for a nation and county shown (`AREA_SOURCES`).
@@ -57,20 +57,20 @@ A record whose `record_type` is in `vocab.COVERAGE_RECORD_TYPES`, today only "Ma
 | Route | What it gives | Cache |
 |---|---|---|
 | `GET /records/search` | Records by `q`, repeated `source` and `category`, and `bbox`, paged; `format=geojson` for a download | public, 5 minutes |
-| `GET /records/nearby?lon=&lat=` | Records within `radius` metres, 1,000 by default and at most 20,000, nearest first, with `distance_m`; at most 200; `source`, `category` and `format=geojson` as for search | public, 5 minutes |
+| `GET /records/nearby?lon=&lat=` | Records within `radius` metres, 1,000 by default and at most 20,000, nearest first, with `distance_m`; `limit` 1 to 200, 50 by default; `source`, `category` and `format=geojson` as for search | public, 5 minutes |
 | `GET /records/{id}` | One record with its geometry, summary, types, periods, dates and source | public, 5 minutes |
 | `GET /records/{id}/findings` | The findings whose evidence links the record, among those the viewer sees exactly, oldest first, paged | private |
 | `GET /sources` | Every enabled source with its terms, reuse class, access, record count and last ingest | public, 5 minutes |
 | `GET /sources/refresh-state` | How the nightly refresh is going, described in [Ingest](ingest.md) | public, 5 minutes |
 | `GET /findings/{public_id}/suggested-records` | Records the finding might be, near the position this viewer may see of it; `limit` 1 to 50, 10 by default | private |
-| `GET /geo/search?q=` | The search box's answers; `limit` 1 to 20, 10 by default | private |
+| `GET /geo/search?q=` | The search box's answers; `q` of 1 to 200 characters; `limit` 1 to 20, 10 by default | private |
 | `GET /context/live-sources` | The live sources the browser may ask | public, a day |
 | `GET /context/links?lon=&lat=` | Links to outside viewers at a point; `zoom` 1 to 20, 15 by default | public, an hour |
 | `GET /tiles/records/{z}/{x}/{y}.mvt` | Record tiles, outside `/api/v1`, described under [Record tiles](#record-tiles) | immutable with the current token |
 
-Every record leaves the API with its `source_key` and a `source` holding the key, name, publisher, `licence`, `licence_url`, `attribution`, `reuse`, `licence_label` and `credit` (`SourceRef`). A record in a list has `id`, `name`, `category`, `record_type`, a point on it as `lon` and `lat` to 6 places, `precision_m` and `url`. A GeoJSON download is a FeatureCollection whose every feature carries the record's id, source key, external id, name, category, type, `url` and `precision_m`, and its source's `licence`, `licence_url`, `attribution`, `reuse`, `licence_label` and `credit` (`record_feature`).
+Every record leaves the API with its `source_key` and a `source` holding the key, name, publisher, `licence`, `licence_url`, `attribution`, `reuse`, `licence_label` and `credit` (`SourceRef`). A record in a list has `id`, `name`, `category`, `record_type`, a point on it as `lon` and `lat` to 6 places, `precision_m` and `url`. A GeoJSON download is a FeatureCollection whose every feature carries the record's id, source key, external id, name, category, type, `url` and `precision_m`, and its source's `licence`, `licence_url`, `attribution`, `reuse`, `licence_label` and `credit` (`record_feature`). A feature from records near a point carries `distance_m` too.
 
-Unknown categories are refused with 400 `invalid_search`. A record id that isn't in the index, or whose source is disabled, is 404 `record_not_found`. A `q` longer than 200 characters is 422.
+An unknown category, a `limit` out of range or a `q` longer than 200 characters is 422 `validation_error`. A bad `bbox` is 400 `invalid_bbox` and a bad cursor 400 `invalid_cursor`. A record id that isn't in the index, or whose source is disabled, is 404 `record_not_found`, and an id below 1 is 422.
 
 ### Searching by text
 
@@ -79,7 +79,7 @@ Unknown categories are refused with 400 `invalid_search`. A record id that isn't
 - The query is cleaned first (`clean_query`): control and format characters become spaces, and it is cut to `MAX_QUERY_CHARS`, 200. Its words are folded to lower case in NFKC form, and only letters and digits reach the database: at most 8 words (`MAX_QUERY_WORDS`) of at most 40 characters each. Punctuation alone matches nothing.
 - In the full-text match every word of 3 letters or more is a prefix, and a shorter word is matched whole. Stop words drop out.
 - The spelling match uses `pg_trgm`'s word similarity at 0.4 (`NAME_SIMILARITY`), and leaves out stop words and words under 3 letters.
-- The ranking puts a name that starts with the query first, then adds the full-text rank, weighted 4, to how closely the name is spelt like the query. Without words, records come in name order.
+- The rank adds how closely the name is spelt like the query, 2 when the name starts with the query, and the full-text rank weighted 4. Without words, records come in name order.
 - Paging is by offset, to at most 2,000 (`MAX_OFFSET`), with `limit` up to 200.
 - A search slower than 2 s (`SEARCH_TIMEOUT_MS`) is cancelled inside a savepoint and answered 503 `search_timeout`.
 
@@ -89,11 +89,11 @@ Unknown categories are refused with 400 `invalid_search`. A record id that isn't
 
 ### A record and its findings
 
-`GET /records/{id}/findings` lists a finding while its evidence linking the record stands, leaving out withdrawn findings for everyone, hidden ones for all but their finder and moderators, and every finding whose exact position the viewer doesn't see. That last rule is there because naming the record would place the finding as closely as the record is placed. Each item has `public_id`, the title this viewer may see, `feature_class`, `tier` and `state` (`records.linked_findings`). Who sees what of a finding is in [Sensitivity](sensitivity.md).
+`GET /records/{id}/findings` lists a finding while its evidence linking the record stands, leaving out withdrawn findings for everyone, hidden ones for all but their finder and moderators, and every finding whose exact position the viewer doesn't see ([Decision 0005](decisions/0005-sensitive-findings-are-generalised-by-viewer.md)). Each item has `public_id`, the title this viewer may see, `feature_class`, `tier` and `state` (`records.linked_findings`). Who sees what of a finding is in [Sensitivity](sensitivity.md).
 
 ### Suggested records
 
-`records.suggest_for_finding` starts from the finding's position as this viewer may see it, never from the exact one: the anchor, or for someone who sees only the 1 km square, the square itself, so everything inside it is 0 m away and ties are broken by the distance from the square's centre. It reads up to 200 records within 500 m (`SUGGEST_RADIUS_M`) and scores each as 0.65 for nearness, falling to nothing at 500 m, plus 0.35 when its name, type or monument types name something of the finding's class (`CLASS_TERMS`, matched as whole words with or without a plural s). For a viewer who may see other people's answers, the community class counts as well. The answer names its `origin`, with `obscured` and the `square`. The finding's page shows them, in `features/finding/evidence/` ([Evidence and discussion](evidence-and-discussion.md)).
+`records.suggest_for_finding` starts from the finding's position as this viewer may see it, never from the exact one: the anchor, or for someone who sees only the 1 km square, the square itself, so everything inside it is 0 m away and ties are broken by the distance from the square's centre. It reads up to 200 records within 500 m (`SUGGEST_RADIUS_M`) and scores each as 0.65 for nearness, falling to nothing at 500 m, plus 0.35 when its name, type or monument types name something of the finding's class (`CLASS_TERMS`, matched as whole words with or without a plural s). For a viewer who may see other people's answers, the community class counts as well ([Decision 0008](decisions/0008-second-looks-are-blind.md)). The answer names its `origin`, with `obscured` and the `square`. The finding's page shows them, in `features/finding/evidence/` ([Evidence and discussion](evidence-and-discussion.md)).
 
 ## Record tiles
 
@@ -136,7 +136,7 @@ Both catalogues are JSON in `fieldclub/data/`: `live_sources.json`, 22 entries, 
 
 ### The live-source catalogue
 
-`GET /context/live-sources` serves the entries marked `shown` and nothing else (`context.shown_live_sources`). An entry the research hasn't settled the credit of, or that isn't in this release, has `shown: false` and isn't served. Today 8 are shown: Historic England's oblique and vertical aerial photographs, the Dartmoor, Wiltshire and Wolverhampton and Walsall HERs, Cambridge's air photographs, and Wikimedia Commons and Wikipedia by place. The Archaeology Data Service catalogue and the Know Your Place services are in the file and withheld.
+`GET /context/live-sources` serves the entries marked `shown` and nothing else (`context.shown_live_sources`). An entry the research hasn't settled the credit of, or that isn't in this release, has `shown: false` and isn't served. Today 8 are shown: Historic England's oblique and vertical aerial photographs, the Dartmoor, Wiltshire and Wolverhampton and Walsall HERs, Cambridge's air photographs, and Wikimedia Commons and Wikipedia by place. The Archaeology Data Service catalogue, the nine Know Your Place services and the Exmoor and Aberdeenshire HERs are in the file and withheld.
 
 An entry has `key`, `name`, `publisher`, `coverage`, `endpoint`, `query_pattern` with `{west}`, `{south}`, `{east}` and `{north}`, or `{lat}` and `{lon}`, or `{id}`, the `answer_format` (`geojson`, `ads_search`, `ads_map`, `ads_record` or `mediawiki_query`), `id_field` and `name_field` as dotted paths into one item of the answer, `limit_param` and `max_limit`, `min_zoom`, `link_template`, and the research's `licence`, `attribution`, `response_fields` and `limits`. What a visitor is shown is `credit`, `licence_label` and `homepage`, with `credit_placement`, `layer` for a credit shown once for the source or `record` for one beside each record, and, where the terms ask for a credit taken from each record, `credit_field`, `preferred_credit_field` and `licence_field`. Every shown entry today says `record`.
 
@@ -150,8 +150,9 @@ The Content-Security-Policy's `connect-src` is built from the hosts of the shown
 - `shows` is `records`, `historic_maps`, `aerial_photographs`, `lidar`, `photographs` or `other`.
 - `verified` is what the research found when it opened the link: `yes`, `redirect_only` or `not_tested`.
 - A template on the British grid is filled only for a point on that grid. Degrees go to 5 places.
+- A link with a `bounds` box applies only inside it, and a link with its own `zoom` is filled with that, not the one asked for.
 
-Eight links take a position today. The other 56 are templates by a record's id, such as Heritage Gateway, the Portable Antiquities Scheme and trove.scot's places, which no route fills in yet.
+Eight links take a position today. The other 56 are templates by a record's id, such as Heritage Gateway, the Portable Antiquities Scheme and trove.scot's places, which no route fills in.
 
 ## The records on the map
 
@@ -159,11 +160,11 @@ The records overlay draws both layers of the record tiles, with style layers bui
 
 - **Point records** are small squares in their category's colour, smaller than a finding's marker. Below zoom 15 (`SQUARES_ALL_FROM_ZOOM`) they're thinned so that no two touch, and from 15 every one is drawn.
 - **Records with an outline** are drawn from zoom 15 (`OUTLINE_MINZOOM`) as a hairline outline over the faintest fill, so the earthwork inside stays in sight.
-- **Counts** are squares numbered with their count when the map has glyphs, never overlapping, the bigger count drawn where two would touch. A count of one has no number.
+- **Counts** are drawn as [Map](map.md) describes.
 - **Records placed only to a square**, with `precision_m` of 1000 or more, get no square of their own. When the main map comes to rest, those in its loaded tiles are drawn in both panes as their dashed square from a GeoJSON source (`impreciseSquares` in `features/records/shape.ts`, the same square a record's page draws).
 - **Live records** are hollow squares from another GeoJSON source, and the open record is ringed in the accent colour.
 
-The overlay has two vector sources over the same tile address (`map/style.ts`). Its own, with `minzoom` 12, holds single records and busy tiles' counts, so a tilted map never loads a far tile's counts into it. The second, `recordsCountsSourceId`, with `maxzoom` 11, is read only by the counts layer, which is drawn only while the map store's `showRecordCounts` is on. That is the Layers panel's "Counts when zoomed out" switch, off by default and carried in the address as `rc=1`. An address that names a place or a view without `rc=1` turns it off. While it is off and the map is out further than zoom 12, the records row says that records are shown from closer in. A busy tile's counts (`records-counts-busy`) are drawn whenever the records are. The zoom 12 is `RECORD_FEATURES_FROM_ZOOM`, a copy of the backend's `FEATURES_FROM_ZOOM`, since no route serves it.
+The overlay reads the tiles through two vector sources, one from zoom 12 for single records and busy tiles' counts and one up to zoom 11 for the counts of a zoomed-out view. Those counts are drawn only while "Counts when zoomed out" is on. [Map](map.md) describes the two sources and the switch ([Decision 0036](decisions/0036-the-map-puts-findings-first-and-record-counts-are-a-choice.md)). The zoom 12 is `RECORD_FEATURES_FROM_ZOOM` in `map/overlayLayers.ts`, a copy of the backend's `FEATURES_FROM_ZOOM`, since no route serves it.
 
 The Layers panel's chips turn categories and sources off (`RecordFilterControls`), held in `useRecordFilters` as the lists of what is off, so a category or source the catalogue gains later shows. Sources are listed under the category they fill, folded away, each category with "All" and "None". A catalogue source of another kind isn't offered. The filters are applied with `map.setFilter` (`recordLayerFilter` in `filters.ts`). A record is hidden when its source is off, and a count only when every source it names is off.
 
@@ -187,7 +188,7 @@ The search lives in its address, `/records?q=&scope=everywhere&category=&source=
 
 ## Open elsewhere
 
-`/elsewhere?lon=&lat=` lists `GET /context/links` for a spot, or for the middle of the map without one, asked once the map has held still for 500 ms (`OpenElsewherePanel.tsx`). The spot is ringed on the map. The links are grouped by what each viewer `shows`, and within a group the most local first, each under the `title` the server gives it and naming the area it covers. The groups, their order and words, and each area's name and order, come from `/meta`'s `vocab.link_shows` and `vocab.link_coverages`. A kind or an area `/meta` doesn't name goes last under its code. A link not marked `verified: yes` carries a tag with its `vocab.link_verified` label, and each label shown is explained once with its description. Each link opens in a new tab with `rel="noopener noreferrer external"`.
+`/elsewhere?lon=&lat=` lists `GET /context/links` for a spot, or for the middle of the map without one, asked once the map has held still for 500 ms (`OpenElsewherePanel.tsx`). The spot is ringed on the map. The links are grouped by what each viewer `shows`, and within a group the most local first, each under the `title` the server gives it and naming the area it covers. The groups, their order and words, and each area's name and order, come from `/meta`'s `vocab.link_shows` and `vocab.link_coverages`. A kind or an area `/meta` doesn't name goes last under its code. A link not marked `verified: yes` carries a tag with its `vocab.link_verified` label, and each label shown is explained once with its description. A `verified` value `/meta` doesn't name has no tag. Each link opens in a new tab with `rel="noopener noreferrer external"`.
 
 ## The search box
 
@@ -195,7 +196,7 @@ The search lives in its address, `/records?q=&scope=everywhere&category=&source=
 
 - Results are grouped by kind, the groups in the order of their first result. The arrow keys move through them, Enter takes one, and Escape closes the list or, with the list closed, clears the field.
 - Choosing a result moves the map to it, to the middle of its box where it has one, and opens a record's or a finding's page. A record's `ref` must read as a record id before it becomes an address.
-- Enter before choosing takes the first result only when it is a grid reference, coordinates, a finding's id or a place named exactly what was typed (`takesOnEnter`). Otherwise it opens the list, because a record that only shares a name can be anywhere.
+- Enter before choosing takes the first result only when it is a grid reference, coordinates, a finding's id or a place named exactly what was typed (`takesOnEnter`). Otherwise it opens the list.
 - The list grows to the foot of the uncovered map and scrolls, with a shade at the end it can scroll towards. "Try again", after a failure the server didn't refuse, and the last option, which opens the record search with the same words, stay at its foot. Under them are the name and licence of each source the results came from.
 - A button beside the field opens `/elsewhere` for the middle of the uncovered map.
 
@@ -209,7 +210,7 @@ An entry is offered when the server marks it `shown` with a `credit` and a `link
 
 Once a source is on and the map has held still for 600 ms at its `min_zoom` or closer, 13 when the catalogue gives none, the source is asked once for that view (`useLiveRecords.ts`). The request sets its `limit_param` to one more than the map draws and no more than `max_limit`, goes straight from the browser with no cookies, and is cancelled if the view changes first. It has 12 s to send its whole answer and at most 5 MB, read as it arrives whether or not it states a length (`client.ts`). Nothing is retried. A source that fails, or whose answer can't be read, is turned off and says why. An answer for one area is used again for 5 minutes.
 
-Each answer is read by the reader for its format (`parse.ts`). A record's name and id come only from the catalogue's `name_field` and `id_field`, never guessed, and an answer that doesn't fit its reader is unreadable. At most 200 records per source are kept (`MAX_LIVE_RECORDS`), and a source that sent more, or said it held more back, such as ArcGIS's `exceededTransferLimit` or the ADS `total`, is reported as cut short. Names are plain text, cut to 160 characters, and links survive only as http or https addresses.
+Each answer is read by the reader for its format (`parse.ts`). A record's name and id come only from the catalogue's `name_field` and `id_field`, never guessed. Those and the credit fields are dotted paths, in which a part that is a number indexes a list. An answer that doesn't fit its reader is unreadable. At most 200 records per source are kept (`MAX_LIVE_RECORDS`), and a source that sent more, or said it held more back, such as ArcGIS's `exceededTransferLimit` or the ADS `total`, is reported as cut short. Names are plain text, cut to 160 characters, and links survive only as http or https addresses.
 
 Live records are drawn as hollow squares and never sent to OpenAntiquity's server. The source's row in the Layers panel lists up to 30 of them with their links. A source on shows the server's `credit` and `licence_label`, never the research's `attribution` and `licence`, where its `credit_placement` says: once for the source when it is `layer`, and beside each listed record when it is `record`, which the interface also takes a missing placement to mean. The source's line says that each record links to its page at the publisher, named as a link to its `homepage` where there is one. Where the terms ask for a credit or licence from each record, each listed record shows it, read from `preferred_credit_field` when the record has it, otherwise `credit_field`, and `licence_field`, as plain text with any HTML taken out.
 
@@ -230,7 +231,7 @@ The backend's tests are in `backend/tests/records/`: the service and routes, til
 - Records near a point reach 20 km at most and return at most 200.
 - A records tile carries at most 5,000 records. A busier tile carries counts.
 - A live source gives at most 200 records per view, within 12 s and 5 MB.
-- The interface holds copies of numbers no route serves: the zoom from which records are drawn one by one (12), the longest query (200 characters) and the precision from which a record is a square (1000 m).
+- The interface holds copies of numbers no route serves: the zoom from which records are drawn one by one (12), the longest query (200 characters), the precision from which a record is a square (1000 m) and a live source's default lowest zoom (13).
 
 ## Implementation status
 
@@ -257,12 +258,16 @@ The backend's tests are in `backend/tests/records/`: the service and routes, til
 | Dates on a record's page | Written in the browser's own time zone, so a date can differ by a day between readers | [Plan: interface leftovers](../plans/interface-leftovers.md) |
 | The zoom of single records | No route serves `FEATURES_FROM_ZOOM`, so the interface holds `RECORD_FEATURES_FROM_ZOOM` as a copy | [Plan: interface leftovers](../plans/interface-leftovers.md) |
 | A new live-source host | Must be added to `data/live_sources.json` and shown before the interface can ask it, because the Content-Security-Policy is built from it | [Plan: interface leftovers](../plans/interface-leftovers.md) |
-| The Archaeology Data Service catalogue and Know Your Place as live sources | In the catalogue with `shown: false`, so not offered | Not tracked |
-| Deep links by record id | Heritage Gateway, the Portable Antiquities Scheme, trove.scot's places and the other id templates are in `deep_links.json`, and no route fills them in | Not tracked |
+| Withheld live sources | The Archaeology Data Service catalogue, the nine Know Your Place services and the Exmoor and Aberdeenshire HERs are in the catalogue with `shown: false`, so not offered | [Plan: interface leftovers](../plans/interface-leftovers.md) |
+| Deep links by record id | Heritage Gateway, the Portable Antiquities Scheme, trove.scot's places and the other id templates are in `deep_links.json`, and no route fills them in | [Plan: interface leftovers](../plans/interface-leftovers.md) |
+| A GB1900 record's address in a download | A GeoJSON feature carries the stored `url`, empty for GB1900, where the JSON answers carry the old-map viewer's address | [Plan: interface leftovers](../plans/interface-leftovers.md) |
+| The interface's other copies of backend numbers | The longest query, 200 characters (`MAX_QUERY_CHARS`), the precision from which a record is a square, 1,000 m (`SQUARE_PRECISION_M`), and a live source's default lowest zoom, 13 (`DEFAULT_LIVE_MIN_ZOOM`), are held in the interface with no route serving them | [Plan: interface leftovers](../plans/interface-leftovers.md) |
 
 ## Decisions behind this
 
 - [Decision 0004 — Field Club is non-commercial](decisions/0004-field-club-is-non-commercial.md)
 - [Decision 0005 — Sensitive findings are generalised by viewer](decisions/0005-sensitive-findings-are-generalised-by-viewer.md)
 - [Decision 0007 — The record index stores only what licences allow](decisions/0007-the-record-index-stores-only-what-licences-allow.md)
+- [Decision 0008 — Second looks are blind](decisions/0008-second-looks-are-blind.md)
 - [Decision 0011 — The Wikidata cross-walk is stored but kept off the map](decisions/0011-the-wikidata-cross-walk-is-stored-but-kept-off-the-map.md)
+- [Decision 0036 — The map puts findings first, and record counts are a choice](decisions/0036-the-map-puts-findings-first-and-record-counts-are-a-choice.md)

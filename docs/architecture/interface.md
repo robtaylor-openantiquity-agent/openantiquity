@@ -2,7 +2,7 @@
 
 *Reference: the current design as it stands in the code. The why lives in the decision records linked from each section; the not-yet-built work is under [Implementation status](#implementation-status). Present tense means "true today". If a claim here is stale, the code moved and this doc didn't.*
 
-The interface is a single-page app in `frontend/`: React, React Router, TanStack Query for what the server sends and Zustand for state that stays in the browser. This doc covers the app as a whole: how it starts, the shell and its routes, the conventions for links, requests and state that every feature follows, the UI kit in `src/ui/`, the guide, the about page and its notices, and "Report a problem". It ends with an index of every feature folder to the area doc that covers it. The API client, its generated types and the `/meta` parser are in [API](api.md). The map itself, `src/map/`, is in [Map](map.md). The interface's rules and design tokens are fixed in [`docs/UI.md`](../UI.md), which this doc links and doesn't repeat.
+The interface is a single-page app in `frontend/`: React, React Router, TanStack Query for what the server sends and Zustand for state that stays in the browser. This doc covers the app as a whole: how it starts, the shell and its routes, the conventions for links, requests and state that every feature follows, the UI kit in `src/ui/`, the guide, the about page and its notices, and "Report a problem". The API client, its generated types and the `/meta` parser are in [API](api.md). The map itself, `src/map/`, is in [Map](map.md). The interface's rules and design tokens are fixed in [`docs/UI.md`](../UI.md), which this doc links and doesn't repeat.
 
 ## Start-up
 
@@ -41,7 +41,7 @@ The shell asks for `/meta` first (`useMeta`, [API](api.md)). While it loads, `Bo
 
 The phone layout applies under 720 px wide (`PHONE_MAX_WIDTH` and `PHONE_QUERY` in `ui/tokens.ts`, read by `useIsPhone`). A window 480 px high or less (`SHORT_MAX_HEIGHT`) gets a compact rail that scrolls. The sizes the shell needs in script mirror the CSS tokens in `LAYOUT`: a 56 px rail, a 400 px panel, a 56 px tab bar and a 28 px status bar. `tokens.test.ts` fails when `tokens.ts` and `tokens.css` disagree.
 
-On a phone the panel is a bottom sheet with three stops, `peek`, `half` and `full` (`ui/Sheet.tsx`). A sheet opens at `half`, except Explore and marking, which open at `peek`. The shell keeps the stop with the panel it belongs to, so a different panel starts at its own stop. The floating controls ride above the sheet. A full sheet, or one that leaves less than 232 px of map (`MIN_STAGE_ROOM`), covers them: they are hidden and made `inert`, so the keyboard can't reach them. The shell tells map tools how much of each edge is covered (`useMapCover`), so "the middle of the map" means the middle of what shows.
+On a phone the panel is a bottom sheet with three stops, `peek`, `half` and `full` (`ui/Sheet.tsx`). A sheet opens at `half`, except Explore and marking, which open at `peek`. The shell keeps the stop with the panel it belongs to, so a different panel starts at its own stop. The floating controls ride above the sheet. A full sheet hides the floating buttons and makes them, the map's notices and the drafts bar `inert`. A sheet that leaves less than 232 px of map (`MIN_STAGE_ROOM`) hides the raking-light control, the primary action and the status bar and makes them `inert`, so the keyboard can't reach what is hidden. The shell tells map tools how much of each edge is covered (`useMapCover`), so "the middle of the map" means the middle of what shows.
 
 ### Panels and focus
 
@@ -69,10 +69,10 @@ Every route is a `<Route>` in `Shell.tsx`. A path held in a constant is named he
 
 | Path | Page | Feature folder | Covered in |
 |---|---|---|---|
-| `/` | Explore, the findings in view (`ExplorePanel`) | `explore` | [Findings](findings.md) |
+| `/` | Explore, the findings in view (`ExplorePanel`) | `explore` | [Marking and Explore](marking-and-explore.md) |
 | `/?panel=none` | The bare map, no panel | `shell` | This doc |
 | `?panel=layers`, over any path | The layer panel (`map/LayerPanel`) | `map/` | [Map](map.md) |
-| `/mark`, `/mark/:draftId` | Marking a finding, or a finding draft (`MarkPanel`, route `/mark/:draftId?`) | `mark` | [Findings](findings.md) |
+| `/mark`, `/mark/:draftId` | Marking a finding, or a finding draft (`MarkPanel`, route `/mark/:draftId?`) | `mark` | [Marking and Explore](marking-and-explore.md) |
 | `/mark/finding/:publicId` | Changing a finding's shape (`ChangeShapePanel`) | `mark` | [Findings](findings.md) |
 | `/mark/suggest/:publicId` | Suggesting a change to it (`SuggestPanel`) | `mark` | [Findings](findings.md) |
 | `/f/:id` | A finding (`FindingPanel`) | `finding` | [Evidence and discussion](evidence-and-discussion.md) |
@@ -105,7 +105,7 @@ Every route is a `<Route>` in `Shell.tsx`. A path held in a constant is named he
 
 ## Links drawn from data
 
-Every link drawn from data goes through `safeHref` in `map/attribution.tsx`, which keeps an absolute `http` or `https` address and refuses anything else, or `safeLinkHref`, which also keeps a path on this site. A refused address is drawn as words: `OutLink` (`features/about/OutLink.tsx`) and `Attribution` show the text with no link. `src/test/linkSinks.test.ts` reads the app's source and fails on an `href` taken straight from a field named `url`, `homepage`, `licenceUrl`, `licence_url`, `canonical_url` or `href`. Its allow-list names the two parsers that check their links as they parse (`Markdown.tsx`, `attribution.tsx`) and the two report addresses built here from a fixed origin.
+Every link drawn from data goes through `safeHref` in `map/attribution.tsx`, which keeps an absolute `http` or `https` address and refuses anything else, or `safeLinkHref`, which also keeps a path on this site, or `mentionHref` for a mention ([Evidence and discussion](evidence-and-discussion.md)). A refused address is drawn as words: `OutLink` (`features/about/OutLink.tsx`) and `Attribution` show the text with no link. `src/test/linkSinks.test.ts` reads the app's source and fails on an `href` taken straight from a field named `url`, `homepage`, `licenceUrl`, `licence_url`, `canonical_url` or `href`. Its allow-list names the two parsers that check their links as they parse (`Markdown.tsx`, `attribution.tsx`) and the two report addresses built here from a fixed origin.
 
 A link that leaves the site opens in another tab with `rel="noopener noreferrer"`, and says so to a screen reader in words. `OutLink` adds an icon as well.
 
@@ -115,7 +115,7 @@ People are shown by their name and initials on a colour of their own (`ui/Avatar
 
 ### Query keys
 
-Every request for server data goes through TanStack Query, with the client in [API](api.md). Each feature keeps its query keys in one object, `<feature>Keys`, in its `keys.ts`, or in its `api.ts` for records, search and the account. Every key in an object starts with the same head, so `<feature>Keys.all` invalidates them all:
+Every request for server data goes through TanStack Query, with the client in [API](api.md). Each feature keeps its query keys in one object, `<feature>Keys`, in its `keys.ts`, or in its `api.ts` for records, search and the account. Most objects have an `all` key that every other key in it starts with, so invalidating `<feature>Keys.all` refreshes them all. `findingPageKeys` and `mentionKeys.forFinding` sit under `findingKeys.detail(id)`, and `searchKeys` and `accountKeys` have no `all`. The map keeps two keys of its own in `src/map/`: `["geo", "point", …]` and `TILE_CHECK_KEY`, `["meta", "tiles"]`.
 
 | Object | Head | File |
 |---|---|---|
@@ -138,7 +138,7 @@ Every request for server data goes through TanStack Query, with the client in [A
 
 A finding page's keys sit under `["findings", "detail", id]`, so a save that invalidates `findingKeys.all` refreshes the map, the Explore list and any open page with all its parts.
 
-What the server sends depends on who asks ([Decision 0005](decisions/0005-sensitive-findings-are-generalised-by-viewer.md)). When the signed-in person changes, `features/account/session.ts` resets every query except the three whose answer is the same for everyone: `["meta"]`, `["auth", "me"]` and `["auth", "handle-suggestion"]` (`viewerIndependent`). A feature that keeps something one viewer was allowed to see outside the query cache forgets it in a listener given to `onPersonChanged`. A new query key whose answer doesn't depend on the viewer is still reset unless it is added to `viewerIndependent`.
+What the server sends depends on who asks ([Decision 0005](decisions/0005-sensitive-findings-are-generalised-by-viewer.md)). When the signed-in person changes, `features/account/session.ts` resets every query except those whose answer is the same for everyone: every key that starts with `"meta"`, and those that start with `["auth", "me"]` or `["auth", "handle-suggestion"]` (`viewerIndependent`). A feature that keeps something one viewer was allowed to see outside the query cache forgets it in a listener given to `onPersonChanged`. A new query key whose answer doesn't depend on the viewer is still reset unless it is added to `viewerIndependent`.
 
 ### Retries
 
@@ -154,20 +154,20 @@ Dates are formatted by several `Intl.DateTimeFormat` instances in `en-GB`, and t
 
 | Formatter | Time zone | Used for |
 |---|---|---|
-| `formatDate` in `features/finding/describe.ts` | UTC | A finding's page: its byline, evidence, comments, timeline, shape changes, suggestions and keeping. Also `whenWords` in `features/activity/time.ts` for anything over a week old |
+| `formatDate` in `features/finding/describe.ts` | UTC | A finding's page: its byline, evidence, comments, timeline, shape changes, suggestions and keeping. Also mention cards, a person's page, the photo queue, the moderation screens, and `whenWords` in `features/activity/time.ts` for anything over a week old |
 | `JOINED` in `features/people/describe.ts` | UTC | When a person joined |
 | `dateText` in `features/records/RecordPage.tsx` | The browser's | A record's "copied" and "changed" dates (`ingested_at`, `source_updated_at`) |
 | `dateText` in `features/investigations/describe.ts` | The browser's | An investigation's start, its items and the list's "changed" |
 | `FULL` in `features/activity/time.ts`, `DUE` in `features/moderation/describe.ts` | The browser's | Exact times with the hour |
 
-A source that gives a date with no time is stored as midnight UTC: `he_turning_the_plough_2.record_date` does this for `source_updated_at`. A record's page formats it in local time, so west of Greenwich it shows the day before. On a finding's page a time late in the evening in British Summer Time shows as the next day's UTC date.
+A source that gives a date with no time is stored as midnight UTC: `he_turning_the_plough_2.record_date` does this for `source_updated_at`. A record's page formats it in local time, so west of Greenwich it shows the day before. On a finding's page a time between midnight and one in the morning in British Summer Time shows as the day before.
 
 ## The UI kit
 
 `src/ui/` holds the shared components that [`docs/UI.md`](../UI.md) under "Components" requires, and the helpers they use. Features build on these and don't make their own.
 
 - **Components.** `Button`, `IconButton`, `Chip` and `ChipGroup`, `Panel` and `Sheet`, `Tabs` and `TabPanel`, `Field`, `Slider`, `Switch`, `Meter`, `TierBadge`, `Avatar`, `Toast` with `ToastViewport`, `Dialog`, `Chooser`, `EmptyState`, `Skeleton`, `FeatureIcon` (`featureIcons.tsx`) and `GitHubMark`.
-- **Tokens.** `tokens.css` is the source of truth for colours and sizes. `tokens.ts` copies what script needs, `COLOURS`, `TIER_COLOURS`, `STATE_COLOURS`, `LAYOUT` and the phone and short queries, chiefly for the MapLibre style. `tierColour`, `tierVar` and `stateVar` fall back to the `spotted` colour for a tier the build doesn't know.
+- **Tokens.** `tokens.css` is the source of truth for colours and sizes. `tokens.ts` copies what script needs, `COLOURS`, `TIER_COLOURS`, `STATE_COLOURS`, `LAYOUT` and the phone and short queries, chiefly for the MapLibre style. `tierColour` and `tierVar` fall back to the `spotted` colour for a tier the build doesn't know, and `stateVar` gives `null` for a state with no colour.
 - **Helpers.** `toast()` in `toastStore.ts` shows a toast from anywhere. `copyText` and `copyWithToast` in `clipboard.ts`, `listWords`, `useDismiss`, `useFocusLater`, `useRovingFocus`, `useDebounced`, `prefersReducedMotion` and `scrollBehaviour` in `motion.ts`, and `clamp` and the angle helpers in `math.ts`.
 - **Error states.** `EmptyState` with `tone="error"` is an alert, and after its own action it renders whatever component `ErrorReportContext` (`errorReport.ts`) holds. The shell sets it to `ReportProblemButton`. Outside the shell, in the gallery and in tests of `ui/` alone, nothing is offered.
 - **Dialogs.** `Dialog` is the native `<dialog>`. It puts focus on its title, keeps Tab inside, closes on Escape, and gives focus back where it came from, also when it is taken out of the page while open.
@@ -179,7 +179,7 @@ The gallery, `ui/Gallery.tsx`, shows every component fed from the live `/meta` a
 The guide, at `/guide`, is `features/guide/GuidePanel.tsx`. It has four sections, each reached from a list of jumps at the top that scrolls to the section and puts focus on its heading:
 
 1. **The views.** A card for each view in `/meta`'s `layers.views` whose `group` is `lidar` (`viewNotesFor` in `places.ts`). A view with an entry in `VIEW_NOTES` gets its two sentences and a picture. Any other gets `/meta`'s description and no picture. Every card has "Show *view* on the map". The view pictures show the same piece of Fyfield Down, and the raking-light one Silbury Hill.
-2. **Real or not?** `PAIRS` in `places.ts`: a real earthwork beside the thing most often mistaken for it, with "Telling them apart". Each example names the heritage records that say what it is, with a link to the entry through `safeHref`. One no record names is marked `judgement`, and its card says it is the guide's own judgement. One pair is two kinds of earthwork: an example with a feature class in place of an explanation is tagged as an earthwork. A picture whose contrast was stretched says so on its card.
+2. **Real or not?** `PAIRS` in `places.ts`: a real earthwork beside the thing most often mistaken for it, with "Telling them apart". Each example names the heritage records that say what it is, with a link to the entry through `safeHref`. Examples no record names are marked `judgement`, and their cards say it is the guide's own judgement. Two of those, the pipeline and the stripes left where two LIDAR strips meet, have no picture, and their cards say why (`noPicture`). One pair is two kinds of earthwork: an example with a feature class in place of an explanation is tagged as an earthwork. A picture whose contrast was stretched says so on its card.
 3. **How a finding climbs.** The ladder from `/meta`'s tiers and states, with the weight of each role's answer from `ladder.weights` and each step's rule in the numbers of `/meta`'s `ladder` (`features/guide/ladder.ts`). A share is written as a fraction only when it is one exactly, and otherwise as a percentage (`shareWords`). Two shares in one sentence are written alike (`shareRangeWords`). A count under ten is a word (`smallCountWords`), and a margin of two is "twice" (`timesWords`). A step or state `ladder.ts` has no words for gets its description alone. The ladder itself is in [Confidence](confidence.md).
 4. **On the ground.** What to do and not do on a visit, then each nation's rules from `notices.field_visit`, with a link to its scheme from `notices.find_reporting`, and the extra line for members aged 16 or 17 when the minimum age allows them. Nation names are made from their ids (`nations.ts`).
 
@@ -217,7 +217,7 @@ The notices are pages at `/about/:notice`, written in `features/about/notices.ts
 
 A link to `/about#terms`, which is `/meta`'s default `terms.url` (`FIELDCLUB_TERMS_URL`), or to any notice by its id in the hash, is replaced by that notice's own page (`useNoticeFromHash`).
 
-The about page and the notices tell people to write to `app.contact`. An address starting `https://` opens in another tab through `OutLink`, and anything else is a `mailto:` link. While `app.contact` is empty they say to use "Report a problem", below on the about page and linking to it elsewhere, or to open an issue on GitHub, and they add that an issue is public. They promise no address.
+The about page and the notices tell people to write to `app.contact`. An address starting `https://` opens in another tab through `OutLink`, and anything else is a `mailto:` link. While `app.contact` is empty they say to use "Report a problem" or to open an issue on GitHub, and add that an issue is public. The about page points to its own button below, and the notices link to the about page. They promise no address.
 
 ## Report a problem
 
@@ -228,7 +228,7 @@ The about page and the notices tell people to write to `app.contact`. An address
 `api/failures.ts` keeps the last ten failures of the page in memory (`MAX_KEPT`), the oldest dropped first, and sends nothing.
 
 - **A failed request.** `apiFetch` and `apiUpload` keep every failure except an aborted request and, for `apiFetch`, a status the caller names in `expected`. Each is `{kind: "request", at, method, path, status, code, requestId}`. `at` is an ISO time in UTC. `path` is the backend's template for the path, such as `/findings/{public_id}/comments`, from `api/paths.ts`, which `pnpm gen:api` writes from the OpenAPI schema, with no query string (`pathPattern`). A path no template fits keeps only the API's own words and writes every other segment as `{…}`. `status` is 0 when no answer came. `requestId` is the server's `X-Request-ID`, from the error body or the header.
-- **What isn't kept.** `fetchMe` passes `expected: [401]`, so a signed-out visit doesn't fill the slots. A 404, 405 or 501 that `isEndpointMissing` lets a page pass over quietly is kept, since every endpoint the interface calls exists.
+- **What isn't kept.** `fetchMe` passes `expected: [401]`, so a signed-out visit doesn't fill the slots. A 404, 405 or 501 that `isEndpointMissing` lets a page pass over quietly is kept.
 - **An uncaught error.** `watchUncaughtErrors` keeps each uncaught error and unhandled rejection as `{kind: "error", at, message}`. A rejection with an `ApiError` is left to the client. The message has anything between double quotes, every word holding a figure or a slash, and anything shaped like a public id written as `#`. Every `@` is removed, its white space is run into single spaces, and it is cut to 200 characters (`MESSAGE_MAX`).
 
 No body, header or stack trace is kept.
@@ -265,36 +265,7 @@ A report never holds coordinates. When the person ticks "Add where the map is lo
 
 ## Feature folders
 
-Every folder under `frontend/src/features/`, and the area doc that covers it:
-
-| Folder | Covered in |
-|---|---|
-| `about` | This doc |
-| `account` | [Accounts](accounts.md) |
-| `activity` | [Activity](activity.md) |
-| `drafts` | [Accounts](accounts.md) |
-| `explore` | [Findings](findings.md) |
-| `finding` | [Evidence and discussion](evidence-and-discussion.md), and its second look in [Confidence](confidence.md) |
-| `findings` | [Findings](findings.md) |
-| `guide` | This doc |
-| `help` | [Confidence](confidence.md) |
-| `investigations` | [Investigations](investigations.md) |
-| `layers` | [Map](map.md) |
-| `mark` | [Findings](findings.md) |
-| `mentions` | [Evidence and discussion](evidence-and-discussion.md) |
-| `moderation` | [Moderation](moderation.md) |
-| `notifications` | [Activity](activity.md) |
-| `people` | [Accounts](accounts.md) |
-| `photos` | [Evidence and discussion](evidence-and-discussion.md) |
-| `problem` | This doc |
-| `records` | [Records](records.md) |
-| `reports` | [Moderation](moderation.md) |
-| `review` | [Confidence](confidence.md) |
-| `scan` | [Investigations](investigations.md) |
-| `search` | [Records](records.md) |
-| `shell` | This doc |
-
-`features/placeholders.tsx` sits beside them and is covered here, under [Routes](#routes).
+The table of every folder under `frontend/src/features/`, with the area doc that covers each, is in [Layout and conventions](layout-and-conventions.md). This doc covers `about`, `guide`, `problem` and `shell`. `features/placeholders.tsx` sits beside them and is covered here, under [Routes](#routes).
 
 ## Tests
 
@@ -305,10 +276,10 @@ Unit tests sit beside the code: `features/shell/Shell.test.tsx`, `panelFocus.tes
 - The phone layout starts under 720 px wide. The compact rail starts at 480 px high or less.
 - A new route has to be added to `PAGE_PATTERNS` in `features/problem/report.ts`, or `report.test.ts` fails. It offers a report the map's square only once it is added to `offersPosition`'s list too.
 - A query whose answer doesn't depend on the viewer is still reset when the person changes, unless it is named in `viewerIndependent` in `features/account/session.ts`.
-- An `href` taken from data must go through `safeHref` or `safeLinkHref`, or `linkSinks.test.ts` fails.
+- An `href` taken from data must go through `safeHref`, `safeLinkHref` or `mentionHref`, or `linkSinks.test.ts` fails.
 - At most ten failures are kept for a report, each error message at most 200 characters. A report's address is under 6,000 characters, and its description under 2,000.
 - The repository's address is `SOURCE_URL` in `features/problem/repository.ts`. A fork that moves the repository has to change it there.
-- The notices are drafts until the owner settles them with legal advice.
+- The notices are drafts, and each says so at its top (`DraftBanner`).
 
 ## Implementation status
 
@@ -330,7 +301,8 @@ Unit tests sit beside the code: `features/shell/Shell.test.tsx`, `panelFocus.tes
 
 | Part | Gap | Tracking |
 |---|---|---|
-| Dates | A record's page and investigations format dates in local time, a finding's page in UTC. A record's date stored as midnight UTC shows the day before west of Greenwich | [Interface leftovers](../plans/interface-leftovers.md) |
+| Dates | A record's page and investigations format dates in local time, a finding's page in UTC. A date-only value from a source, such as Turning the Plough's survey date, is stored as midnight UTC and shows the day before west of Greenwich | [Interface leftovers](../plans/interface-leftovers.md) |
+| The notices | Their words are drafts, not yet settled with legal advice | [Interface leftovers](../plans/interface-leftovers.md) |
 | The guide's views | `ea_hillshade` and `nls_hillshade` have no entry in `VIEW_NOTES`, so their cards show `/meta`'s description and no picture | [Interface leftovers](../plans/interface-leftovers.md) |
 | The repository's address | No route or `/meta` field gives it, so the interface holds its own copy in `SOURCE_URL` | [Interface leftovers](../plans/interface-leftovers.md) |
 

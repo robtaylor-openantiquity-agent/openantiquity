@@ -6,7 +6,7 @@ This doc covers what every part of OpenAntiquity shares: the stack, where each m
 
 ## Names
 
-The product is called OpenAntiquity wherever a person outside can see it. The code and the cloud call it `fieldclub`. The two are the same thing ([Decision 0017](decisions/0017-the-public-name-is-open-antiquity-and-internal-identifiers-stay-fieldclub.md)).
+The product is called OpenAntiquity wherever a person outside can see it, and the code calls it `fieldclub` ([Decision 0017](decisions/0017-the-public-name-is-open-antiquity-and-internal-identifiers-stay-fieldclub.md)).
 
 | OpenAntiquity | `fieldclub` |
 |---|---|
@@ -16,7 +16,9 @@ The product is called OpenAntiquity wherever a person outside can see it. The co
 | The cookies `__Host-openantiquity_session` (`openantiquity_session` over plain http), `openantiquity_oauth`, `openantiquity_email_link` and `openantiquity_email_known` | The CSS class prefix `fc-` |
 | The request header `X-OpenAntiquity-Client` (`CLIENT_HEADER` in `config.py`) | The browser storage keys, which start `fieldclub.`, such as `fieldclub.drafts` |
 | Download names, such as `openantiquity-photo-<id>.<ext>`, and an export's id column `openantiquity_id` (`services/exports.py`) | The local database, its user and its Compose project, and the event channel `fieldclub_events` (`services/activity.py`) |
-| The site's address, `https://openantiquity.org` (`FIELDCLUB_PUBLIC_URL` in `fly.toml`) | The Fly apps' internal paths and the Google Cloud project `fieldclub-uk` |
+| The site's address, `https://openantiquity.org` (`FIELDCLUB_PUBLIC_URL` in `fly.toml`) | The image's user and its folders, such as `/tmp/fieldclub/var` (`infra/Dockerfile`), and the Google Cloud project `fieldclub-uk` |
+
+On Fly the cloud resources carry the public name. The organisation is `openantiquity`, the two apps are `openantiquity` and `openantiquity-jobs` (`fly.toml`, `infra/fly/jobs.toml`), the buckets are `openantiquity-cache`, `openantiquity-photos` and `openantiquity-elevation`, and the database cluster is `openantiquity` ([Decision 0018](decisions/0018-hosting-moves-to-fly-io-with-managed-postgres-and-tigris.md)). The internal name `fieldclub` holds for the package, the settings prefix, the commands, the CSS prefix, the browser's storage keys, the database and its channels.
 
 Both names are reserved as handles and as display names (`RESERVED` and `RESERVED_DISPLAY_NAMES` in `auth/handles.py`). The site's other names, `www.openantiquity.org` and the `.com` and `.co.uk` names with and without `www.`, are answered 308 to the same path on the site's address (`FIELDCLUB_REDIRECT_HOSTS` in `fly.toml`, `redirects.py`). The contact address sent with the `User-Agent` and shown on the about page is `fieldclub@shape.build` (`FIELDCLUB_CONTACT` in `fly.toml`).
 
@@ -24,14 +26,14 @@ Both names are reserved as handles and as display names (`RESERVED` and `RESERVE
 
 | Part | What it uses |
 |------|--------------|
-| Backend | Python 3.12 (`requires-python = ">=3.12,<3.13"`), FastAPI, uvicorn, SQLAlchemy 2 with a synchronous engine on psycopg 3, GeoAlchemy2, Pydantic 2 and pydantic-settings, shapely, pyproj, httpx, boto3 for S3, paramiko for Defra's SFTP supply, joserfc for sign-in tokens, Pillow for photos, feedparser, pyogrio |
-| Database | PostgreSQL 17 with PostGIS 3.5, and the extensions `postgis`, `pg_trgm` and `citext` (`EXTENSIONS` in `db.py`). Locally the `imresamu/postgis:17-3.5` image on port 54329 (`infra/docker-compose.yml`) |
+| Backend | Python 3.12 (`requires-python = ">=3.12,<3.13"`), FastAPI, uvicorn, SQLAlchemy 2 with a synchronous engine on psycopg 3, GeoAlchemy2, Pydantic 2 and pydantic-settings, shapely, pyproj, httpx, boto3 for S3, paramiko for Defra's SFTP supply, joserfc for sign-in tokens, Pillow for photos, feedparser, pyogrio, email-validator and python-multipart |
+| Database | PostgreSQL 17 with PostGIS, and the extensions `postgis`, `pg_trgm` and `citext` (`EXTENSIONS` in `db.py`). Locally and in CI the `imresamu/postgis:17-3.5` image, locally on port 54329 (`infra/docker-compose.yml`). The production cluster's PostGIS version is in [`infra/README.md`](../../infra/README.md) |
 | Terrain | numpy, scipy, rasterio and rio-tiler. Tiles are drawn on demand and cached ([Terrain](terrain.md)) |
 | Frontend | TypeScript 5.9 in strict mode, React 19, React Router 8, Vite 8, MapLibre GL JS 6.17.0, TanStack Query 5, Zustand 5, lucide-react icons |
 | Checks | ruff and pyright for the backend, Biome and `tsc` for the frontend. pytest against a real PostGIS, Vitest with jsdom, Playwright for end-to-end ([Testing](testing.md)) |
 | Packaging | uv for the backend (`uv_build`, the `dev` dependency group on by default), pnpm for the frontend. One container image for the service and every job (`infra/Dockerfile`) |
 
-Endpoints are plain `def` functions that FastAPI runs in its thread pool. Only the event stream and the two terrain tile routes are `async`, and the tiles are drawn on threads of their own (`terrain/workers.py`). [API](api.md) holds the rule, and the reasons are in [Decision 0001](decisions/0001-synchronous-endpoints.md) and [Decision 0016](decisions/0016-terrain-requests-never-wait-for-elevation-and-tiles-draw-on-threads-of-their-own.md).
+Endpoints are plain `def` functions that FastAPI runs in its thread pool. Only the event stream and the two terrain tile routes are `async`, and the photo upload's body is read by an `async` dependency while its endpoint stays `def`. The tiles are drawn on threads of their own (`terrain/workers.py`). [API](api.md) holds the rule, and the reasons are in [Decision 0001](decisions/0001-synchronous-endpoints.md) and [Decision 0016](decisions/0016-terrain-requests-never-wait-for-elevation-and-tiles-draw-on-threads-of-their-own.md).
 
 ## Layout
 
@@ -46,7 +48,7 @@ The tables below list every top-level module and folder. A new top-level module,
 | `infra/` | The deployment, its scripts and the local database |
 | `docs/` | Design, architecture, decisions, plans, handoffs and the source catalogue |
 | `.github/workflows/` | `ci.yml` on pushes to `main` and on pull requests; `deploy.yml`, run by hand, deploys the web app to Fly; `refresh-check.yml` runs `infra/refresh_issue.py` every morning at 10:23 UTC |
-| `fly.toml` | The web app on Fly.io. It sits at the root because `fly deploy` builds from where it runs |
+| `fly.toml` | The web app on Fly.io. `fly deploy` runs from the root and reads it there |
 | `LICENSE` | The GNU AGPL version 3, which the project's own code is under |
 | `README.md` | What the project is, how to run it, and which licence covers what |
 | `CLAUDE.md` | The rules and commands for contributors and agents |
@@ -62,7 +64,7 @@ The tables below list every top-level module and folder. A new top-level module,
 | `uv.lock`, `.python-version` | The locked dependencies and the Python version |
 | `.env.example` | Every setting with its default and what it does. Never a real `.env` |
 | `src/fieldclub/` | The package, below |
-| `tests/` | The tests, grouped by area. `conftest.py` owns the database fixtures, `test_routes.py` lists every route, and `tests/infra/` covers the scripts in `infra/` |
+| `tests/` | The tests, grouped by area. `conftest.py` owns the database fixtures, `test_routes.py` lists every route, `tests/infra/` covers the scripts in `infra/`, and `README.md` says how to run them |
 
 The top-level modules of `backend/src/fieldclub/`:
 
@@ -104,7 +106,8 @@ The packages of `backend/src/fieldclub/`:
 
 | Path | What it holds |
 |---|---|
-| `package.json`, `pnpm-lock.yaml` | Dependencies and the scripts: `dev`, `build`, `typecheck`, `lint`, `test`, `e2e`, `e2e:full`, `shots`, `gen:api` |
+| `package.json`, `pnpm-lock.yaml` | Dependencies and the scripts: `dev`, `dev:fixtures`, `build`, `preview`, `typecheck`, `lint`, `format`, `test`, `test:watch`, `e2e`, `e2e:full`, `shots`, `gen:api` |
+| `.env.example` | The dev server's one switch, `VITE_USE_FIXTURES`, copied to `.env.local`. Nothing in it is secret |
 | `vite.config.ts` | The dev server on 5173 and the preview on 4173, both proxying `/api` and `/tiles` to the API, the build, and Vitest's settings |
 | `tsconfig.json`, `tsconfig.node.json`, `tsconfig.schema.json` | Type checking for `src`, for the configuration files and browser tests, and for `scripts/schema-compat.ts` |
 | `biome.json` | Lint and format rules |
@@ -124,22 +127,22 @@ The packages of `backend/src/fieldclub/`:
 | `test/` | Test helpers, fakes and fixtures |
 | `features/` | One folder per feature, below |
 
-`frontend/src/features/`, with the area doc that describes each:
+`frontend/src/features/` holds one folder per feature. The table names the area doc that covers each.
 
 | Folder | What it holds | Area doc |
 |---|---|---|
 | `shell/` | The frame, the mode rail, the tab bar and navigation | [Interface](interface.md) |
 | `placeholders.tsx` | `APP_NAME`, the window title, and the panel for an address that leads nowhere | [Interface](interface.md) |
-| `explore/` | The list of findings in view | [Findings](findings.md) |
-| `findings/` | The findings data the map and the lists share | [Findings](findings.md) |
-| `mark/` | Marking a finding and changing its shape | [Findings](findings.md) |
-| `finding/` | A finding's page | [Evidence and discussion](evidence-and-discussion.md) |
+| `explore/` | The list of findings in view | [Marking and Explore](marking-and-explore.md) |
+| `findings/` | The findings data the map and the lists share | [Marking and Explore](marking-and-explore.md) |
+| `mark/` | Marking a finding and changing its shape | [Marking and Explore](marking-and-explore.md), with shapes, keeping and suggestions in [Findings](findings.md) |
+| `finding/` | A finding's page | [Evidence and discussion](evidence-and-discussion.md), and [Confidence](confidence.md) for the second look on a finding's page |
 | `drafts/` | Drafts kept in the browser, signed in or out | [Accounts](accounts.md) |
 | `review/` | Second looks | [Confidence](confidence.md) |
 | `help/` | Help wanted | [Confidence](confidence.md) |
 | `mentions/` | Mentions and their cards | [Evidence and discussion](evidence-and-discussion.md) |
 | `photos/` | Photo upload and display | [Evidence and discussion](evidence-and-discussion.md) |
-| `records/` | Records, their page, search, live sources and credits | [Records](records.md) |
+| `records/` | Records, their page, search, live sources and each source's credit line | [Records](records.md) |
 | `search/` | The search box | [Records](records.md) |
 | `layers/` | Terrain tools, coverage and the height profile | [Map](map.md) |
 | `scan/` | Scanning a square | [Investigations](investigations.md) |
@@ -169,7 +172,7 @@ The packages of `backend/src/fieldclub/`:
 | `refresh_issue.py` | Keeps one GitHub issue open while the nightly refresh is behind |
 | `dns.py`, `dns.toml` | The DNS record sets managed at Gandi, and the tool that applies them |
 | `jobs/` | `mirror_shard.py`, shares of the elevation copy, and `cache_lifecycle.py`, the tile cache's expiry rule, both run inside the image |
-| `terraform/`, `bootstrap.sh`, `add-defra-secrets.sh` | The Google Cloud deployment, kept until it is taken down |
+| `terraform/`, `bootstrap.sh`, `add-defra-secrets.sh` | The Google Cloud deployment, held back from the public. Its removal is under [Implementation status](#implementation-status) |
 
 ### `docs/`
 
@@ -301,10 +304,10 @@ Terrain ([Terrain](terrain.md)):
 
 | Setting | Default | What it does |
 |---|---|---|
-| `FIELDCLUB_TERRAIN_MIRROR` | `var/lidar/england/mirror` | The mirror of cloud-optimised elevation tiles: a local folder or `s3://bucket/prefix` |
-| `FIELDCLUB_TERRAIN_SOURCE_DIR` | `var/lidar/england/dtm-2022` | Defra's source tiles already on disk. Empty fetches everything |
-| `FIELDCLUB_TERRAIN_NATIONAL` | `var/lidar/england/national` | The national overview for zoom 12 and below: a local folder or `s3://bucket/prefix` |
-| `FIELDCLUB_TERRAIN_WORK_DIR` | `var/lidar/england/work` | Where downloads and conversions are staged |
+| `FIELDCLUB_TERRAIN_MIRROR` | `<FIELDCLUB_VAR_DIR>/lidar/england/mirror` | The mirror of cloud-optimised elevation tiles: a local folder or `s3://bucket/prefix` |
+| `FIELDCLUB_TERRAIN_SOURCE_DIR` | `<FIELDCLUB_VAR_DIR>/lidar/england/dtm-2022` | Defra's source tiles already on disk. Empty fetches everything |
+| `FIELDCLUB_TERRAIN_NATIONAL` | `<FIELDCLUB_VAR_DIR>/lidar/england/national` | The national overview for zoom 12 and below: a local folder or `s3://bucket/prefix` |
+| `FIELDCLUB_TERRAIN_WORK_DIR` | `<FIELDCLUB_VAR_DIR>/lidar/england/work` | Where downloads and conversions are staged |
 | `FIELDCLUB_TERRAIN_FETCH_CONCURRENCY` | 2 | Downloads from the bulk supply one process runs at once, 1 to 8 |
 | `FIELDCLUB_TERRAIN_API_FETCH` | true | Whether the API adds missing tiles to the mirror. The commands always fetch |
 | `FIELDCLUB_TERRAIN_CHECK_ALLOW_MISSING` | 0 | Catalogue tiles that may be missing before `fieldclub-terrain check` fails |
@@ -323,13 +326,13 @@ Terrain ([Terrain](terrain.md)):
 | `FLY_APP_NAME`, `FLY_MACHINE_ID` | `config.on_fly` | Both set means the process runs on Fly |
 | `K_SERVICE`, `CLOUD_RUN_JOB` | `Settings._check_consistency` | Either set means the process runs on Cloud Run |
 | `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, `AWS_ENDPOINT_URL_S3`, `AWS_REGION` | `storage.py`, `terrain/blobs.py` | The S3 store's credentials and endpoint. `AWS_REGION` is `auto` when unset |
-| `DEFRA_SFTP_HOST`, `DEFRA_SFTP_USER`, `DEFRA_SFTP_PASSWORD`, `DEFRA_SFTP_PORT`, `DEFRA_SFTP_KNOWN_HOSTS` | `config.DefraSftpSettings` | Defra's bulk supply login, its port (22) and the pinned host key (`var/defra_known_hosts`). Read from the environment, then `.env` at the repository root and in the working directory |
+| `DEFRA_SFTP_HOST`, `DEFRA_SFTP_USER`, `DEFRA_SFTP_PASSWORD`, `DEFRA_SFTP_PORT`, `DEFRA_SFTP_KNOWN_HOSTS` | `config.DefraSftpSettings` | Defra's bulk supply login, its port (22) and the pinned host key (`var/defra_known_hosts`). Read from the environment, then from `.env` in the working directory, then from `.env` at the repository root. When `FIELDCLUB_ENV_FILE` is set, from that file alone, or from no file when it's empty |
 
-The frontend's dev server reads `FIELDCLUB_API_URL`, the API it proxies to, `http://localhost:8000` when unset (`vite.config.ts`). The Playwright configurations read their own ports and folders, which [Testing](testing.md) lists.
+The frontend's dev server reads `FIELDCLUB_API_URL`, the API it proxies to, `http://localhost:8000` when unset (`vite.config.ts`). `VITE_USE_FIXTURES=1`, set by `pnpm dev:fixtures` or in `frontend/.env.local`, serves the fixtures in `src/test/fixtures/` with no backend (`main.tsx`, `features/drafts/fixtureSaver.ts`). The Playwright configurations read their own ports and folders, which [Testing](testing.md) lists.
 
 ### What the settings refuse
 
-`Settings._check_consistency` raises `ConfigError` at load, so a process with a bad combination never starts:
+Settings refuse to load a bad combination, so a process with one never starts. `Settings._check_consistency` raises `ConfigError` for these:
 
 | Refused | When |
 |---|---|
@@ -341,14 +344,15 @@ The frontend's dev server reads `FIELDCLUB_API_URL`, the API it proxies to, `htt
 | `FIELDCLUB_TERMS_URL` left at its default | In `prod` |
 | `FIELDCLUB_ENV` other than `prod`, or no `FIELDCLUB_CLIENT_IP_HEADER` | On Fly |
 | `FIELDCLUB_ENV` other than `prod`, or `FIELDCLUB_TRUSTED_PROXY_HOPS` below 1 for a service | On Cloud Run |
-| `FIELDCLUB_EVENTS_MAX_PER_ADDRESS` more than a quarter of `FIELDCLUB_EVENTS_MAX_STREAMS` | Always |
+| `FIELDCLUB_EVENTS_MAX_PER_ADDRESS` more than a quarter of `FIELDCLUB_EVENTS_MAX_STREAMS`, rounded down and at least 1 | Always |
 | `FIELDCLUB_SESSION_DAYS` longer than `FIELDCLUB_SESSION_MAX_DAYS` | Always |
 | The site's own host in `FIELDCLUB_REDIRECT_HOSTS` | Always |
 | `s3` storage without `FIELDCLUB_S3_BUCKET`, or namespace buckets without `s3` | Always |
 | A terrain mirror or overview that isn't a local path or `s3://`, or the two folders the same or one inside the other | Always |
-| Anything kept in S3 without the three `AWS_*` credentials and endpoint | Always |
+| Anything kept in S3 without `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY` and `AWS_ENDPOINT_URL_S3` | Always |
 | `smtp` mail without `FIELDCLUB_SMTP_HOST` and `FIELDCLUB_MAIL_FROM` | Always |
-| A `FIELDCLUB_REPORT_EMAIL` that isn't one plain address | Always |
+
+A value outside its field's range or pattern fails pydantic's validation instead. That covers a `FIELDCLUB_REPORT_EMAIL` that isn't one plain address, and the patterns on `FIELDCLUB_REDIRECT_HOSTS`, `FIELDCLUB_TERMS_URL`, `FIELDCLUB_MICROSOFT_TENANT` and `FIELDCLUB_FACEBOOK_GRAPH_VERSION`. `database_address` raises `ConfigError` for a database URL that isn't PostgreSQL on psycopg.
 
 `create_app()` also calls `Settings.require_signing_key()`, so the API won't serve in production without a key, while a job that signs nothing starts without one.
 
@@ -375,7 +379,7 @@ A response model takes an `Out` suffix only when it would otherwise share a name
 
 Every stored enumeration is a `StrEnum` in `vocab.py`, stored as `TEXT` and kept in range by a `CHECK` from `models.common.enum_check`. There are no native PostgreSQL enums. A `StrEnum` defined elsewhere, such as `config.Environment`, is never a column's type.
 
-Two versions of the code serve side by side while a deploy swaps machines, and going back to an earlier image leaves every row a later one wrote. So a version reads values a later version added without failing:
+A version reads values a later version added without failing, for these vocabularies:
 
 - **Activity kinds and next steps** it has no name for are passed over. The shared filter `feed._listed` keeps only known kinds for the feed, notifications, the unread count and the event stream's check, and `confidence._known_steps` drops unknown steps from a stored assessment before any field is read ([Decision 0033](decisions/0033-a-version-passes-over-stored-values-a-later-one-added.md)). The moderation log leaves out, in its query, a row whose action or kind of target it has no name for, so its pages stay full (`moderation.list_actions`).
 - **A feature class** it has no name for reads as `unknown`, "Not sure" ([Decision 0035](decisions/0035-a-version-reads-a-stored-class-it-has-no-name-for-as-not-sure.md)). Every reader of a stored class goes through `vocab.stored_class`, and every response field that carries a class is typed `ShownClass` (`schemas/common.py`), which reads through the same function. Only `stored_class` and the two places that take a class a person sent, `create_finding` and `update_finding` in `services/findings.py`, call `FeatureClass(...)`. A stored assessment drops support given to an unknown class (`confidence._known_support`). An edit or a second look's answer is compared with the class this version shows, so "Not sure" sent back for an unknown class leaves the stored class alone. The interface shows a class id its `/meta` doesn't list as "Not sure" (`shownClass` and `classLabel` in `features/finding/describe.ts`), with the "Not sure" icon (`FeatureIcon` in `ui/featureIcons.tsx`).
@@ -385,7 +389,7 @@ The schema step widens a vocabulary's check and never narrows one, except for a 
 
 ### Keys, places and times
 
-- A table with a row id of its own uses `IdPk`, a `BIGINT` identity primary key (`models/common.py`). Link tables use composite keys of their foreign keys, and a few tables are keyed by text: `sources.key`, `released_handles.handle`, and the record cell counts.
+- A table with a row id of its own uses `IdPk`, a `BIGINT` identity primary key (`models/common.py`). Link tables use composite keys of their foreign keys. `sources` is keyed by its text `key`, `released_handles` by its `citext` `handle`, and `record_cell_counts` by `(level, cx, cy, category, source_key)`.
 - Public URLs use `findings.public_id`, `investigations.public_id` and `users.handle`, never a row id.
 - All geometry is stored in EPSG:4326 (`SRID` in `models/common.py`). Distance queries cast to `geography`, and [Data model](data-model.md) lists the indexes that make those casts indexable.
 - Timestamps are `timestamptz` and UTC. Ruff's `DTZ` rules refuse a datetime without a time zone. A plain date, such as evidence's `occurred_on`, is a `date` column.
@@ -424,7 +428,7 @@ OpenAntiquity is a non-commercial service ([Decision 0004](decisions/0004-field-
 
 ## Hosting
 
-The deployed system is described in [`infra/README.md`](../../infra/README.md), the deployment runbook: the Fly apps and machines, the database, the buckets, the secrets, how a deploy and a rollback run, and what the service costs. This doc doesn't repeat it, and the reasons are in [Decision 0018](decisions/0018-hosting-moves-to-fly-io-with-managed-postgres-and-tigris.md) and [Decision 0025](decisions/0025-spend-on-fly-is-watched-by-hand-each-week-and-bounded-by-limits.md).
+The deployed system is described in [`infra/README.md`](../../infra/README.md), the deployment runbook: the Fly apps and machines, the database, the buckets, the secrets, how a deploy and a rollback run, and what the service costs. The reasons are in [Decision 0018](decisions/0018-hosting-moves-to-fly-io-with-managed-postgres-and-tigris.md) and [Decision 0025](decisions/0025-spend-on-fly-is-watched-by-hand-each-week-and-bounded-by-limits.md).
 
 ## Tests
 
@@ -460,7 +464,8 @@ The settings are tested in `backend/tests/test_config.py`, the errors in `test_e
 
 | Part | Gap | Tracking |
 |---|---|---|
-| Taking down the Google Cloud deployment | `infra/terraform/`, `bootstrap.sh` and `add-defra-secrets.sh` are still in the repository, and `config.py` still checks for Cloud Run | [`infra/README.md`](../../infra/README.md), "Taking the Google project down" |
+| Removing Terraform ([Decision 0018](decisions/0018-hosting-moves-to-fly-io-with-managed-postgres-and-tigris.md), point 6) | `infra/terraform/`, `bootstrap.sh` and `add-defra-secrets.sh` are still in the repository, CI still checks the Terraform, and `config.py` still checks for Cloud Run | [Plan: v1 England](../plans/v1-england.md), WS8 |
+| Taking down the Google Cloud project (Decision 0018, point 10) | The project `fieldclub-uk` still runs the service and its jobs, held back from the public | [Plan: v1 England](../plans/v1-england.md), WS8; the steps are in [`infra/README.md`](../../infra/README.md), "Taking the Google project down" |
 | A contact mailbox on the site's own domain | `FIELDCLUB_CONTACT` is still `fieldclub@shape.build` | [Owner actions](../plans/owner-actions.md) |
 | The copyright holder | The copyright line names the contributors until an operating entity is chosen | [Owner actions](../plans/owner-actions.md), WS14 |
 

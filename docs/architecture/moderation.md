@@ -42,7 +42,7 @@ A reason or a note is 1 to 1,000 characters (`ReasonIn`, `schemas.media.REASON_M
 
 A report, a hide and a log entry each name a target by kind and reference (`vocab.ReportTarget`): `finding`, `comment`, `evidence`, `mention`, `photo`, `user` or `investigation`. The API names a finding or an investigation by its public id, a person by handle, and anything else by its numeric id (`moderation.ref_of`). The tables store the target's own `id` whatever its kind.
 
-`moderation.load_target` turns a reference into the row, and answers 404 `target_not_found` for anything the person asking may not see, so nobody can report, or learn of, something hidden from them. A finding goes through `findings.get_finding` and an investigation through `investigations.load`, the one lookup each has. A photo is seen by `media.may_fetch_media`, a comment or mention while it isn't deleted and isn't hidden from the viewer, evidence while it stands or the viewer is a moderator, and a person while the account isn't deleted. Anything on a hidden finding is not found for someone who can't see that finding.
+`moderation.load_target` turns a reference into the row, and answers 404 `target_not_found` for anything the person asking may not see, so nobody can report, or learn of, something hidden from them. A finding goes through `findings.get_finding` and an investigation through `investigations.load`, the one lookup each has. A photo is seen by `media.may_fetch_media`, a comment or mention while it isn't deleted and isn't hidden from the viewer, evidence while it isn't deleted and either stands or the viewer is a moderator, and a person while the account isn't deleted. Anything on a hidden finding is not found for someone who can't see that finding.
 
 Whoever posted a target is its owner (`moderation.owner_of`): a finding's finder, the person themselves, an investigation's owner, and the `user_id` of anything else.
 
@@ -75,7 +75,7 @@ The answer, `ReportCreated`, holds the report's id, target, reason and time, and
 
 ## The report queue
 
-`GET /mod/reports` lists reports in one state, `open` unless `status` says `upheld` or `dismissed`, oldest first by id, optionally for one `reason` (`moderation.report_queue`). It leaves out every report the moderator made, and every report about them or anything they posted (`_involves`). Each `ReportOut` carries the reason, the note, the reporter, the target as it is now, `open_on_target` (open reports on the same target, this one included), `due_at`, and who resolved it and when. `due_at` is set while a report is open for a reason with `due_hours`, as the report's time plus those hours (`moderation.due_at`).
+`GET /mod/reports` lists reports in one state, `open` unless `status` says `upheld` or `dismissed`, oldest first by id, optionally for one `reason` (`moderation.report_queue`). It leaves out every report the moderator made, and every report about them or anything they posted (`_involves`). Each `ReportOut` carries the reason, the note, the reporter, the target as it is now, `open_on_target`, `due_at`, and who resolved it and when. `open_on_target` counts the open reports on the same target, this one included. `due_at` is set while a report is open for a reason with `due_hours`, as the report's time plus those hours (`moderation.due_at`).
 
 `POST /mod/reports/{report_id}/resolve` takes `{outcome, note}`, where `outcome` is `upheld` or `dismissed` (`moderation.resolve_report`). It locks the report and refuses in this order: 404 `report_not_found`, 409 `report_already_resolved`, and 403 `own_report` for a report the moderator made or one about them or their work. It then resolves every open report on the same target with the same outcome, logs one `resolve_report` with the note and `data = {"outcome": …, "reports": [ids]}`, and answers `Resolved`: the report and how many were resolved. Resolving hides nothing. Hiding the target is its own action.
 
@@ -86,7 +86,7 @@ A moderator hides a finding, a comment, a piece of evidence, a mention, a photo 
 - The target is found with `load_target`, as the moderator sees it, so 404 `target_not_found` when it isn't there.
 - Something the moderator posted is 403 `own_content`.
 - Hiding what is hidden is 409 `already_hidden`, and showing what isn't is 409 `not_hidden`.
-- The change is made under the finding's row lock for anything on a finding, and under the investigation's for an investigation. It sets or clears `hidden_at`, recounts the finding's `comment_count` and `mention_count` for a comment or a mention, and reassesses the finding with no actor for evidence. It logs `hide` or `unhide` with the reason.
+- The change is made under the finding's row lock for anything on a finding, and under the investigation's for an investigation. A photo is hidden without a lock. It sets or clears `hidden_at`, recounts the finding's `comment_count` and `mention_count` for a comment or a mention, and reassesses the finding with no actor for evidence. It logs `hide` or `unhide` with the reason.
 
 It takes effect for everyone on their next request. What it does to each kind of thing:
 
@@ -121,13 +121,13 @@ The members' route, `PUT /findings/{public_id}/sensitivity`, only raises a level
 4. A banned account: 409 `user_banned`.
 5. A member made trusted with fewer than fifty points: 409 `not_eligible`. The fifty is `TRUSTED_AT = 50.0` in `services/reputation.py`.
 
-A deleted account is 404 `user_not_found`. Giving the role someone has already changes nothing and logs nothing. Otherwise the role is set, `change_role` is logged with `data = {"from": …, "to": …}`, and the findings the person's role bears on are reassessed with no actor (`moderation.reassess_standing`): those they found and those with evidence they added or verified. Findings they only answered or voted on aren't reassessed, because answers and votes keep the weight of the role they were given with ([Decision 0019](decisions/0019-answers-and-votes-keep-the-weight-they-were-given-with.md)).
+A deleted account is 404 `user_not_found`. Giving the role someone has already changes nothing and logs nothing. Otherwise the role is set, `change_role` is logged with `data = {"from": …, "to": …}`, and the findings the person's role bears on are reassessed with no actor (`moderation.reassess_standing`): those they found and those with evidence they added or verified. Findings they only answered or voted on aren't reassessed ([Decision 0019](decisions/0019-answers-and-votes-keep-the-weight-they-were-given-with.md)).
 
 Points never make anyone trusted. `reputation.record_awards` reports the members who have just reached fifty points, and only logs it. A moderator decides, through the list of members who could be made trusted ([Decision 0005](decisions/0005-sensitive-findings-are-generalised-by-viewer.md)). Trusted members, archaeologists, moderators and admins are `TRUSTED_ROLES`: they protect a finding someone else found, approve photos, download a protected finding's exact place, and their second looks count as an experienced review. The weights are in [Confidence](confidence.md) and the downloads in [Sensitivity](sensitivity.md).
 
 ### Who could be made trusted
 
-`GET /mod/users/eligible` lists members with fifty points or more who aren't trusted, banned or deleted, in the order they joined (`moderation.eligible_members`). Each `Eligible` holds:
+`GET /mod/users/eligible` lists accounts whose role is `member`, with fifty points or more, that aren't banned or deleted, in the order they joined (`moderation.eligible_members`). Each `Eligible` holds:
 
 - `user`, the member as `ModUser`;
 - `sources`, the points they earned from each finding, most first, each with the finding, the points, the reasons and `others`: everyone else who marked, answered, added evidence to, voted on or verified it;
@@ -155,11 +155,12 @@ Second looks stay blind for moderators ([Decision 0008](decisions/0008-second-lo
 
 A ban:
 
-- ends every session the person has at once (`auth.sessions.revoke_all_sessions`). From then on a route that takes an optional user treats them as signed out, and one that needs a user answers 403 `banned` (`auth/deps.py`);
-- stops their evidence and their verifications counting while it lasts, and takes their evidence off finding pages and out of exports (`findings.standing_evidence_clause`). Evidence they verified no longer names them;
+- ends every session the person has at once (`auth.sessions.revoke_all_sessions`), so their next request is signed out, and signing in again is refused with 403 `banned` (`auth.signin.check_can_sign_in`). A session of a banned account that still exists is treated as signed out, or 403 `banned` where a route needs a user (`auth/deps.py`). Sign-in is in [Accounts](accounts.md);
+- stops their evidence and their verifications counting while it lasts, and takes their evidence off finding pages and out of exports (`findings.standing_evidence_clause`). Evidence they verified doesn't name them while the ban lasts (`findings._standing_verifier`);
 - leaves their second looks and votes counting as they were given (Decision 0019);
 - stops their square surveys counting in coverage and in choosing the next square (`squares.counted_clause`);
-- takes their events and notifications out of every list, because the feed drops rows whose actor is banned (`services.feed`), and the live stream never announces them. The feed is in [Activity](activity.md);
+- takes their events and notifications out of every list, because the feed drops rows whose actor is banned (`services.feed`), and the live stream never announces them. A ban doesn't close a stream they hold open: the stream takes no user and carries only what the public feed lists until it ends. The feed and the stream are in [Activity](activity.md);
+- leaves any investigation invitation waiting for them in place. They can't accept it while banned, since accepting needs them signed in and they can't sign in. Invitations are in [Investigations](investigations.md);
 - makes their profile answer `user_not_found` (`people.get_person`), described in [Accounts](accounts.md);
 - clears every offer of a marking's keeping made to them (`findings.clear_offers_to`). Lifting the ban clears every standing offer on what they keep (`findings.clear_offers_kept_by`). Both are in [Findings](findings.md#keeping-and-suggestions);
 - reassesses, with no actor, every finding they found or added evidence to or verified, and lifting the ban does it again.
@@ -267,10 +268,10 @@ The backend's tests are in `backend/tests/moderation/`: who may call each route 
 ## Constraints
 
 - Nobody moderates their own work: a moderator can't hide, show again or set the level of what they posted, or resolve a report they made or one about them or their work.
-- Hiding never deletes. Only an author deletes, and a hidden comment or mention its author removed can't be shown again.
+- Hiding never deletes. Only an author deletes, and a hidden comment, piece of evidence or mention its author removed can't be shown again: 404 `target_not_found`.
 - A private investigation can't be hidden, because a moderator can't open it.
 - Admins are made and unmade outside the API, and can't be banned through it.
-- A ban leaves second looks and votes counting. Undoing their effect on a finding means hiding it or asking for fresh second looks.
+- A ban leaves second looks and votes counting.
 - Points paid before a ban stay paid. There are no penalties.
 - The reporter is never told the outcome, and no moderator's words reach any one member.
 - Log rows are never changed or removed through the API.

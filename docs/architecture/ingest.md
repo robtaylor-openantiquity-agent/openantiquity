@@ -2,16 +2,16 @@
 
 *Reference: the current design as it stands in the code. The why lives in the decision records linked from each section; the not-yet-built work is under [Implementation status](#implementation-status). Present tense means "true today". If a claim here is stale, the code moved and this doc didn't.*
 
-Ingest copies outside datasets into OpenAntiquity's database. A connector feeds the record index (`records`), and a reference loader feeds the gazetteer (`places`) or the nation and county boundaries (`admin_areas`). Shared adapters do the reading, a runner does the storing, the nightly refresh decides what is due, and `fieldclub-jobs` is what a scheduler starts. The code is `backend/src/fieldclub/ingest/` (base, runner, registry, errors, CLI, `adapters/`, `connectors/`, `reference/`), `backend/src/fieldclub/jobs/` and `backend/src/fieldclub/services/refresh.py`. What the record index means, and how records are searched, tiled and shown, is [Records](records.md). The tables are [Data model](data-model.md). The hosting of the jobs, the volume and the hourly machine is [`infra/README.md`](../../infra/README.md). Every source's licence and attribution is catalogued in [`docs/sources/`](../sources/README.md). Only sources whose licence allows a copy are stored ([Decision 0007](decisions/0007-the-record-index-stores-only-what-licences-allow.md)).
+Ingest copies outside datasets into OpenAntiquity's database. A connector feeds the record index (`records`), and a reference loader feeds the gazetteer (`places`) or the nation and county boundaries (`admin_areas`). Shared adapters do the reading, a runner does the storing, the nightly refresh decides what is due, and `fieldclub-jobs` is what a scheduler starts. The code is `backend/src/fieldclub/ingest/`, `backend/src/fieldclub/jobs/` and `backend/src/fieldclub/services/refresh.py`. `ingest/` holds the base, the runner, the registry, the errors, the CLI and the `adapters/`, `connectors/` and `reference/` folders. What the record index means, and how records are searched, tiled and shown, is [Records](records.md). The tables are [Data model](data-model.md). The hosting of the jobs, the volume and the hourly machine is [`infra/README.md`](../../infra/README.md). Every source's licence and attribution is catalogued in [`docs/sources/`](../sources/README.md). Only sources whose licence allows a copy are stored ([Decision 0007](decisions/0007-the-record-index-stores-only-what-licences-allow.md)).
 
 ## Connectors
 
 A connector subclasses `ingest.base.Connector`, declares its `sources` row as a `SourceInfo`, and implements `fetch(*, bbox=None, limit=None) -> Iterator[RecordIn]`. It holds no credentials and never touches the database. `bbox` and `limit` are hints, and the runner enforces both. `ingest/connectors/README.md` is the guide to writing one.
 
-- **`SourceInfo`** requires a key of lower-case words joined by hyphens, a name, publisher, licence, attribution, category, access and reuse class, asserted in `__post_init__`. `reuse` is `open`, `share_alike`, `non_commercial` or `link_only` and has no default. `enabled` defaults to true. The licence label and credit line shown to a visitor come from `fieldclub.credits` by key when the class doesn't give them. `[year]` and `[date]` in the attribution and credit are filled in when the row is stored (`fill_attribution`), from the date the data was obtained.
+- **`SourceInfo`** requires a key of lower-case words joined by hyphens, a name, publisher, licence, attribution, category, access and reuse class, asserted in `__post_init__`. `reuse` is `open`, `share_alike`, `non_commercial` or `link_only` and has no default ([Decision 0004](decisions/0004-field-club-is-non-commercial.md)). `enabled` defaults to true. The licence label and credit line shown to a visitor come from `fieldclub.credits` by key when the class doesn't give them. `[year]` and `[date]` in the attribution and credit are filled in when the row is stored (`fill_attribution`), from the date the data was obtained.
 - **`RecordIn`** is one record: `external_id`, `name`, `geom`, and optionally `category`, `summary`, `record_type`, `monument_types`, `periods` (`vocab.Period` values), `precision_m`, `url`, `raw` and `source_updated_at`. `geom` is a shapely geometry in WGS84, longitude first.
 - **`bounds`** is the box every record must fall in. It is `BRITISH_ISLES`, `(-11.5, 49.0, 2.5, 61.5)`, unless a class overrides it.
-- **`is_configured()`** returns false when a setting the source needs is missing. The runner then skips it. Only `wikimedia-wikidata-heritage-items` overrides it: it needs `FIELDCLUB_CONTACT` or `FIELDCLUB_USER_AGENT`, because Wikimedia asks for a contact in the `User-Agent`.
+- **`is_configured()`** returns false when a setting the source needs is missing. The runner then skips it. Only `wikimedia-wikidata-heritage-items` overrides it: it needs `FIELDCLUB_CONTACT` or `FIELDCLUB_USER_AGENT`, because Wikimedia asks for a contact in the `User-Agent`. Loaders have the same method, and none overrides it.
 - **`obtained_at`**, set by `fetch()`, is when the data was obtained upstream, such as a kept download's fetch time. The runner dates the attribution from it.
 
 `ingest.base.in_britain_and_ireland(lon, lat)` and `geometry_in_britain_and_ireland(geom)` are the coarse test the research connectors use to leave out the Continent, which the runner's `BRITISH_ISLES` box still holds. They test against `ISLES_BOX` minus a rough outline of the French and Belgian coast from Cherbourg to Dunkirk.
@@ -27,7 +27,7 @@ Where a source publishes several features for one thing, its connector joins the
 
 When a source has no identifier of its own, the connector builds one from the fields that name the thing and raises `UpstreamFormatError` when two features give the same one, as `hull-beresford-lost-villages` does with a hash of name and grid reference. The lost villages are placed from their grid references, and the layer's own geometry is used only when the reference doesn't parse.
 
-`FeatureKeys` (`adapters/common.py`) gives stable keys to a layer with no identifier: a hash of the fields that name the feature and its shape in the source's own British National Grid coordinates to a tenth of a metre, so a change of PROJ or datum grid doesn't renumber every feature. `distinct_key` tells apart features that share fields and shape but differ in their other attributes, by a hash of those attributes, and returns None for an exact repeat, which the connector skips. The detailed mapping uses it this way.
+`FeatureKeys` (`adapters/common.py`) gives stable keys to a layer with no identifier: a hash of the fields that name the feature and its shape. The shape is the reader's native one, in the source's own coordinates to one decimal place, which is a tenth of a metre on the British grid. When the reader has no native shape it is the WGS84 one to seven decimal places. A native shape means a change of PROJ or datum grid doesn't renumber every feature. `distinct_key` tells apart features that share fields and shape but differ in their other attributes, by a hash of those attributes, and returns None for an exact repeat, which the connector skips. The detailed mapping uses it this way.
 
 ### The National Heritage List layers
 
@@ -35,7 +35,7 @@ The National Heritage List layers subclass `NhleLayer` in `ingest/connectors/he_
 
 Where a layer comes as points and as polygons of the same entries, one is registered disabled, so no designation is found twice. The listed buildings keep their points, and the building preservation notices and certificates of immunity keep their polygons. A disabled layer's records are stored when it is run by hand and are left out of search, lists and tiles ([Records](records.md)).
 
-Eight more Historic England layers are connectors. Seven are read from ArcGIS FeatureServers: monument extents, project areas, Heritage at Risk 2026, Research Spatial Reports, Turning the Plough 2, the removed designations and the Greater London priority areas. The AIM detailed mapping is read from the Hub's GeoPackage export of about 4.7 GB, because the FeatureServer's pages time out near object id 400,000. The project areas are survey coverage, recorded with a type in `vocab.COVERAGE_RECORD_TYPES`, which nearby results and record suggestions leave out ([Records](records.md)).
+Eight more Historic England layers are connectors. Seven are read from ArcGIS FeatureServers: monument extents, project areas, Heritage at Risk 2026, Research Spatial Reports, Turning the Plough 2, the removed designations and the Greater London priority areas. The AIM detailed mapping is read from the Hub's GeoPackage export of about 4.7 GB. Its FeatureServer's pages time out near object id 400,000. The project areas are survey coverage, recorded with a type in `vocab.COVERAGE_RECORD_TYPES`, which nearby results and record suggestions leave out ([Records](records.md)).
 
 ### What isn't a connector
 
@@ -43,7 +43,7 @@ Some sources aren't records and have no connector: Natural England's CRoW access
 
 ## Every connector and loader
 
-There are 31 connectors and 3 reference loaders. All 34 have `access` `bulk`, so the refresh covers all of them. "Due after" is the source's `max_age`: how old its last completed full run may get before the refresh runs it again. "Kept file" is how long the source's download is reused by a second run (see [Downloads and the kept copy](#downloads-and-the-kept-copy)).
+There are 31 connectors and 3 reference loaders. All 34 have `access` `bulk`, so the refresh considers all of them and passes over a disabled one ([The refresh](#the-refresh)). "Due after" is the source's `max_age`: how old its last completed full run may get before the refresh runs it again. "Kept file" is how long the source's download is reused by a second run (see [Downloads and the kept copy](#downloads-and-the-kept-copy)).
 
 | Source key | Kind | Adapter | Due after | Kept file | Enabled |
 |---|---|---|---|---|---|
@@ -99,13 +99,30 @@ The readers in `ingest/adapters/` yield `Feature` objects: a plain dict of prope
 | `rest` | `RestJson`: paged JSON by next link or cursor, and single JSON documents |
 | `common` | `Polite`, `Tally`, `FeatureKeys`, `cache_dir`, `to_wgs84` and the adapter errors |
 
-`Polite` spaces requests at least `delay_s` apart, 1 s by default. It retries a dropped connection, a timeout, 408, 429 and 5xx up to 4 times with doubling backoff from 2 s, honours `Retry-After` up to `max_backoff_s` (120 s), and raises `AdapterError` on any other error status. Requests go through the shared client, which sends the project `User-Agent`.
+`Polite` spaces requests at least `delay_s` apart, 1 s by default. It retries a dropped connection, a timeout, and 408, 429, 500, 502, 503 and 504 (`RETRY_STATUSES`) up to 4 times. It waits a doubling backoff from 2 s, or the `Retry-After` it is given, never more than `max_backoff_s` (120 s). It raises `AdapterError` on any other error status. Requests go through the shared client, which sends the project `User-Agent`.
 
 A paged read can't pass for a whole one. `Tally` counts the distinct features a read gave against the count the service promised, and raises `IncompleteReadError` when fewer arrive. The ArcGIS reader tells features apart by object id, the WFS reader by `sort_by`, and `RestJson.items` by `id_path`. A `RestJson` may be given a `tolerance`, a share it lets the count fall short by.
 
-`RestJson` follows a next page by its address (`next_url`, such as DataCite's `links.next`) or by a cursor (`cursor` and `cursor_param`). It follows a next-page address only on the scheme, host and port of the first page, without credentials (`_check_same_service`). It makes each request with `follow_redirects=False` and follows a redirect itself, only to the same host, over http or https, with no credentials, at most `MAX_REDIRECTS` (5) times (`_check_redirect`). It stops with an error when a next address or cursor repeats, or after `MAX_PAGES` (5,000). With `cache`, a folder, `items` keeps each page as it arrives and reads it back for `max_age`, a day by default, when it was kept for the same address and parameters.
+`RestJson` follows a next page by an address in the answer, `next_url`, such as DataCite's `links.next`, or by a cursor, `cursor` with `cursor_param`. It follows a next-page address only on the scheme, host and port of the first page, without credentials (`_check_same_service`). It makes each request with `follow_redirects=False` and follows a redirect itself, only to the same host, over http or https, with no credentials, at most `MAX_REDIRECTS` (5) times (`_check_redirect`). It stops with an error when a next address or cursor repeats, or after `MAX_PAGES` (5,000). With `cache`, a folder, `items` keeps each page as it arrives and reads it back for `max_age`, a day by default, when it was kept for the same address and parameters.
 
-`ingest/errors.py` holds the errors more than one module raises: `IngestError` (`ingest_error`), `InvalidRecordError`, `EmptyIngestError`, `ShrinkTooLargeError`, `IngestFailedError`, `ConnectorNotConfiguredError`, `AdapterError`, `UpstreamFormatError` and `DiskFullError` (`ingest_disk_full`).
+`ingest/errors.py` holds the errors more than one module raises. With the others ingest raises, they are:
+
+| Error | Code | Raised by |
+|---|---|---|
+| `IngestError` | `ingest_error` | The base of the rest, and a bad `--bbox` |
+| `InvalidRecordError` | `ingest_invalid_record` | The runner and loaders, for a record or row that breaks the rules |
+| `EmptyIngestError` | `ingest_empty` | A full run that yields nothing |
+| `ShrinkTooLargeError` | `ingest_shrink_too_large` | A full run that would remove too much |
+| `IngestFailedError` | `ingest_failed` | The runner and loaders, after recording a failed run |
+| `ConnectorNotConfiguredError` | `ingest_not_configured` | The runner and the refresh, for a source missing a setting |
+| `AdapterError` | `ingest_adapter_error` | Every adapter, when upstream can't be read |
+| `UpstreamFormatError` | `ingest_upstream_format` | Adapters and connectors, when upstream answers in the wrong shape |
+| `IncompleteReadError` | `ingest_incomplete_read` | `Tally`, when fewer distinct features arrive than promised (`adapters/common.py`) |
+| `DiskFullError` | `ingest_disk_full` | `download()`, when the disk fills |
+| `BBoxNotSupportedError` | `ingest_bbox_not_supported` | A loader that loads whole (`reference/base.py`) |
+| `IngestBusyError` | `ingest_busy` | The source lock, when another run holds it (`runner.py`) |
+| `IngestLockLostError` | `ingest_lock_lost` | The source lock, once its connection has gone (`runner.py`) |
+| `UnknownConnectorError` | `unknown_connector` | `registry.get` |
 
 ### Downloads and the kept copy
 
@@ -126,7 +143,7 @@ The kept file's `max_age` is the caller's and isn't the refresh's interval. Most
 `runner.run_connector(connector, *, bbox, limit, batch_size, allow_shrink, session_factory)` runs one connector and returns its `ingest_runs` row. A full run is one with no `bbox` and no `limit`.
 
 1. It raises `ConnectorNotConfiguredError` when `is_configured()` is false, before anything is touched.
-2. It takes a Postgres advisory lock for the source on a connection of its own, or raises `IngestBusyError` (`ingest_busy`, 409). While records flow it uses that connection every `LOCK_CHECK_EVERY_S` (60 s), and raises `IngestLockLostError` (`ingest_lock_lost`) once the lock has gone with its connection.
+2. It takes a Postgres advisory lock for the source on a connection of its own, or raises `IngestBusyError` (`ingest_busy`, 409). While records flow it uses that connection every `LOCK_CHECK_EVERY_S` (60 s), and raises `IngestLockLostError` (`ingest_lock_lost`) once the lock has gone with its connection. A full run asks that connection once more just before it deletes anything, so a run that has lost its lock never deletes. A loader asks it just before it commits its replaced rows.
 3. It upserts the `sources` row, so licence and attribution exist before any data, and marks any of the source's runs still `running` as failed with "Interrupted before it finished.".
 4. It writes an `ingest_runs` row with status `running` and `stats.full` set from the start, so a run that is killed still says whether it was of the whole source.
 5. It validates each record (`prepare_row`) and upserts in batches on `(source_key, external_id)`, committing after every batch. A batch is `FIELDCLUB_INGEST_BATCH_SIZE` records, 500 by default and 1 to 4,000. A record outside `bbox`, or with an id already seen in the run, is counted and passed over.
@@ -147,11 +164,11 @@ As it is stored, every record's name, summary, type and monument types have thei
 
 A reference loader in `ingest/reference/` subclasses `reference.base.Loader`. It declares its `SourceInfo`, the model it fills, which of that table's rows are its own (`owned()`), and a `fetch(*, bbox)` that yields plain rows with a shapely `geom`. `ingest/reference/__init__.py` registers and discovers loaders as the registry does connectors.
 
-`run_loader(loader, *, bbox, allow_shrink, batch_size, session_factory)` takes the same source lock as a connector, upserts the `sources` row, marks interrupted runs failed and writes an `ingest_runs` row with `stats.full`. In one transaction it deletes the loader's rows, only those meeting the box when `bbox` is given, and inserts what `fetch()` yields, so a search never sees half a table. Each row must have a non-empty, valid geometry inside `BRITISH_ISLES`, and has empty parts removed. A full run that inserts nothing fails, and so does one that would leave fewer than `1 - FIELDCLUB_INGEST_MAX_SHRINK` of the rows it replaces, unless `allow_shrink` is given. A failed run rolls back, so the last good run's rows stay. A loader takes no limit. A loader that sets `supports_bbox = False` refuses a box with `BBoxNotSupportedError`.
+`run_loader(loader, *, bbox, allow_shrink, batch_size, session_factory)` takes the same source lock as a connector, upserts the `sources` row, marks interrupted runs failed and writes an `ingest_runs` row with `stats.full`. In one transaction it deletes the loader's rows, only those meeting the box when `bbox` is given, and inserts what `fetch()` yields, so a search never sees half a table. Each row must have a non-empty, valid geometry inside `BRITISH_ISLES`, and has empty parts removed. A full run that inserts nothing fails. So does one that would lose more than `FIELDCLUB_INGEST_MAX_SHRINK` of the rows it replaces and more than `SHRINK_ALWAYS_ALLOWED` (10), unless `allow_shrink` is given. A failed run rolls back, so the last good run's rows stay. A loader takes no limit. A loader that sets `supports_bbox = False` refuses a box with `BBoxNotSupportedError`.
 
 | Loader | Fills | What it keeps |
 |---|---|---|
-| `os-open-names` | `places` | Great Britain's populated places, landforms, water, woods and other land cover, and the airports, airfields, harbours and railway stations, about 270,000 of OS Open Names' 3,050,396 rows. Postcodes, roads and buildings are left out. A place's `rank` is its kind in the hundreds, from 9 for a city, 8 a town and 7 a village down to 1, plus 0 to 99 for the diagonal of its bounding box (`kind_rank`, `size_rank`). A kind it doesn't know stops the run with `UpstreamFormatError` |
+| `os-open-names` | `places` | Great Britain's populated places, landforms, water, woods and other land cover, and the airports, airfields, harbours and railway stations, about 270,000 of OS Open Names' 3,050,396 rows. Postcodes, roads and buildings are left out. A place's `rank` is its kind in the hundreds, from 9 for a city, 8 a town and 7 a village down to 1, plus 0 to 99 for the diagonal of its bounding box (`kind_rank`, `size_rank`). A new type of entry, or a new kind of place under `populatedPlace`, `landform`, `hydrography` or `landcover`, stops the run with `UpstreamFormatError`. A new kind under `transportNetwork` or `other` is left out. A Welsh or Gaelic second name (`NAME2`) is stored as a place of its own at the same point |
 | `ons-countries-2025` | `admin_areas` | ONS's four nations, December 2025, generalised to 20 m, simplified by `SIMPLIFY_M` (20 m) as one coverage so neighbours share their borders, and reaching `SEAWARD_M` (2 km) out to sea where no other area is that close. It loads whole: `supports_bbox` is false |
 | `ons-counties-2025` | `admin_areas` | ONS's counties and unitary authorities, December 2025, about 220 areas, made the same way. It loads whole |
 
@@ -163,7 +180,7 @@ The rules of the source refresh are in `services/refresh.py`, and `jobs.sources.
 
 **What it covers.** `everything()` is every registered connector, then every loader, each in key order. `bulk()` keeps those with `access` `bulk`. A source is passed over, counted as `skipped`, when its `sources` row is disabled, or when no row exists yet and its class declares `enabled=False` (`is_enabled`).
 
-**When a source is due.** A source is due when it has never had a completed full run, or when its last one finished `max_age` ago or longer (`is_due`). A run limited by area or count doesn't count. `max_age` is the class's own `max_age` attribute, or `DEFAULT_MAX_AGE`, 7 days. It must be a positive `timedelta`, and `tests/jobs/test_sources.py` refuses any class that sets less than a week. The GB1900 gazetteer sets 180 days, and the three loaders 30. The refresh runs every night, so a week comes to every eighth night: on the seventh, the last run finished a little under a week before.
+**When a source is due.** A source is due when it has never had a completed full run, or when its last one finished `max_age` ago or longer (`is_due`). A run limited by area or count doesn't count. `max_age` is the class's own `max_age` attribute, or `DEFAULT_MAX_AGE`, 7 days. It must be a positive `timedelta`, and `tests/jobs/test_sources.py` refuses any class that sets less than a week. The GB1900 gazetteer sets 180 days, and the three loaders 30. The refresh runs every night, so a source with the default comes round on the seventh or eighth night. Which one depends on where in the hour Fly starts the machine and how long the sources ahead of it take.
 
 **A run.** `refresh()` writes a `refresh_runs` row with `started_at`, then runs each due source in turn, one at a time, as a full run without `allow_shrink`. A source that isn't configured, or that another process is already ingesting, is `skipped`. One that fails is recorded by the runner as usual, counted as `failed` and left until the next refresh, and the others carry on. At the end the row gets `finished_at` and `stats`, the lists of source keys `ran`, `failed`, `current` and `skipped`. A refresh that is stopped, or raises, is left without `finished_at`. A night with nothing due still writes a finished row ([Decision 0044](decisions/0044-the-refresh-writes-down-each-of-its-runs-and-a-scheduled-workflow-raises-an-issue-when-it-is-behind.md)).
 
@@ -179,7 +196,7 @@ The rules of the source refresh are in `services/refresh.py`, and `jobs.sources.
 
 ### The refresh report
 
-`GET /api/v1/sources/refresh-state` (`api/records.py`, `refresh_state`) gives `services.refresh.report`. It needs no sign-in, is the same for everyone and carries the shared cache header ([API](api.md)).
+`GET /api/v1/sources/refresh-state` gives `services.refresh.report`. Its route is `refresh_state` in `api/records.py`. It needs no sign-in, is the same for everyone and carries the shared cache header ([API](api.md)).
 
 ```json
 {
@@ -220,7 +237,7 @@ What the issue was last told is kept in its body in an HTML comment, `<!-- refre
 |---|---|---|
 | `fieldclub-ingest list` | Prints every connector, then every loader: key, category, access, whether it is configured (`READY`) and name | 0 |
 | `fieldclub-ingest run <key>` | One full run of a connector, or of a loader when the key is a loader's, and prints its counts | 0 on success, or when the connector isn't configured, which prints why; 1 when the key is unknown, the run failed or another run holds the source |
-| `… --bbox W,S,E,N` | A partial run of the records in the box, in degrees, checked by the API's box rule. A connector's partial run adds and updates and deletes nothing. A loader replaces its rows in the box, or refuses when it loads whole. `--bbox -2,51,-1,52` is accepted with its leading minus sign | |
+| `… --bbox W,S,E,N` | A partial run of the records in the box, in degrees, checked by the API's box rule. A connector's partial run adds and updates records, and deletes none. A loader replaces its rows in the box, or refuses when it loads whole. `--bbox -2,51,-1,52` is accepted with its leading minus sign | |
 | `… --limit N` | A partial run that stops after N records. A loader refuses it, before anything is touched, because a run that kept N rows would delete the rest | 1 for a loader |
 | `… --allow-shrink` | Lets a full run remove more than `FIELDCLUB_INGEST_MAX_SHRINK` of what is stored | |
 
@@ -251,10 +268,10 @@ The runner, base, registry, CLI, loader base and lock tests are in `backend/test
 
 ## Constraints
 
-- **GEOS and empty parts.** GEOS treats a polygon with an empty hole as valid and then crashes the whole process in `contains`, `covers`, `within` and `relate` ([libgeos/geos#1604](https://github.com/libgeos/geos/issues/1604)). The fix is in no GEOS release the project ships: `backend/uv.lock` pins shapely 2.2.0, whose wheel bundles GEOS 3.14.1. `ingest.base.without_empty_parts` strips empty members and empty holes from every publisher's shape before it is stored or tested, in the runner and in the loaders, and `schemas.shapes.check_shape` refuses such a shape from a request before shapely sees it. Keep both whatever GEOS is installed.
+- **GEOS and empty parts.** GEOS treats a polygon with an empty hole as valid and then crashes the whole process in `contains`, `covers`, `within` and `relate` ([libgeos/geos#1604](https://github.com/libgeos/geos/issues/1604)). The fix is in no GEOS release the project ships: `backend/uv.lock` pins shapely 2.2.0, whose wheel bundles GEOS 3.14.1. `ingest.base.without_empty_parts` strips empty members and empty holes from every publisher's shape before it is stored or tested, in the runner and in the loaders, and `schemas.shapes.check_shape` refuses such a shape from a request before shapely sees it. Both guards apply whatever GEOS is installed.
 - **pyogrio after rasterio.** rasterio and pyogrio each bundle their own GDAL. When pyogrio's is loaded first, the process aborts the first time rasterio writes a LERC-compressed file, which is how every mirrored elevation tile is stored. `ingest/adapters/ogr.py` imports rasterio before pyogrio and is the only module that imports pyogrio, and ruff's banned-api rule refuses a direct `import pyogrio` elsewhere. `tests/ingest/adapters/test_ogr.py` checks the combination in a fresh process. The fault hasn't been reported upstream.
 - **One copy of each file.** A refresh needs disk room for one copy of each source's largest file. The hourly machine's volume holds `var/ingest/`, and nothing else prunes it ([`infra/README.md`](../../infra/README.md), step 10).
-- **The six-hour limit.** A refresh is stopped after `RUN_LIMIT` with a signal nothing in the job catches. The run it was on is left `running`, shows as failed in the report 15 minutes after the limit, and is marked interrupted by the source's next run. The sources after it wait for the next night.
+- **The six-hour limit.** A refresh is stopped after `RUN_LIMIT`: `timeout` sends SIGTERM at the limit and SIGKILL two minutes later (`KILL_AFTER` in `infra/fly_jobs.py`), and nothing in the job catches either. The run it was on is left `running`, shows as failed in the report 15 minutes after the limit, and is marked interrupted by the source's next run. The sources after it wait for the next night.
 - **A full run is the only one that deletes.** A record that comes back after being deleted gets a new id, and evidence and investigation links to the old one are cleared. The shrink check guards against a truncated answer, not against a publisher renumbering a share smaller than `FIELDCLUB_INGEST_MAX_SHRINK`.
 - **Disabled is the stored row's.** Once a source has a `sources` row, its `enabled` column decides whether the refresh runs it and whether its records show, whatever the class declares.
 
@@ -290,6 +307,7 @@ The runner, base, registry, CLI, loader base and lock tests are in `backend/test
 
 ## Decisions behind this
 
+- [Decision 0004 — Field Club is non-commercial](decisions/0004-field-club-is-non-commercial.md)
 - [Decision 0007 — The record index stores only what licences allow](decisions/0007-the-record-index-stores-only-what-licences-allow.md)
 - [Decision 0011 — The Wikidata cross-walk is stored but kept off the map](decisions/0011-the-wikidata-cross-walk-is-stored-but-kept-off-the-map.md)
 - [Decision 0043 — A download removes the copy it replaces before it fetches, and its partial file when the disk fills](decisions/0043-a-download-removes-the-copy-it-replaces-before-it-fetches-and-its-partial-file-when-the-disk-fills.md)

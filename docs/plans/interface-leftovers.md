@@ -1,4 +1,4 @@
-# Plan — Interface leftovers: routes for what the interface still holds, and the small faults wave f3 turned up
+# Plan — Interface leftovers: routes for what the interface still holds, the small faults wave f3 turned up, and what the check of the code found
 
 **Status:** Proposed.
 
@@ -15,7 +15,7 @@ so links to and from it are repointed.
 
 ## Goal
 
-Give the interface, from the API, the last rules, numbers and words it still keeps copies of, and clear the small faults that wave f3 of the interface work turned up. Each item below is also a row under Implementation status in the area doc it belongs to.
+Give the interface, from the API, the last rules, numbers and words it still keeps copies of, clear the small faults that wave f3 of the interface work turned up, and settle each place where the code was found to differ from a decision or from what a page says. Each item below is also a row under Implementation status in the area doc it belongs to.
 
 ## Prerequisites
 
@@ -27,6 +27,7 @@ Give the interface, from the API, the last rules, numbers and words it still kee
 - WS1 Routes for what the interface still holds: not started.
 - WS2 Small faults in the interface: not started.
 - WS3 The LERC abort, reported upstream: not started.
+- WS4 What the check of the code found: not started. The area docs were written from the code on 2026-11-30, and every decision was checked against it. Each item in WS4 was read in the code by an author and again by a reviewer.
 - Three choices wait for the owner. They are listed under "Choices for the owner".
 
 ## Choices for the owner
@@ -47,16 +48,18 @@ The interface decides or words each of these itself because no route gives it. T
 
 **Deliverables:**
 
-- **A finding's steps on the ladder, with the finding.** The timeline asks `GET /activity?finding=…&kind=tier_changed&limit=100` for every finding's page, and again whenever the finding is asked for again. Each entry carries a whole copy of the finding. A list of steps on the finding's own answer, each with its cause, removes the request and lets a step with no item say why it happened. See [Evidence and discussion](../architecture/evidence-and-discussion.md).
+- **A finding's steps on the ladder, with the finding.** The timeline asks `GET /activity?finding=…&kind=tier_changed&limit=100` for every finding's page, and again whenever the finding is asked for again. Each entry repeats a summary of the finding. A list of steps on the finding's own answer, each with its cause, removes the request and lets a step with no item say why it happened. See [Evidence and discussion](../architecture/evidence-and-discussion.md).
 - **Why an action isn't allowed, in the server's words.** `actions` on `GET /mod/users/{handle}` gives a code for each thing not allowed. The interface writes one general sentence for each code (`moderation/personActions.ts`), and the route's own message is more exact. See [Moderation](../architecture/moderation.md).
 - **What a moderator may do to a finding.** `FindingModeration.tsx` decides by a rule of its own when to show itself, and offers levels from a list in the client. The finding's `actions` should say whether hiding and setting a level are allowed.
 - **The report queue's people.** `actions` for each reported person, so a ban can be offered on the card again.
 - **`who_sees` for the protected level as one sentence**, with the rule about downloads in a field of its own. It is three sentences today, which is long for the marking form on a phone. See [Location sensitivity](../architecture/sensitivity.md).
 - **Ladder numbers as exact fractions.** `/meta` gives the disputed share as 0.33, so the guide writes "33%" beside "67%". One third would read better. The sentences around the numbers are the client's, and `/meta` has no field saying that moderators and admins weigh as trusted. See [Confidence and second looks](../architecture/confidence.md).
 - **Elevation words.** A sentence for each `elevation_status` of `GET /geo/point`, a status that tells "this server isn't set up to fetch" from "failed", and a sentence for each terrain refusal code, tile and profile alike. See [Terrain](../architecture/terrain.md).
-- **A notebook note that joins figures into a grid reference.** Markup such as `SU 123**456**` makes a reference the text as typed doesn't hold. The printable report shows such a note as plain text (`services/notes_markdown.py`), and the interface's renderer can't know to. The server should refuse the note when it is saved, or tell the interface to show it plain. A test should first settle whether the check at saving reads only the typed text.
-- **Numbers and lists with no route:** the points needed for trusted (`TRUSTED_AT` in `moderation/access.ts`), which parts of moderation a role opens, the classes that invite a line (`LINEAR_CLASSES`), the zoom from which records are drawn one by one, a profile's caps, the scan limits and the repository's address.
-- **Words with no route:** the kinds of helper in Help wanted and each strand's name, the names of roles, of moderation actions and of what they act on, and the words for a stance, an outcome and a kind of credit.
+- **A notebook note that joins figures into a grid reference.** Markup such as `SU 123**456**` makes a reference the text as typed doesn't hold. The printable report shows such a note as plain text (`services/notes_markdown.py`), and the interface's renderer can't know to. Nothing checks a note for positions when it is saved: the guard hides positions when the note is read, and only in the text as typed. The server should refuse the note when it is saved, or tell the interface to show it plain.
+- **Numbers and lists with no route:** the points needed for trusted (`TRUSTED_AT` in `moderation/access.ts`), which parts of moderation a role opens, the classes that invite a line (`LINEAR_CLASSES`), the zoom from which records are drawn one by one, a profile's caps, the scan limits, the repository's address, the 200-character limit on a search, the 1,000 m precision of a square and the zoom of 13 from which live sources are asked.
+- **Words with no route:** the kinds of helper in Help wanted and each strand's name, the names of roles, of moderation actions and of what they act on, the words for a stance, an outcome and a kind of credit, the name of each kind of activity, and the reason given with each award of points.
+- **The evidence forms' rules.** `finding/evidenceForms.ts` holds its own copy of what each kind of evidence needs, and asks for more than the server requires. The aerial-photo form demands a link and offers no upload, though the server takes either. See [Evidence and discussion](../architecture/evidence-and-discussion.md).
+- **The age bands on the welcome sheet.** The sheet offers fixed bands and doesn't read `auth.age_bands` from `/meta`. See [Accounts and drafts](../architecture/accounts.md).
 
 **Exit criteria:**
 
@@ -96,6 +99,48 @@ A process aborts in LERC when `pyogrio`'s GDAL loads before `rasterio`'s. `inges
 **Exit criteria:**
 
 - The report is filed and linked from the comment beside the workaround.
+
+### WS4 — What the check of the code found
+
+**Status:** Not started. Each item needs a ruling first: change the code, or change the decision or the words.
+
+The area docs were written from the code on 2026-11-30, and every decision record was checked against it point by point. These are the places where the code differs from a decision, or does something a reader of the page wouldn't expect. Each area doc states what the code does today.
+
+**Where the code differs from a decision:**
+
+- **Decision 0003, point 5.** An archaeologist finder's own "same as" link to a record makes their finding `known` with nobody else's input, and pays them the point. See [Confidence and second looks](../architecture/confidence.md).
+- **Decision 0006, points 1 and 4.** The default view is `multi_shade`, not the combined blend, and no layer says which survey a height came from. See [Terrain](../architecture/terrain.md).
+- **Decision 0007.** Some live sources are withheld from the interface, the Archaeology Data Service catalogue and Know Your Place among them. No route fills in the context links built from a record's own id, Heritage Gateway's and the Portable Antiquities Scheme's among them. See [Records and search](../architecture/records.md).
+- **Decision 0027, point 2.** With `FIELDCLUB_TERRAIN_API_FETCH` off, the API still runs its background fetcher. The first request each minute for a tile the mirror lacks is answered `elevation_preparing`, and only the later ones `elevation_unavailable`. The live mirror is complete, so no visitor meets this today. The setting's description in `config.py` and `infra/README.md` says what the decision intended. See [Terrain](../architecture/terrain.md).
+- **Decision 0039, point 5.** Followers hear of an accepted suggestion only when it extends the line, as for a keeper's own change. See [Findings](../architecture/findings.md).
+
+**Where the privacy guard has a gap:**
+
+- **An evidence item's `organisation` is sent as typed.** Its title and note go through the guard that hides a position from a reader who sees only the square, and its organisation doesn't. Nothing checks the field when it is saved. See [Location sensitivity](../architecture/sensitivity.md).
+- **A notebook note's markup can join a grid reference**, the eighth item of WS1.
+- **Some routes name no leak test.** The route table in `backend/tests/test_routes.py` holds each route that returns a place to a test that tries to leak a protected line through it. The `GET`, `POST` and `PATCH` routes on investigations, `/mod/reports` and `/mod/actions` name none, though other tests cover the investigation guard.
+
+**Where the code does something a reader wouldn't expect:**
+
+- **A withdrawn finding can still be changed.** `PATCH /findings/{id}` doesn't check the state, so its keeper can edit and reshape it. Evidence on it can be removed, and its keeping can be offered though never taken. Answers, votes, new evidence, mentions and suggestions are all refused with `finding_withdrawn`.
+- **The withdraw dialog says the finding "stays on the map".** A withdrawn finding keeps its page and is left off the map and every list but an investigation's. Two route descriptions in `api/findings.py` are stale the same way, and reach the OpenAPI document.
+- **A withdrawal's notification is never seen.** Followers are written a `state_changed` notification that is never listed, counted or sent live. See [Activity, notifications and live events](../architecture/activity.md).
+- **A banned person's step leaves the timeline.** A ladder step whose actor is later banned drops out of the feed, and so out of the finding's timeline, while the vote that caused it still counts.
+- **A browser with no `EventSource` is told the feed is checked every minute.** Nothing checks it.
+- **A report on the reporter's own work is accepted.** Only the button hides itself. See [Moderation](../architecture/moderation.md).
+- **An investigation's item for a finding that is hidden, withdrawn or gone.** The API sends the item's own title and note with positions removed, and the printable report prints the title. The page shows neither. See [Investigations and scanning](../architecture/investigations.md).
+- **A GeoJSON download of records gives a GB1900 record no `url`.** The download uses the stored address, which those records don't have, where a record's page builds one. See [Records and search](../architecture/records.md).
+- **Lifting a ban clears an offer the keeper made before the ban**, along with any made meanwhile.
+- **`notifications.kind` has no database check**, though `activity.kind` has one. See [Data model](../architecture/data-model.md).
+- **Going over the rate limit on a provider sign-in answers a raw JSON 429**, where every other failure of a sign-in sends the browser back with a message. On the callback it also leaves the flow's cookie in place. See [Accounts and drafts](../architecture/accounts.md).
+
+**Deliverables:**
+
+- A ruling on each item, recorded where it belongs: a new decision record that supersedes the old point, or a fix with a test that fails without it.
+
+**Exit criteria:**
+
+- No decision is Accepted (partial) for a reason listed here.
 
 ## Phase exit criteria
 

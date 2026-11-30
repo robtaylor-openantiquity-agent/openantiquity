@@ -2,11 +2,13 @@
 
 *Reference: the current design as it stands in the code. The why lives in the decision records linked from each section; the not-yet-built work is under [Implementation status](#implementation-status). Present tense means "true today". If a claim here is stale, the code moved and this doc didn't.*
 
-The map is the interface's ground floor: one MapLibre map that is always mounted, a second one laid over it while two layers are compared, and everything the person uses to choose what it shows. Its code is `frontend/src/map/` (the store, the style built from `/meta`, the panes, compare, 3D, the address, tile health and notices, the status bar, credits) and `frontend/src/features/layers/` (the terrain tools, the terrain notice, the view previews). Neighbours hold the rest: the routes and the shell around the map are [Interface](interface.md); the shape of `layers` in `/meta` is [API](api.md); what the tile, height and coverage routes answer is [Terrain](terrain.md); how findings are drawn and picked is [Findings](findings.md#drawing-findings-on-the-map); the records overlay is [Records](records.md); scan a square is [Investigations](investigations.md). Marker shapes and colours are fixed in [`docs/UI.md`, "Markers"](../UI.md#markers).
+The map is the interface's ground floor: one MapLibre map that is always mounted, a second one laid over it while two layers are compared, and everything the person uses to choose what it shows. Its code is `frontend/src/map/` and `frontend/src/features/layers/`. The first holds the store, the style built from `/meta`, the panes, compare, 3D, the address, tile health and notices, the status bar and credits, and also the findings overlay's data and hit-testing, which [Findings](findings.md#drawing-findings-on-the-map) describes. The second holds the terrain tools, the terrain notice and the view previews. Neighbours hold the rest: the routes and the shell around the map are [Interface](interface.md); the shape of `layers` in `/meta` is [API](api.md); what the tile, height and coverage routes answer is [Terrain](terrain.md); how findings are drawn and picked is [Findings](findings.md#drawing-findings-on-the-map); the records overlay is [Records](records.md); scan a square is [Investigations](investigations.md). Marker shapes and colours are fixed in [`docs/UI.md`, "Markers"](../UI.md#markers).
 
 ## The map is always mounted
 
-The shell renders `MapView` (`map/MapView.tsx`) inside its `<main>` on every route, and panels and modes sit over it as routes. The layer panel is a query parameter, `?panel=layers`, so it opens over any route, and `/?panel=none` is the map with no panel. The route list is [Interface](interface.md)'s.
+The shell renders `MapView` (`map/MapView.tsx`) inside its `<main>` on every route, and panels and modes sit over it as routes. The layer panel is a query parameter, `?panel=layers`, so it opens over any route, and `/?panel=none` is the map with no panel. The route list is in [Interface](interface.md).
+
+`main.tsx` imports `map/maplibreWorker.ts` before any map is made, which tells MapLibre 6 where its bundled worker is with `setWorkerUrl`, and `map/tileProtocol.ts`, which registers the patient tile protocol. Without the first, every map fails with "Worker failed to load".
 
 `MapView` is memoised and wrapped in `MapErrorBoundary`. A render or effect that throws inside the map replaces it with "The map has stopped" and a "Start the map again" button, and the shell stays up. Inside, `MapPanes` renders the main `MapPane` and, while a comparison is on, a second `MapPane` and the `SwipeHandle`.
 
@@ -17,7 +19,7 @@ The shell renders `MapView` (`map/MapView.tsx`) inside its `<main>` on every rou
 | The browser gives no WebGL context | "The map can't be drawn here" | "Try again", which makes a new map |
 | The catalogue can't be turned into a style, or MapLibre refuses it | "The map's layers couldn't be set up" | "Reload the page" |
 
-Once a pane's style has loaded, `MapView` publishes the main map in `useMainMapStore` (`map/mainMap.ts`), and withdraws it before the map is removed. Features that listen to the map or draw on it read it with `useMainMap()`, and check `isMapLive(map)` before touching a map they held across renders, since MapLibre throws from a removed map. A feature adds GeoJSON sources and layers of its own with `addSource` and `addLayer`, and takes its listeners away again. The layers built from the catalogue are `MapPane`'s alone.
+Once a pane's style has loaded, `MapView` publishes the main map in `useMainMapStore` (`map/mainMap.ts`), and withdraws it before the map is removed. Features that listen to the map or draw on it read it with `useMainMap()`, and check `isMapLive(map)` before touching a map they held across renders, since MapLibre throws from a removed map. A feature adds GeoJSON sources and layers of its own with `addSource` and `addLayer`, and takes its listeners away again. Those that do are the coverage, the height profile, the scan square, investigation areas, a finding's dashed shape, changing a shape, and marking, which adds a `mark-path` source and layers to the main map once a path has more than 200 points (`SVG_MAX_POINTS` in `features/mark/MarkLayer.tsx`). The layers built from the catalogue are `MapPane`'s alone.
 
 `MapPanes` mounts the hooks that draw on both panes: the records (`useRecordsOnMap`), where there's one-metre LIDAR (`useCoverageOnMap`), the height profile (`useProfileOnMap`), investigation areas (`useAreaOnMap`), the scan square and scan coverage (`useScanOnMap`), and the tile address refresh (`useTileRefresh`). The terrain notice's watcher, `useTerrainLoadingOnMap`, is given the main pane only. Findings are fetched once by `useFindingsOverlay` and handed to both panes.
 
@@ -30,11 +32,11 @@ The map fills the window, so its middle is under the side panel or the sheet. Th
 - `uncoveredBounds` is the part of a north-up view that isn't covered.
 - `framePoints` and `centreForVisible` point the camera so that places sit in the uncovered part.
 
-The shell's floating controls, the map notices, the drafts bar, the raking light control and the primary action sit in its stage over the map. A full sheet, or a window too short to leave them room, makes them inert.
+The shell's floating controls, the map notices, the drafts bar, the raking light control and the primary action sit in its stage over the map. [Interface](interface.md) says when they are covered.
 
 ## The map store and the address
 
-`useMapStore` (`map/store.ts`) holds what the map shows. `initialise(meta, permalink)` runs once `/meta` has arrived, lays the decoded address over the defaults, and throws `MapStateError` if the store is used before it. The fields the address carries are `PermalinkState` (`map/permalink.ts`). The rest are `meta`, `swipe` (0 to 1, starting at 0.5), `failing` and `retries` by trouble key, `cameraRequest`, and `held`.
+`useMapStore` (`map/store.ts`) holds what the map shows. `initialise(meta, permalink)` runs once `/meta` has arrived, lays the decoded address over the defaults, and throws `MapStateError` if the store is used before it. The fields the address carries are `PermalinkState` (`map/permalink.ts`). The rest are `meta`; `swipe`, the divide's place from 0 to 1, starting at 0.5; `failing` and `retries` by trouble key; `cameraRequest`; and `held`.
 
 | Setting | Default | Limits (`LIMITS`) |
 |---|---|---|
@@ -79,15 +81,21 @@ The hash, from `encodePermalink`:
 - `usePointerStore` holds the pointer's place for the status bar. A finger isn't a pointer: touch events clear it, and the mouse events a browser makes up within 1 s of a touch (`GHOST_MOUSE_MS`) are ignored.
 - `useViewAreaStore` holds the main pane's bounds and zoom, written when it comes to rest and on a resize. Every request for what is in view starts from it.
 - `useMapTool` (`map/tool.ts`) names the tool that has taken the map's clicks. While one has, `mapToolActive()` is true and the records and Explore click handlers do nothing.
-- `holdOverlay` and `useHoldOverlayWhile` (`map/heldOverlays.ts`) keep an overlay off the map whatever its switch says, and leave the switch and the address alone. The review panel holds the records overlay during a blind second look ([Decision 0015](decisions/0015-records-are-hidden-during-a-blind-second-look.md)).
+- `holdOverlay` and `useHoldOverlayWhile` (`map/heldOverlays.ts`) keep an overlay off the map whatever its switch says, and leave the switch and the address alone. The review queue holds the records overlay from the moment it opens until the card is answered ([Decision 0015](decisions/0015-records-are-hidden-during-a-blind-second-look.md)).
 - `useHideFindingsWhile` (`map/hiddenFindings.ts`) holds the findings overlay back for a named reason, so nothing about findings is fetched or drawn ([Decision 0008](decisions/0008-second-looks-are-blind.md)).
+
+Three helpers serve features that draw over the map:
+
+- `useMapFrame` (`map/useMapFrame.ts`) is a number that changes at most once an animation frame whenever the map is drawn somewhere new. A component placed over the map with `map.project` reads it, with `lngLatAtClient` and `screenPoint`.
+- `map/ground.ts` measures distances along the ground on a sphere of `EARTH_RADIUS_M` (6,371,008.8 m), the radius the server measures a path with.
+- `compassPoint` (`map/compass.ts`) names the nearest of eight compass points, for "Light from the north-west".
 
 ## The style from the catalogue
 
 Nothing in the frontend builds a tile address. Every one is a `/meta` template, made absolute with the page's origin by `absoluteUrl` and passed through `patientUrl` for this site's own terrain tiles. `buildStyle` (`map/style.ts`) turns the catalogue into a style once for each `/meta` document and origin, and copies it for each pane:
 
 - Each raster view is a source and a layer. Only the pane's own view is visible, and a hidden layer loads no tiles.
-- The elevation is two sources over the same tiles. `dem` declares them as a custom encoding whose heights come out multiplied by `HILLSHADE_DEM_SCALE` (8), for the raking light, so gentle slopes aren't posterised in MapLibre's 8-bit slope texture. `dem-terrain` reads true metres, for 3D.
+- The elevation is two sources over the same tiles. `dem` declares them as a custom encoding whose heights come out multiplied by `HILLSHADE_DEM_SCALE` (8), for the raking light. `dem-terrain` reads true metres, for 3D.
 - Each overlay adds sources and layers by its type, drawn in a fixed order whatever order the catalogue lists them in (`STACKING`): scan coverage, then the street map, then records, then findings. A layer marked `onTop`, such as a place name, goes above them all.
 - The street map's glyphs, from the `openmaptiles` overlay, are the style's glyphs.
 
@@ -100,11 +108,11 @@ Nothing in the frontend builds a tile address. Every one is a `/meta` template, 
 
 `dynamicProperties` lists every layout and paint property that follows the store: which view is visible, the sun, the relief, each overlay layer's visibility and its opacity scaled by the overlay's. `buildStyle` bakes them in and `applyMapState` sets them on a live map, so the two can't disagree. An overlay is drawn while `overlayShown` holds: its switch is on, its trouble key isn't marked failing, and it isn't held. A layer with `onlyWith` also waits for that switch, `showRuledOut` or `showRecordCounts`.
 
-Each pane is made with `attributionControl: false`, since credits come from `/meta`; `crossSourceCollisions: false`, so record counts don't take the room of the street map's names; `hash: false`; and a 150 ms fade. The style's transition is 0, so sliders and the sun dial take effect at once.
+Each pane is made with `attributionControl: false`, `crossSourceCollisions: false`, `hash: false` and a 150 ms fade. Credits are drawn from `/meta` instead, as [Credits](#credits) describes. Each source's symbols, such as record counts and the street map's names, are placed among themselves. The style's transition is 0, so sliders and the sun dial take effect at once.
 
 ### Record counts
 
-Records are on by default and drawn from zoom 12 (`RECORD_FEATURES_FROM_ZOOM`, a copy of `FEATURES_FROM_ZOOM` in the backend's `record_tiles.py`). The overlay's own source asks only for tiles from zoom 12 to 14 and overzooms past 14. A second source, `recordsCountsSourceId`, asks for the same tiles only up to zoom 11, and its counts layer is drawn only while "Counts when zoomed out" is on. That switch starts off and the address carries it as `rc=1`. A tile from zoom 12 that holds too many records carries counts in their place, in the overlay's own source, and those counts are drawn whenever records are. While the map is further out than zoom 12 and the switch is off, the records row says "Records are shown from closer in. Zoom in to see them, or turn on counts." ([Decision 0036](decisions/0036-the-map-puts-findings-first-and-record-counts-are-a-choice.md)). What a count or a record looks like is [Records](records.md)'.
+Records are on by default and drawn from zoom 12 (`RECORD_FEATURES_FROM_ZOOM`, a copy of `FEATURES_FROM_ZOOM` in the backend's `record_tiles.py`). The overlay's own source asks only for tiles from zoom 12 to 14 and overzooms past 14. A second source, `recordsCountsSourceId`, asks for the same tiles only up to zoom 11, and its counts layer is drawn only while "Counts when zoomed out" is on. That switch starts off and the address carries it as `rc=1`. Counts that a busy tile from zoom 12 carries in place of its records come in the overlay's own source, and are drawn whenever records are. While the map is further out than zoom 12 and the switch is off, the records row says "Records are shown from closer in. Zoom in to see them, or turn on counts." ([Decision 0036](decisions/0036-the-map-puts-findings-first-and-record-counts-are-a-choice.md)). What the record tiles hold, how counts are made, and what a count or a record looks like are in [Records](records.md).
 
 ## Views
 
@@ -112,7 +120,7 @@ The views come from `/meta` in five groups, headed in the layer panel as "Terrai
 
 ### Raking light
 
-The raking view is a MapLibre `hillshade` layer on the `dem` source with the `basic` method, the one that models the sun's altitude, over a grey background. `rakingBaseGrey(altitude)` picks that grey so level ground comes out mid-grey whatever the sun's height, between about 14.5° and 48.6°. Below 15° no grey works, which is why the sun stops there. The relief a person sets is turned into the layer's own setting by `hillshadeExaggerationParam`, which undoes `HILLSHADE_DEM_SCALE` and MapLibre's doubling. It is a true vertical exaggeration where the elevation tiles on screen are zoom 15 or deeper; MapLibre steepens shallower tiles by 2^(0.3 × (15 − tile zoom)).
+The raking view is a MapLibre `hillshade` layer on the `dem` source with the `basic` method, the one that models the sun's altitude, over a grey background. `rakingBaseGrey(altitude)` picks that grey so level ground comes out mid-grey whatever the sun's height, between about 14.5° and 48.6°. No grey keeps level ground mid-grey below about 14.5°, and the sun's altitude stops at 15° (`LIMITS.sunAltitude`). The relief a person sets is turned into the layer's own setting by `hillshadeExaggerationParam`, which undoes `HILLSHADE_DEM_SCALE` and MapLibre's doubling. It is a true vertical exaggeration where the elevation tiles on screen are zoom 15 or deeper; MapLibre steepens shallower tiles by 2^(0.3 × (15 − tile zoom)).
 
 `RakingControl` (`map/RakingControl.tsx`) floats on the map while either pane shows the raking view: `SunDial`, a title such as "Light from the north-west", "Sun height" (1° steps) and "Relief" (0.5 steps). The dial turns with the map's bearing, so the sun is drawn on the side of the screen the light comes from. Dragging anywhere on it sets the azimuth, and its arrow keys turn it 5°, or 15° with Shift. On a phone the control starts as the dial alone with a button that shows the sliders.
 
@@ -136,7 +144,7 @@ In the layer panel, the "Left" and "Right" tabs choose which side the view list 
 
 `LayerPanel` (`map/LayerPanel.tsx`) is, from the top:
 
-1. The street map overlay's row, since it is the overlay most often wanted off.
+1. The street map overlay's row.
 2. "Compare two layers", and while comparing the side tabs and "Swap sides".
 3. The views by group, each group in the catalogue's order but with the default view first. The terrain group has a line explaining LIDAR.
 4. 3D, with its exaggeration slider.
@@ -147,7 +155,7 @@ In the layer panel, the "Left" and "Right" tabs choose which side the view list 
 
 Each view is a card that is one label for its radio, with a preview, the title and the description. Its preview (`features/layers/ViewPreview.tsx`) is one tile of the view's own template at the catalogue's opening spot, at zoom 14 clamped to the view's range (`PREVIEW_ZOOM`), shown at twice its size. `fillTileTemplate` (`features/layers/tiles.ts`) fills the placeholders MapLibre does, and a template it can't fill, or a tile that fails, gives a plain preview. The raking view's preview is a hillshade the browser draws from 128 px of the elevation tile there, with the current sun and relief (`features/layers/hillshade.ts`).
 
-An overlay's row is its switch, with a line saying what it shows where its name doesn't, and while it's on an opacity slider in 5% steps and its credit. The findings row adds the ruled-out switch, the scan coverage row adds its status line, and the records row adds the counts switch and the filters and live sources that are [Records](records.md)'.
+An overlay's row is its switch, with a line saying what it shows where its name doesn't, and while it's on an opacity slider in 5% steps and its credit. The findings row adds the ruled-out switch, the scan coverage row adds its status line, and the records row adds the counts switch and the filters and live sources described in [Records](records.md).
 
 The view that is on, and an overlay that is on, show their `attribution` and their `licence` as a link to `licence_url`, unless the attribution already links the licence by name (`LayerCredit`). Only views and the street map overlay carry a licence.
 
@@ -159,7 +167,7 @@ Attribution strings may hold HTML. `parseAttribution` keeps only text and links,
 
 ## Keeping tile addresses current
 
-Terrain and record tile addresses carry a `?v=` token that changes when the rendering or the data does. `useTileRefresh` (`map/tileRefresh.ts`) asks for `/meta` again every 30 minutes (`TILE_CHECK_MS`) and when the window regains focus. `changedTiles` compares each tiled source's addresses with those the panes were built from, and `applyTileChanges` gives a changed source its new ones with `setTiles`, which reloads it without rebuilding the map. A source the fresh catalogue lacks is left alone.
+Terrain and record tile addresses carry a `?v=` token that changes when the rendering or the data does. `useTileRefresh` (`map/tileRefresh.ts`) asks for `/meta` again every 30 minutes (`TILE_CHECK_MS`), and when the window regains focus if the last answer is older than that. `changedTiles` compares each tiled source's addresses with those the panes were built from, and `applyTileChanges` gives a changed source its new ones with `setTiles`, which reloads it without rebuilding the map. A source the fresh catalogue lacks is left alone.
 
 ## When a layer doesn't load
 
@@ -178,7 +186,7 @@ A failing overlay is switched off until someone tries it again. A failing view o
 | A view in either pane | "The \<title\> layer isn't loading." |
 | The elevation, while raking light or 3D uses it | "The height data isn't loading, so raking light and 3D may be blank." |
 
-The overlay row in the layer panel says "This layer isn't loading right now." with its own "Try again". Trouble with a view or the elevation that leaves the screen is cleared, and tried again when what is on screen changed. "Try again" calls `retrySource(key)`, which bumps the key's count. The pane then calls `reloadSource` (`map/reloadSource.ts`) for each of its sources: raster and elevation sources with `refreshTiles`; vector sources by dropping their tiles through two members MapLibre doesn't document, `style.tileManagers[id].clearTiles` and `map._update`, falling back to the public calls if those have gone; and a TileJSON source by setting its URL again.
+The overlay row in the layer panel says "This layer isn't loading right now." with its own "Try again". A failing view or elevation that goes off screen loses its mark. When it went because the views, the overlays or 3D changed, it is also asked for again, so it starts afresh when it comes back. An overlay keeps its mark until someone tries it again. "Try again" calls `retrySource(key)`, which bumps the key's count. The pane then calls `reloadSource` (`map/reloadSource.ts`) for each of its sources: raster and elevation sources with `refreshTiles`; vector sources by dropping their tiles through two members MapLibre doesn't document, `style.tileManagers[id].clearTiles` and `map._update`, falling back to the public calls if those have gone; and a TileJSON source by setting its URL again.
 
 The findings overlay and the scan coverage overlay fetch their own data. A failure of either marks the overlay failing in the same way, with the same notice and "Try again".
 
@@ -188,7 +196,7 @@ Tiles cancelled because the page is being left aren't counted, and MapLibre's er
 
 The server draws a few terrain tiles at a time and refuses the rest at once with a wait ([Decision 0016](decisions/0016-terrain-requests-never-wait-for-elevation-and-tiles-draw-on-threads-of-their-own.md)). MapLibre takes such a refusal as a failed tile and never asks again, so this site's own terrain tiles, under `/tiles/lidar/` and `/tiles/dem/`, are fetched through a protocol of their own, `patient+https` (`map/patientTiles.ts`), registered where the app starts (`map/tileProtocol.ts`). `loadPatiently` reads the refusal's code from its error envelope:
 
-- A 429 or 503 with a `Retry-After` is asked for again after that wait, at least 1 s, each wait half as long again as the one before, plus up to 400 ms at random. A tile is tried at most 8 times (`MAX_TRIES`) and waited for at most 30 s in all (`MAX_WAIT_MS`). A named wait past what is left gives the tile up at once. Nothing is asked for while the page is hidden.
+- A 429 or 503 with a `Retry-After` is asked for again after that wait, at least 1 s, and each later wait is longer by half the server's wait again, so 1, 1.5, 2 and so on times it, plus up to 400 ms at random. A tile is tried at most 8 times (`MAX_TRIES`) and waited for at most 30 s in all (`MAX_WAIT_MS`). A named wait past what is left gives the tile up at once. Nothing is asked for while the page is hidden.
 - `elevation_credentials_missing` and `elevation_supply_refused` say the elevation supply isn't set up (`isSupplyNotSetUp`). Such a tile is answered as an empty tile: it is drawn blank, raises no error and isn't asked for again, and no parent tile stands in for it.
 - Anything else fails the tile as MapLibre would have.
 
@@ -260,7 +268,7 @@ On a phone the bar keeps the grid reference, its copy button and the credits, an
 
 ## Scan coverage
 
-The scan coverage overlay (`coverage` in `/meta`) shades the one-kilometre squares people have looked over in "Scan a square". `useScanOnMap` (`features/scan/useScanOnMap.ts`) asks `GET /squares/coverage` for the main map's view, pushed out to a 0.02 degree grid, while the overlay is on and the box is at most 2,500 km² (`MAX_COVERAGE_KM2`, a copy of the backend's). A wider view asks nothing, clears the layer, and says "Zoom in to see scan coverage." in the layer panel and in the scan panel, which offers the overlay's switch too (`ScanCoverageStatus`). The squares are filled in `--accent` from 10% for one scan to 25% for ten, with a thin outline, and from zoom 12 carry their count where the map has glyphs. A failed request turns the overlay off with the layer panel's notice and "Try again". A result saved, at once or from a draft, asks for coverage again. Scanning itself is [Investigations](investigations.md)'.
+The scan coverage overlay (`coverage` in `/meta`) shades the squares people have scanned. What counts as scanned and what `GET /squares/coverage` answers are in [Investigations](investigations.md). `useScanOnMap` (`features/scan/useScanOnMap.ts`) asks `GET /squares/coverage` for the main map's view, pushed out to a 0.02 degree grid, while the overlay is on and the box is at most 2,500 km² (`MAX_COVERAGE_KM2`, a copy of the backend's). A wider view asks nothing, clears the layer, and says "Zoom in to see scan coverage." in the layer panel and in the scan panel, which offers the overlay's switch too (`ScanCoverageStatus`). The squares are drawn under the street map (`STACKING`), filled in `--accent` from 10% for one scan to 25% for ten, with a thin outline, and from zoom 12 carry their count where the map has glyphs (`coverageLayers` in `map/overlayLayers.ts`). A failed request turns the overlay off with the layer panel's notice and "Try again". A result saved, at once or from a draft, asks for coverage again.
 
 ## Markers on the map
 
@@ -268,7 +276,15 @@ What a finding's marker and a record's square look like is fixed in [`docs/UI.md
 
 ## Tests
 
-Unit and component tests sit beside the code in `frontend/src/map/` and `frontend/src/features/layers/`. The browser tests are `frontend/e2e/layers.spec.ts` (the panel, compare, the profile, 3D, coverage), `markers.spec.ts` (markers, switches, panes kept in step), `height.spec.ts` (the readout's height), `refusals.spec.ts` (refused terrain tiles and profiles) and `resilience.spec.ts` (failing layers, retries, a refused style). How they run is [Testing](testing.md)'s.
+Unit and component tests sit beside the code in `frontend/src/map/` and `frontend/src/features/layers/`. The browser tests are in `frontend/e2e/`. How they run is in [Testing](testing.md).
+
+| Spec | Covers |
+|---|---|
+| `layers.spec.ts` | The panel, compare, the profile, 3D, coverage |
+| `markers.spec.ts` | Markers, switches, panes kept in step |
+| `height.spec.ts` | The readout's height |
+| `refusals.spec.ts` | Refused terrain tiles and profiles |
+| `resilience.spec.ts` | Failing layers, retries, a refused style |
 
 ## Constraints
 
@@ -310,7 +326,7 @@ Unit and component tests sit beside the code in `frontend/src/map/` and `fronten
 | A map with nothing drawn | With every terrain tile in view refused and the street overlay off, the map is the dark background apart from the notice and any findings or records | [Interface leftovers](../plans/interface-leftovers.md) |
 | Refusals in the comparison pane | The terrain notice watches the main pane only; a refused tile on the right gets the view's toast and no reason | [Interface leftovers](../plans/interface-leftovers.md) |
 | Why a height is approximate | The reason is a title and visually hidden text; a sighted person using a keyboard or a tablet doesn't meet it, and a phone shows no height | [Interface leftovers](../plans/interface-leftovers.md) |
-| Terrain on a backend without the supply's login | Most tiles are refused as `elevation_credentials_missing`, drawn blank with "No terrain here yet" | [Interface leftovers](../plans/interface-leftovers.md) |
+| Terrain on a backend without the supply's login | A tile the mirror lacks is refused as `elevation_preparing` on the first request each minute and as `elevation_credentials_missing` after it ([Terrain](terrain.md)). The second is drawn blank with "No terrain here yet" | [Interface leftovers](../plans/interface-leftovers.md) |
 | Words and limits from the server | The interface words each `elevation_status` and refusal code itself, and holds copies of the profile's caps and of record zoom 12 | [Interface leftovers](../plans/interface-leftovers.md) |
 
 ## Decisions behind this

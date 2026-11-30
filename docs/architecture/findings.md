@@ -2,7 +2,7 @@
 
 *Reference: the current design as it stands in the code. The why lives in the decision records linked from each section; the not-yet-built work is under [Implementation status](#implementation-status). Present tense means "true today". If a claim here is stale, the code moved and this doc didn't.*
 
-A finding is something a member has marked on the map as a possible earthwork: a place, a feature class, a period, a level of protection and a step on the confidence ladder. This doc covers what a finding is made of, how one is made, edited, withdrawn and listed, where it is and what shape it has, marking one in the interface, the findings data the interface's features share, and Explore. The backend's code is `api/findings.py`, `api/markings.py`, `services/findings.py` and `schemas/findings.py`, with the shape services named under [Shapes](#shapes). The interface's is `src/features/mark/`, `src/features/findings/` and `src/features/explore/`. The neighbours hold the rest. The ladder, second looks and the review queue are in [Confidence](confidence.md). What each reader is sent about where a finding is, beyond its shape, is in [Location sensitivity](sensitivity.md). Evidence, comments, the timeline and downloads are in [Evidence and discussion](evidence-and-discussion.md), and the map itself is in [The map](map.md). A finding is `open` or `protected` ([Decision 0032](decisions/0032-findings-are-open-or-protected-and-the-restricted-level-is-dropped.md)).
+A finding is something a member has marked on the map as a possible earthwork: a place, a feature class, a period, a level of protection and a step on the confidence ladder. The backend's code is `api/findings.py`, `api/markings.py`, `services/findings.py` and `schemas/findings.py`, with the shape services named under [Shapes](#shapes). The neighbours hold the rest. The ladder, second looks and the review queue are in [Confidence](confidence.md). What each reader is sent about where a finding is, beyond its shape, is in [Location sensitivity](sensitivity.md). Evidence, comments, the timeline and downloads are in [Evidence and discussion](evidence-and-discussion.md), and the map itself is in [The map](map.md). Marking a finding in the interface, the findings data the interface's features share and Explore are in [Marking and Explore](marking-and-explore.md).
 
 ## What a finding is made of
 
@@ -19,6 +19,7 @@ A finding is one `findings` row (`models/findings.py`). [Data model](data-model.
 | `feature_class` | The finder's class, one of `vocab.FeatureClass`. A stored class this version has no name for is read as `unknown` ([Decision 0035](decisions/0035-a-version-reads-a-stored-class-it-has-no-name-for-as-not-sure.md)) |
 | `period` | One of `vocab.Period`, `unknown` unless the finder says otherwise |
 | `location` | The anchor, the one point everything that places a finding by a point uses. See [The anchor](#the-anchor) |
+| `location_derived` | True when the server chose the anchor from the shape, false once someone places a point. See [The anchor](#the-anchor) |
 | `location_public`, `grid_ref`, `nation` | Kept in step with the anchor. `location_public` is the anchor for an open finding and the centre of its 1 km square otherwise. `grid_ref` is the anchor's 10 m reference, null off both grids. Listeners on the model write the first two on every save |
 | `sensitivity` | `open` or `protected`. A new finding starts at the higher of its class's level and the level asked for, and below the class's level only for a moderator (`sensitivity.starting_sensitivity`). A change to a more sensitive class raises it and never lowers it. The rest is in [Location sensitivity](sensitivity.md) |
 | `view_state` | What the finder was looking at: `layer`, `zoom`, `bearing`, `pitch`, `sun_azimuth`, `sun_altitude` and `exaggeration`, each bounded, and no other key (`schemas.findings.ViewState`). The finding's page opens on it. A reader who doesn't see the finding exactly gets it without `zoom` (`sensitivity.visible_view_state`) |
@@ -50,7 +51,7 @@ Every write takes a contributor: signed in, not banned, and through the welcome 
 
 ### Creating a finding
 
-`POST /findings` takes `feature_class`, and a `location`, a `path`, or both. A `location` is a GeoJSON point. Without either it is 400 `location_required`. It also takes `title`, `description`, `period`, `view_state`, `sensitivity` and `client_ref`. `outline`, a `LineString` or a one-ring `Polygon` read as an all-corner path, is still taken in place of a path.
+`POST /findings` takes `feature_class`, and a `location`, a `path`, or both. A `location` is a GeoJSON point. Without either it is 400 `location_required`. It also takes `title`, `description`, `period`, `view_state`, `sensitivity` and `client_ref`. It also takes `outline`, a `LineString` or a one-ring `Polygon`, in place of `path`, and reads it as an all-corner path.
 
 `findings.create_finding` then:
 
@@ -68,7 +69,7 @@ A `client_ref` is 1 to 64 printable ASCII characters without spaces. `findings.c
 
 - **A new point.** `location: null` is 400 `location_required`. A point is held to the British Isles. When the shape isn't changed in the same request, the finding's shape must come within 1,000 m of the point, or, for a finding with no shape, the point must stay within 250 m of the ground second looks were given on (`looked_at.check`). A point sent always clears `location_derived`.
 - **A new shape** goes to `apply_shape_change`. See [Changing a shape](#changing-a-shape).
-- **A new class** is reassessed, since the finder's class counts, and can raise the level.
+- **A new class** reassesses the finding and can raise the level ([Confidence](confidence.md)).
 - **Text.** A raised level checks the title and description kept as well as those sent. `description: null` clears the note. A title can be replaced and never cleared.
 - **The suggested title.** A title that is still the one the server suggested follows the finding when the anchor moves or the class changes and no title is sent, so it never names a square the finding has left. A title someone wrote stays.
 
@@ -76,7 +77,7 @@ Editing doesn't look at the finding's state, so the keeper can still edit and re
 
 ### Withdrawing a finding
 
-`POST /findings/{public_id}/withdraw` is the finder's alone: anyone else, the keeper included, is 403 `not_finder`, and a finding already withdrawn is 409 `finding_withdrawn` (`findings.check_may_withdraw`). The finding is reassessed with the state `withdrawn`, which records `state_changed`. No route undoes it. A withdrawn finding keeps its page and leaves every list unless the list asks for that state. It takes no more answers, evidence or suggestions. In the interface, "Withdraw" on the finding's page asks first (`features/finding/Tools.tsx`).
+`POST /findings/{public_id}/withdraw` is the finder's alone: anyone else, the keeper included, is 403 `not_finder`, and a finding already withdrawn is 409 `finding_withdrawn` (`findings.check_may_withdraw`). The finding is reassessed with the state `withdrawn`, which records `state_changed`. No route undoes it. A withdrawn finding keeps its page. `GET /findings`, the export and a person's findings leave it out unless `state=withdrawn` is asked for, and an investigation keeps it as an item marked withdrawn ([Investigations](investigations.md)). Answers, evidence, votes, verification, mentions, suggestions, new investigation items and taking the keeping on are each refused with 409 `finding_withdrawn` (`findings.check_open`). Comments are still taken. In the interface, "Withdraw" on the finding's page asks first (`features/finding/Tools.tsx`).
 
 ## Listing findings
 
@@ -216,7 +217,7 @@ A change of shape leaves the tier, every answer and its weight as they were (Dec
 
 ### What each reader is sent
 
-One function decides each reader's view of a shape, `sensitivity.visible_shape`, with `sees_exact` as the rule ([Decision 0005](decisions/0005-sensitive-findings-are-generalised-by-viewer.md), Decision 0032). An open finding is exact for everyone. A protected one is exact for every signed-in member, and a 1 km square for a signed-out visitor.
+One function decides each reader's view of a shape, `sensitivity.visible_shape`, with `sees_exact` as the rule ([Decision 0005](decisions/0005-sensitive-findings-are-generalised-by-viewer.md), [Decision 0032](decisions/0032-findings-are-open-or-protected-and-the-restricted-level-is-dropped.md)). An open finding is exact for everyone. A protected one is exact for every signed-in member, and a 1 km square for a signed-out visitor.
 
 | Where | A reader who sees the finding exactly | A signed-out reader of a protected finding |
 |-------|----------------------------------------|---------------------------------------------|
@@ -317,82 +318,10 @@ The overlay asks for the findings in view at every zoom, sends the map's zoom wi
 6. Explore's list is the keyboard route to every finding in view, and focusing or hovering an entry highlights its shape.
 7. While the marking panel is open, taps belong to the drawing tool and other findings don't take them.
 
-## Marking a finding in the interface
-
-"Mark a finding" is the primary action at the foot of the map (`MarkButton.tsx`). It opens `/mark` with the drawing tool started and nothing placed, so the map takes taps at once. The marking panel has four addresses, all in `src/features/mark/`:
-
-| Address | Panel | What it holds |
-|---|---|---|
-| `/mark` | `MarkPanel.tsx` | A new marking |
-| `/mark/:draftId` | `MarkPanel.tsx` | A draft kept in this browser, which a sign-in comes back to |
-| `/mark/finding/:publicId` | `ChangeShapePanel.tsx` | A change to a saved shape. See [Changing a shape](#changing-a-shape) |
-| `/mark/suggest/:publicId` | `SuggestPanel.tsx` | A suggested change. See [Keeping and suggestions in the interface](#keeping-and-suggestions-in-the-interface) |
-
-The gestures, the bars, the handles, the midpoint dots, the "How to draw" card and what happens on leaving are set out in [UI.md, "The drawing tool"](../UI.md#the-drawing-tool) ([Decision 0031](decisions/0031-a-point-s-kind-is-switched-by-a-control-or-a-long-press-on-its-handle-and-overlapping-findings-are-picked-by-their-edges.md), [Decision 0034](decisions/0034-the-drawing-guidance-is-a-list-on-the-map-and-a-line-is-bent-by-dots-on-it-not-by-curve-handles.md)). This section covers the code behind them and how a marking is sent.
-
-### The mark store
-
-`markStore.ts` holds the one drawing in hand, shared by the panel and the map layer: its path and undo history, the active end, the kind of the next point, the selected point, whether taps add points, and the form's class, period, title and note. `draftId` names a draft being edited and `editing` names a saved shape or a suggestion taken up (`editingKey.ts`). Undo goes back through 100 states (`HISTORY_LIMIT` in `path.ts`). Nothing in the store is kept in the browser's storage. It forgets a saved shape or a kept draft when the person changes, and keeps a marking never kept.
-
-`unsavedInHand` names what would be lost: a new marking, a change to a saved shape, a suggestion that isn't sent, or a draft whose line has changed since it was kept. Every way into the tool asks before it replaces that ([Decision 0042](decisions/0042-nothing-drawn-and-not-sent-is-replaced-or-thrown-away-without-asking.md)). At `/mark` the panel carries on with a new marking in hand when any of it is in view. When the marking is elsewhere, `setAside` is set, the panel offers "Go to it" and "Discard it and start here", and a tap adds nothing until one is chosen. A discarded marking comes back from the toast's "Undo" while nothing new has been placed. `src/features/mark/InHand.test.tsx` sets each kind of drawing against each way into the tool.
-
-`MarkLayer.tsx` draws everything marking puts on the map: the path, its handles (`PathHandles.tsx`) and its midpoint dots (`MidpointDots.tsx`) while the tool is open, an unfinished marking or suggestion dashed while it isn't, each draft as a dashed hollow ring with a "not saved" sign, and findings on their way to the server. It turns off double-click zoom and box zoom while the tool is open, and `ExploreLayer.tsx` stops taking clicks. A path of up to 200 points (`SVG_MAX_POINTS`) is drawn in SVG over the map. A longer one is drawn by the map from the `mark-path` GeoJSON source and its three layers.
-
-### The form
-
-`MarkForm.tsx` shows the drawing bars, then, once a point is placed:
-
-- **Where**, the 8-figure grid reference of a spot.
-- **What does it look like?**, the classes from `/meta` with their pictograms, and the chosen class's hint. A class whose level in `/meta` is above the lowest gets a sentence saying it starts at that level and who will see its exact place, in `/meta`'s words (`sensitivityNotice` in `notices.ts`).
-- **A line invited.** A spot whose class is in `LINEAR_CLASSES` (`linear`, `trackway`, `road`) is told the feature runs along the ground, with "Draw it as a line", which carries on from the point. `/meta` doesn't say which classes these are, so the list is the interface's own.
-- **Period**, from `/meta`, "not known" (`unknown`) to start with.
-- **Title**, up to 120 characters. Its placeholder is the interface's guess at the name the server will give (`suggestTitle` in `describe.ts`), such as "Enclosure in SU 10 69". For a line or shape the guess uses `anchorOf` in `path.ts`, the point half way along or a point inside, and can name another square than the server's anchor does. Until the server has named it, a marking without a title is called by its class (`unsavedName`).
-- **Note**, up to 5,000 characters.
-- **The finds notice**, which says the map is for earthworks and gives the reporting route of the nation under the first point from `/meta`'s `notices.find_reporting`, with a link to the scheme where it has one.
-
-On a phone the sheet rests at its peek stop while points are added, and opens half-way once drawing stops, with the map moved if need be so the marking stays in sight above it (`useMarkInView`).
-
-### Sending
-
-`composeFinding` in `compose.ts` checks the form before anything is sent: a point placed, every point inside a 1 km square of either grid, a class chosen, and the path within the limits `/meta` serves (`pathProblem`). Each refusal is said beside the part it is about. The body (`createBody` in `findingDrafts.ts`) carries one point as `location`, and two or more as a `path` with no `location`, so the server places the anchor. It carries `feature_class`, `period`, `view_state` from the map store (`viewStateFrom` in `describe.ts`), a `description` when there is a note, and a `title` only when one was typed. A draft kept by an older build holds that build's suggestion as its title, so a title equal to `suggestTitle` for the same marking isn't sent either.
-
-`useSaveMark.ts` sends it one of two ways.
-
-- **Signed in and through the welcome step**, with no draft open: the marking joins the map and the top of Explore at once (`pending.ts`), and `POST /findings` goes. On success the finding's page opens from the answer, every findings query is asked again, and the pending mark goes once they answer. On a refusal the pending mark goes, the form keeps everything typed, and a toast says why. A shape's or a place's refusal is said beside the drawing or the point too, and a title or note refused for giving a position is said beside that field (`saveProblem`). The toast offers "Try again" only after a failure of the network or the server.
-- **Otherwise, and whenever a draft is open**, the finding is kept as a draft of kind `finding` (`findingDrafts`), the address becomes `/mark/:draftId`, and the sign-in sheet opens. Once the person is ready, the drafts machinery sends it ([Accounts](accounts.md)). A draft taken over at sign-in waits until its maker presses Save. When a draft open in the panel is saved, the panel opens the finding it became (`useSavedDrafts`).
-
-Every save carries a `client_ref`: the draft's id, or for a save made at once one reference per marking, renewed after a success, which "Try again" sends again. So a save the server made but whose answer was lost isn't made twice.
-
-A mode that opens marking over itself, such as a scan, sets `useMarkReturn` (`markReturn.ts`). Saving, keeping a draft or closing the panel then goes back to that mode, and the toast offers "Open it" for the finding.
-
-## The findings data the interface shares
-
-`src/features/findings/` holds what the map, Explore, the finding's page and marking share.
-
-- **Requests** (`api.ts`): `fetchFindingsInBox` for the map's GeoJSON with the shape zoom (`shapeZoom`, a whole number from 9 to 22), `fetchFindingsPage` for a page of 30 (`FINDINGS_PAGE_SIZE`), and `createFinding`.
-- **The box** (`snapBbox`). The view's longitudes are wrapped onto the globe, the box is widened by 500 m on each side so a square whose centre is just out of view still comes, and it is snapped outwards to a step of a thousandth of a degree from zoom 12 in, doubling for each zoom further out. Small drags then ask for a box already in the cache.
-- **Query keys** (`keys.ts`). `findingKeys` puts every key under `["findings"]`: the map's boxes, Explore's pages and each finding's page, whose own keys sit under its detail key (`features/finding/keys.ts`). Invalidating `findingKeys.all` asks again for all of them. When the person changes, the session resets every query whose answer depends on who asks, these among them.
-- **Types** (`types.ts`), taken from the generated `api/schema.ts`. The map's GeoJSON is checked at run time (`parseFindingCollection`): a feature that can't be drawn is dropped, `obscured` counts only when it is `true`, and an obscured feature's shape is never kept.
-- **Filters** (`filters.ts`). `useFindingFilters` holds the person's choice of steps, states and classes for the map and Explore alike. `effectiveFilters` leaves ruled-out findings out of what is asked for while the map hides them, and `withdrawn` is never offered. The map asks with ruled-out findings included and hides their layer itself (`useEffectiveFilters({forMap: true})`), so its switch acts at once.
-- **The map's findings** (`useFindingsInBox.ts`): asked for once the box has held still for 300 ms (`FINDINGS_DEBOUNCE_MS`), used for 30 s, retried once after a failure that may pass, and never asked again of a server without the route.
-- **The finding last chosen** (`selection.ts`): `useSelectedFinding` holds its id and the position the viewer may see, and its square when that is obscured, so the map can mark it while its page is open. It is cleared when the person changes. `findingPath` gives `/f/:id`.
-- **Squares** (`square.ts`): `squareWords` writes "SU1069" as "SU 10 69".
-
-## Explore
-
-Explore is the panel at `/` (`src/features/explore/ExplorePanel.tsx`). It lists the findings in view, newest first, 30 at a time with "Show more", at every zoom ([Decision 0036](decisions/0036-the-map-puts-findings-first-and-record-counts-are-a-choice.md)). `useFindingsList` asks `GET /findings?bbox=` for the same snapped box as the map's markers, after the same 300 ms, with the same filters, so the list and the map agree. The subtitle counts what is listed, "N or more findings in view" while more pages wait.
-
-- **Rows.** Each row (`FindingLink`) shows the class's pictogram, the title, the step and the class. A finding the viewer doesn't see exactly adds "Somewhere in square" and its square. Focusing or hovering a row highlights the finding on the map. Choosing one marks it, as a ring or as its square, and opens `/f/:id`. Other lists of findings use the same row.
-- **Your marks.** Findings being saved and the viewer's own finding drafts head the list, so the list shows what the map shows.
-- **Filters.** "Filters" opens chips for Step, State and "What it looks like", and "Clear filters" clears them.
-- **When there is nothing.** The list says when the filters ask only for ruled-out findings while they are hidden, with "Show them", when nothing matches the filters, when nothing is in view, with "Mark a finding", and when the server has no findings route. When the list fails it offers "Try again", which also asks the map's findings layer again, and the layer's own "Try again" asks the list again.
-
-`ExploreLayer.tsx` makes the map act as the list does. A click opens what `map/findingHits.ts` picks, or the chooser (see [Picking one of overlapping findings](#picking-one-of-overlapping-findings)). A click on an obscured square holding one finding opens it, and one holding several brings Explore there at zoom 14 or closer. The chooser's "Show all in Explore" does the same at zoom 15. A record under the pointer wins over an obscured square. While a finding's page is open, the finding is marked on the map with a ring, or its square drawn bright.
-
 ## Constraints
 
 - A finding always has one point. A title is 1 to 120 characters and a note at most 5,000. A `client_ref` is 1 to 64 printable ASCII characters.
-- A page of `GET /findings` holds at most 200 findings and a GeoJSON answer at most 1,000. The map asks for 500 and draws only what comes.
+- A page of `GET /findings` holds at most 200 findings and a GeoJSON answer at most 1,000. The map sends no `limit`, so it gets the default 500, and doesn't ask for a next page: in a box with more, the rest aren't drawn.
 - Withdrawing can't be undone.
 - A finding has one part. A path of several parts, or an area with holes, can't be drawn, and an old outline of either kind can only be replaced.
 - Smooth points take their curve from their neighbours. There are no handles to drag.
@@ -419,17 +348,15 @@ Explore is the panel at `/` (`src/features/explore/ExplorePanel.tsx`). It lists 
 | The admins' list of markings without a keeper, and a removal | `frontend/src/features/moderation/OrphanedMarkings.tsx`, `RemoveMarkingPanel.tsx` |
 | Findings: the row, creating, editing, withdrawing and listing | `backend/src/fieldclub/api/findings.py`, `services/findings.py`, `schemas/findings.py`, `models/findings.py` |
 | Suggestion and keeping routes | `backend/src/fieldclub/api/markings.py` |
-| Marking a finding: the store, the form and sending | `frontend/src/features/mark/MarkPanel.tsx`, `MarkForm.tsx`, `markStore.ts`, `compose.ts`, `useSaveMark.ts`, `findingDrafts.ts` |
-| The findings data the features share | `frontend/src/features/findings/` |
-| Explore | `frontend/src/features/explore/ExplorePanel.tsx`, `useFindingsList.ts`, `ExploreLayer.tsx` |
 | Drawing and picking on the map | `frontend/src/map/findingsData.ts`, `overlayLayers.ts`, `findingHits.ts`, `frontend/src/features/explore/` |
 
 **Deferred:**
 
 | Part | Gap | Tracking |
 |---|---|---|
-| Classes that invite a line | `/meta` doesn't say which classes run along the ground, so the interface keeps its own list (`LINEAR_CLASSES` in `MarkForm.tsx`) | [Interface leftovers](../plans/interface-leftovers.md) |
 | Followers told of an accepted suggestion | Decision 0039 says an accepted change tells the finding's followers. Only one that extends the line does, as `shape_extended` | [Interface leftovers](../plans/interface-leftovers.md) |
+| The withdraw dialog's words | The dialog and its toast say a withdrawn finding stays on the map (`features/finding/Tools.tsx`). It leaves the map and every list and keeps only its page | [Interface leftovers](../plans/interface-leftovers.md) |
+| Route docstrings | `PATCH /findings/{public_id}` says "The finder corrects their finding", though the keeper edits, and `POST /findings/{public_id}/withdraw` says the finding "stays visible" (`api/findings.py`). Both reach the OpenAPI document | [Interface leftovers](../plans/interface-leftovers.md) |
 | Undoing a saved change | `path_before` is kept but nothing offers it | Not planned. [Plan: lines and shapes, phase 2](../plans/lines-phase-2.md) leaves it out |
 
 ## Decisions behind this
@@ -440,7 +367,6 @@ Explore is the panel at `/` (`src/features/explore/ExplorePanel.tsx`). It lists 
 - [Decision 0030 — The privacy guard measures to a protected finding's whole shape, and open shapes near one aren't generalised](decisions/0030-the-privacy-guard-measures-to-a-protected-finding-s-whole-shape-and-open-shapes-near-one-aren-t-generalised.md)
 - [Decision 0031 — A point's kind is switched by a control or a long press on its handle, and overlapping findings are picked by their edges](decisions/0031-a-point-s-kind-is-switched-by-a-control-or-a-long-press-on-its-handle-and-overlapping-findings-are-picked-by-their-edges.md)
 - [Decision 0032 — Findings are open or protected, and the restricted level is dropped](decisions/0032-findings-are-open-or-protected-and-the-restricted-level-is-dropped.md)
-- [Decision 0034 — The drawing guidance is a list on the map, and a line is bent by dots on it, not by curve handles](decisions/0034-the-drawing-guidance-is-a-list-on-the-map-and-a-line-is-bent-by-dots-on-it-not-by-curve-handles.md)
 - [Decision 0035 — A version reads a stored class it has no name for as not sure](decisions/0035-a-version-reads-a-stored-class-it-has-no-name-for-as-not-sure.md)
 - [Decision 0036 — The map puts findings first, and record counts are a choice](decisions/0036-the-map-puts-findings-first-and-record-counts-are-a-choice.md)
 - [Decision 0038 — Found by is the credit, kept by is who may change a marking, and keeping passes by offer and acceptance](decisions/0038-found-by-is-the-credit-kept-by-is-who-may-change-a-marking-and-keeping-passes-by-offer-and-acceptance.md)

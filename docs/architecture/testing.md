@@ -34,7 +34,7 @@ The backend's tests run with pytest from `backend/`, against a real PostGIS, nev
 
 `backend/pyproject.toml` sets `addopts = "-ra --strict-markers --strict-config --import-mode=importlib -m 'not live'"`, `xfail_strict = true` and `filterwarnings = ["error"]`, so a warning fails the test. A warning from a dependency that the project can't fix gets a narrow `ignore` line there, with its reason. `pythonpath = ["."]` lets a test import a helper as `tests.<folder>.<module>`. Test folders have no `__init__.py`.
 
-`tests/conftest.py` fixes the settings in the environment before anything imports `fieldclub`, because `fieldclub.db` builds its engine at import time. It sets `FIELDCLUB_ENV_FILE` empty, so a developer's `.env` is ignored, `FIELDCLUB_ENV=test`, the session's own `FIELDCLUB_DATABASE_URL`, a `FIELDCLUB_VAR_DIR` of its own in the system's temporary directory, local storage, rate limits off, `FIELDCLUB_AUTO_CREATE_SCHEMA=false` and `FIELDCLUB_DEV_LOGIN=true`. It removes the variables that would point the app at a real store or a real host: `FIELDCLUB_S3_BUCKET`, `DATABASE_URL`, the `AWS_*` endpoint variables, and those Cloud Run and Fly set. The `env` fixture changes a setting for one test and puts it back after.
+`tests/conftest.py` fixes the settings in the environment before anything imports `fieldclub`, because `fieldclub.db` builds its engine at import time. It sets `FIELDCLUB_ENV_FILE` empty, so a developer's `.env` is ignored, `FIELDCLUB_ENV=test`, the session's own `FIELDCLUB_DATABASE_URL`, a `FIELDCLUB_VAR_DIR` of its own in the system's temporary directory, local storage, rate limits off, `FIELDCLUB_AUTO_CREATE_SCHEMA=false` and `FIELDCLUB_DEV_LOGIN=true`. It removes the variables that would point the app at a real store or a real host: `FIELDCLUB_S3_BUCKET`, `DATABASE_URL`, the `AWS_*` endpoint variables, and those Cloud Run and Fly set. It also fixes a secret key, no trusted proxy and a frontend folder that doesn't exist, and removes the developer's `FIELDCLUB_COOKIE_SECURE`, `FIELDCLUB_USER_AGENT`, `FIELDCLUB_CONTACT`, `FIELDCLUB_CLIENT_IP_HEADER`, `FIELDCLUB_INGEST_MAX_SHRINK` and `PORT`. The `env` fixture changes a setting for one test and puts it back after.
 
 ### The session's database
 
@@ -42,11 +42,11 @@ The session-scoped `database` fixture creates the session's database, retrying u
 
 `pytest_sessionstart` makes SIGTERM end the session as Ctrl-C does, so the fixtures are torn down and the database dropped. A session ended by SIGTERM exits with status 143. A session killed outright leaves its database and its runtime directory behind, and the next session removes them (`_reap_stale_databases`, `_reap_stale_var_dirs`). A database is removed only when the process named in it has gone and nothing is connected to it, and only on a server on the same machine, because a process id means nothing elsewhere.
 
-The `db` fixture truncates every table, restarting identity columns, before each test that uses it. A test that doesn't ask for the database doesn't pay for the truncate. Several sessions can run at once without seeing each other, so a test must not assert anything about the server as a whole: a query on `pg_locks` or `pg_stat_activity` is filtered to `current_database()`.
+The `db` fixture truncates every table, restarting identity columns, before each test that uses it. A test that doesn't ask for the database doesn't pay for the truncate. Several sessions can run at once without seeing each other, so a test must not assert anything about the server as a whole. A query on `pg_locks` or `pg_stat_activity` sees every database, so filter it to `current_database()`.
 
 ### Fixtures and helpers
 
-`tests/conftest.py` gives `database`, `db`, `app`, `client`, `client_for`, `client_as`, `make_user`, `newcomer`, `make_finding`, `env` and `limits_on`. A client sends `X-OpenAntiquity-Client: web`, as the web app does, at `https://testserver`, so the `Secure` session cookie comes back. `make_user` makes an account that has finished the welcome step as an adult. `tests/helpers.py` holds the fixture types, `BASE_URL`, `WEB`, `AVEBURY`, `error_code`, `count`, `run_fresh` and the row builders `add_source`, `add_record` and `admin_area`. The README describes each.
+`tests/conftest.py` gives `database`, `db`, `app`, `client`, `client_for`, `client_as`, `make_user`, `newcomer`, `make_finding`, `env` and `limits_on`. A client sends `X-OpenAntiquity-Client: web`, as the web app does, at `https://testserver`, so the `Secure` session cookie comes back. `make_user` makes an account that has finished the welcome step as an adult. `tests/helpers.py` holds the fixture types `MakeUser`, `MakeFinding`, `ClientAs` and `ClientFor`, the constants `BASE_URL`, `WEB` and `AVEBURY`, the small helpers `error_code`, `envelope`, `count`, `nested`, `lon_lat`, `settings` and `run_fresh`, and the row builders `add_source`, `add_record` and `admin_area`. The README describes each.
 
 Outbound HTTP is mocked with `respx`, which intercepts the shared client from `fieldclub.http`. `tests/fake_s3.py` has `FakeS3`, an in-memory S3 store that refuses conditional writes as Tigris does: 412 for `IfNoneMatch="*"` over an object and for `IfMatch` with another ETag ([Decision 0018](decisions/0018-hosting-moves-to-fly-io-with-managed-postgres-and-tigris.md)). Its `serve_for_gdal` answers GDAL's `/vsis3/` range reads from the same objects, so a test can follow an `s3://` path to a rendered tile. `tests/ingest/fakes.py` has `FakeConnector` for anything that drives the ingest runner.
 
@@ -54,7 +54,7 @@ Outbound HTTP is mocked with `respx`, which intercepts the shared client from `f
 
 `tests/test_routes.py` lists every route the app serves in `ROUTES`, and fails for any route without a row. Each row names the route's leak test when it returns a finding's position or anything drawn from one ([Decision 0005](decisions/0005-sensitive-findings-are-generalised-by-viewer.md)), who may call it when it writes, how a read leaves out what a moderator has hidden, and an address to check its caching at. The same file checks that every write is rate-limited, that every write storing a contribution needs the welcome step ([Decision 0009](decisions/0009-contributors-are-16-or-over-and-there-is-no-private-messaging.md)), that every read under `/mod` needs it too, that every route documents its response, and that nothing that depends on the viewer is sent as publicly cacheable. A new route needs its row, and its leak test when it carries a position.
 
-`tests/leak_record.py` lets `test_routes.py` prove that each route's leak test really read a line through that route as someone who sees only its square. While a test runs, `tests/conftest.py` wraps `send` on both `httpx.Client` and Starlette's `httpx2.Client` and notes every request: the route, the reader found from the session cookie, and which lines the test built that the reader doesn't see exactly. `pytest_collection_modifyitems` moves `test_every_leak_test_includes_a_line_finding` to the end of the run, so every leak test has left its record first.
+`tests/leak_record.py` lets `test_routes.py` prove that each route's leak test really read a line through that route as someone who sees only its square ([Decision 0030](decisions/0030-the-privacy-guard-measures-to-a-protected-finding-s-whole-shape-and-open-shapes-near-one-aren-t-generalised.md)). A route that answers only someone signed in and isn't a download is exempt. On a page or in a reply, only a signed-out visitor sees a line as its square, and in a download, only a signed-out visitor or a member who isn't trusted ([Decision 0032](decisions/0032-findings-are-open-or-protected-and-the-restricted-level-is-dropped.md)). `tests/findings/test_two_levels.py` pins that every signed-in member sees every level exactly. The check is skipped when the session runs no leak test, so `uv run pytest tests/test_routes.py` alone proves nothing about leaks. While a test runs, `tests/conftest.py` wraps `send` on both `httpx.Client` and Starlette's `httpx2.Client` and notes every request: the route, the reader found from the session cookie, and which lines the test built that the reader doesn't see exactly. `pytest_collection_modifyitems` moves `test_every_leak_test_includes_a_line_finding` to the end of the run, so every leak test has left its record first.
 
 ### Live tests
 
@@ -93,15 +93,15 @@ In fixture mode `/meta` comes from `src/test/fixtures/meta.ts`, and `main.tsx` l
 
 ### How the helpers find things
 
-A helper finds an element by its role and accessible name, and narrows a search by the region or panel it's in. A class alone isn't enough when the same component can be drawn in a second place on the page, because the test then finds two and fails only some of the time, depending on what has rendered. `tierBadge(panel)` finds a finding's own step badge inside the region "About this finding", which is the head of the page (`FindingHead.tsx`). The timeline further down draws a small badge for each step the finding took, so `.fc-tier-badge` alone would find several.
+A helper finds an element by its role and accessible name where it can, and narrows any search by the region or panel it's in. A class alone isn't enough when the same component can be drawn in a second place on the page, because the test then finds two and fails only some of the time, depending on what has rendered. `tierBadge(panel)` finds a finding's own step badge inside the region "About this finding", which is the head of the page (`FindingHead.tsx`). The timeline further down draws a small badge for each step the finding took, so `.fc-tier-badge` alone would find several.
 
 ### Drafts taken over at sign-in
 
-After a sign-in from the tab that made them, drafts wait to be sent ([Decision 0024](decisions/0024-drafts-taken-over-at-sign-in-wait-to-be-sent.md)). That decision replaced the fourth point of [Decision 0022](decisions/0022-signed-out-drafts-belong-to-the-tab-that-made-them.md). The browser tests send them as a person would: `sendDraftsFromBeforeSignIn(page, count)` in `e2e/support/app.ts` checks that the drafts bar says how many are waiting, presses "Check", then "Send it" or "Send all". Both `pnpm e2e` and `pnpm e2e:full` use it.
+After a sign-in from the tab that made them, drafts wait to be sent ([Decision 0024](decisions/0024-drafts-taken-over-at-sign-in-wait-to-be-sent.md)). The browser tests send them as a person would: `sendDraftsFromBeforeSignIn(page, count)` in `e2e/support/app.ts` checks that the drafts bar says how many are waiting, presses "Check", then "Send it" or "Send all". Both `pnpm e2e` and `pnpm e2e:full` use it.
 
 ## Browser tests on the real backend: `pnpm e2e:full`
 
-`pnpm e2e:full` runs Playwright over `frontend/e2e-full/` against the real backend, for the flows fixture mode can't prove: the interface and the API disagreeing, sign-in and the welcome step, the emailed link, drafts saved after sign-in, second looks and the reveal, the live stream, moderation, investigations, suggestions and keeping, records and search, terrain tiles the server is too busy to draw, and a protected line read by someone signed out (`leaks.spec.ts`). Add a spec here for any flow fixture mode can't prove.
+`pnpm e2e:full` runs Playwright over `frontend/e2e-full/` against the real backend, for the flows fixture mode can't prove: the interface and the API disagreeing, sign-in and the welcome step, the emailed link, drafts saved after sign-in, second looks and the reveal, the live stream, moderation, investigations, suggestions and keeping, mentions, scanning a square, lines and curves, records and search, terrain tiles the server is too busy to draw, and a protected line read by someone signed out (`leaks.spec.ts`). Add a spec here for any flow fixture mode can't prove.
 
 `playwright.full.config.ts` starts one web server, from `backend/`, whose command runs three steps in order:
 
@@ -119,6 +119,7 @@ Playwright waits up to 240 seconds for `/healthz`. The global teardown drops the
 | `FIELDCLUB_DATABASE_URL` | The run's database on `FIELDCLUB_TEST_SERVER_URL`'s server |
 | `FIELDCLUB_HOST`, `FIELDCLUB_PORT` | `127.0.0.1` and `FIELDCLUB_E2E_API_PORT` (default 6198) |
 | `FIELDCLUB_PUBLIC_URL` | `http://localhost:<port>` |
+| `FIELDCLUB_SECRET_KEY` | `e2e-full-secret-key` |
 | `FIELDCLUB_RATELIMIT_ENABLED` | `false` |
 | `FIELDCLUB_AUTO_CREATE_SCHEMA` | `false` |
 | `FIELDCLUB_MAIL_BACKEND` | `log` |
@@ -132,13 +133,13 @@ The browser goes to the backend itself, which serves the built interface as prod
 
 Every test fails on a `Content-Security-Policy` violation in any page it opens. The automatic `csp` fixture in `e2e-full/support/fixtures.ts` calls `watchPolicy` (`e2e-full/support/policy.ts`), which collects each `securitypolicyviolation` event and each console line Chrome writes about the policy, in the test's page and in every other person's browser the test opens (`e2e-full/support/people.ts`). `policy.spec.ts` checks that the page is served with the policy, `X-Frame-Options: DENY` and `X-Content-Type-Options: nosniff`, and that the check sees a violation it causes on purpose.
 
-The policy's `img-src` and `connect-src` list the hosts named by the layer catalogue (`backend/src/fieldclub/layers.py`) and the live-source catalogue (`data/live_sources.json`), built by `content_security_policy` in `backend/src/fieldclub/security.py`. A new host for tiles, images or live records has to be in one of the two before the interface uses it, or the browser blocks it and the full suite fails. The headers themselves are described in [API](api.md).
+`content_security_policy` in `backend/src/fieldclub/security.py` builds the policy. `img-src` lists the hosts of the layer catalogue (`map_hosts()`, from `backend/src/fieldclub/layers.py`) and the video thumbnail hosts in `VIDEO_IMAGE_HOSTS`. `connect-src` lists the layer hosts and the endpoints of the live sources that are shown (`live_source_hosts()`, from `data/live_sources.json`). A host the interface fetches from has to be in one of these before it is used, or the browser blocks it and the full suite fails. The headers themselves are described in [API](api.md).
 
 ### Stubs, people and the inbox
 
 The automatic `stubs` fixture answers every request to an outside host with `stubUpstream` from `e2e/support/network.ts`, and answers the backend's own terrain tiles with 204, so no test reaches the internet or the elevation mirror. A test fails on any request that escaped the stubs and on any uncaught error. `/meta` is the backend's own, and it says `auth.dev_login: true` because this backend has the development sign-in on, so the sign-in sheet offers it.
 
-`e2e-full/support/people.ts` gives each extra person a browser of their own with the same stubs and policy watch. `join` signs a browser in with `POST /api/v1/auth/dev-login` and finishes the welcome step with `POST /api/v1/auth/welcome`. `e2e-full/support/inbox.ts` reads the emailed sign-in links the log mailer writes to `BACKEND_LOG`, waiting up to 15 seconds for one, so `email-link.spec.ts` opens a link in the browser that asked for it and in another. The backend also serves the same links at `GET /auth/dev-outbox` wherever the development sign-in is on. `e2e-full/support/records.py` seeds three sources, three records near Avebury that share the word "barrow", and one place for `records.spec.ts`, and leaves rows already there as they are.
+`e2e-full/support/people.ts` gives each extra person a browser of their own with the same stubs and policy watch. `join` signs a browser in with `POST /api/v1/auth/dev-login` and finishes the welcome step with `POST /api/v1/auth/welcome`. `e2e-full/support/inbox.ts` reads the emailed sign-in links the log mailer writes to `BACKEND_LOG`, waiting up to 15 seconds for one, so `email-link.spec.ts` opens a link in the browser that asked for it and in another. The backend also lists the same messages at `GET /auth/dev-outbox`, which is mounted only when `FIELDCLUB_DEV_LOGIN` is on and the environment is `dev` or `test` ([Accounts](accounts.md)). No test reads it yet. `e2e-full/support/records.py` seeds three sources, three records near Avebury that share the word "barrow", and one place for `records.spec.ts`, and leaves rows already there as they are.
 
 | Command | What it runs |
 |---|---|
@@ -165,11 +166,11 @@ The backend's tests in CI include `tests/infra/`, which test the Python tools in
 
 ## Constraints
 
-- Every suite but the unit tests and fixture mode needs PostGIS on `localhost:54329`, or on the server `FIELDCLUB_TEST_SERVER_URL` names, with a user that may create databases.
+- The backend's tests and `pnpm e2e:full` need PostGIS on `localhost:54329`, or on the server `FIELDCLUB_TEST_SERVER_URL` names, with a user that may create databases.
 - Tests must not depend on live third-party services. The backend's tests mock outbound HTTP with `respx`, and both browser suites fail on any request that escapes their stubs. Only tests marked `live` reach a real service.
 - The backend's test sessions find leftovers by process id, so a database left by a killed session on another machine's server is never removed automatically. `pnpm e2e:full` doesn't look for leftovers at all: a run that is killed leaves `fieldclub_e2e_<pid>` until someone drops it.
 - Every test in `pnpm e2e:full` shares one backend and one database, so the suite runs one test at a time, and specs keep apart by handle and by place, not by database.
-- A new outside host for tiles, images or live records has to be in `layers.py` or `data/live_sources.json` before the interface uses it, or `pnpm e2e:full` fails on the policy violation.
+- A new outside host for tiles or live records has to be in `layers.py` or `data/live_sources.json`, and a new image host in `VIDEO_IMAGE_HOSTS` in `security.py`, before the interface uses it, or `pnpm e2e:full` fails on the policy violation.
 - Outside CI, `pnpm e2e` reuses whatever server already answers on `FIELDCLUB_E2E_PORT`. A server there that isn't Vite in fixture mode gives wrong results.
 - On one developer's Mac, the Vite server under `pnpm e2e` has died with Node's "Lazy deopt" abort, and every test after it failed with `ERR_CONNECTION_REFUSED`. Running the suite again passed. This hasn't been seen in CI.
 
@@ -192,7 +193,7 @@ The backend's tests in CI include `tests/infra/`, which test the Python tools in
 
 | Part | Gap | Tracking |
 |---|---|---|
-| Shots for investigations | "The lists" failed once with two "Accept" buttons and passed in the runs either side. The in-memory stand-in looks shared between parallel tests | [Interface leftovers](../plans/interface-leftovers.md) |
+| Shots for investigations | "The lists" failed once with two "Accept" buttons and passed in the runs either side. The cause isn't known. The stand-in isn't shared: `serveInvestigations` makes a new `FakeInvestigations` for each page, and the shots configuration doesn't run a file's tests in parallel | [Interface leftovers](../plans/interface-leftovers.md) |
 | Shots in CI | CI doesn't run `pnpm shots` | [Interface leftovers](../plans/interface-leftovers.md) |
 | Comparing form screenshots | Form screenshots scroll 4 to 16 pixels differently from run to run, so they can't be compared exactly | [Interface leftovers](../plans/interface-leftovers.md) |
 
@@ -203,3 +204,5 @@ The backend's tests in CI include `tests/infra/`, which test the Python tools in
 - [Decision 0018 — Hosting moves to Fly.io with Managed Postgres and Tigris](decisions/0018-hosting-moves-to-fly-io-with-managed-postgres-and-tigris.md)
 - [Decision 0022 — Signed-out drafts belong to the tab that made them](decisions/0022-signed-out-drafts-belong-to-the-tab-that-made-them.md)
 - [Decision 0024 — Drafts taken over at sign-in wait to be sent](decisions/0024-drafts-taken-over-at-sign-in-wait-to-be-sent.md)
+- [Decision 0030 — The privacy guard measures to a protected finding's whole shape, and open shapes near one aren't generalised](decisions/0030-the-privacy-guard-measures-to-a-protected-finding-s-whole-shape-and-open-shapes-near-one-aren-t-generalised.md)
+- [Decision 0032 — Findings are open or protected, and the restricted level is dropped](decisions/0032-findings-are-open-or-protected-and-the-restricted-level-is-dropped.md)
