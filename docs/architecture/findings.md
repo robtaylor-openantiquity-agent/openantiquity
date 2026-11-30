@@ -2,7 +2,98 @@
 
 *Reference: the current design as it stands in the code. The why lives in the decision records linked from each section; the not-yet-built work is under [Implementation status](#implementation-status). Present tense means "true today". If a claim here is stale, the code moved and this doc didn't.*
 
-A finding is something a member has marked on the map as a possible earthwork: a place, a feature class, a level of protection and a step on the confidence ladder. This doc covers where a finding is and what shape it has. The rest of findings, from the ladder to evidence and discussion, is still described in [the build contract](../ARCHITECTURE.md) ("Findings", "Location sensitivity", "Second looks"). A finding is `open` or `protected` ([Decision 0032](decisions/0032-findings-are-open-or-protected-and-the-restricted-level-is-dropped.md)).
+A finding is something a member has marked on the map as a possible earthwork: a place, a feature class, a period, a level of protection and a step on the confidence ladder. This doc covers what a finding is made of, how one is made, edited, withdrawn and listed, where it is and what shape it has, marking one in the interface, the findings data the interface's features share, and Explore. The backend's code is `api/findings.py`, `api/markings.py`, `services/findings.py` and `schemas/findings.py`, with the shape services named under [Shapes](#shapes). The interface's is `src/features/mark/`, `src/features/findings/` and `src/features/explore/`. The neighbours hold the rest. The ladder, second looks and the review queue are in [Confidence](confidence.md). What each reader is sent about where a finding is, beyond its shape, is in [Location sensitivity](sensitivity.md). Evidence, comments, the timeline and downloads are in [Evidence and discussion](evidence-and-discussion.md), and the map itself is in [The map](map.md). A finding is `open` or `protected` ([Decision 0032](decisions/0032-findings-are-open-or-protected-and-the-restricted-level-is-dropped.md)).
+
+## What a finding is made of
+
+A finding is one `findings` row (`models/findings.py`). [Data model](data-model.md) lists the columns and their types. This table says what each holds. The shape's columns are under [What is stored](#what-is-stored).
+
+| Column | Holds |
+|---|---|
+| `public_id` | The id in every address, such as `/f/<id>`. `ids.insert_with_public_id` makes it and inserts again on a clash. An id in a request is normalised first (`findings.normalise_public_id`), and one that can't be an id is 404 `finding_not_found` |
+| `author_id` | The finder, who is the credit and never changes |
+| `keeper_id`, `keeping_offered_to`, `keeping_offered_at` | Who keeps the marking and may change it, and the one standing offer of it. See [Keeping and suggestions](#keeping-and-suggestions) |
+| `title` | 1 to 120 characters (`schemas.findings.TITLE_MAX`). Without one sent, `findings.suggested_title`: the class's label and the 1 km square of the anchor, spaced as the interface writes a square, such as "Enclosure in SU 10 69" or "Moat in J 33 74". A point on neither grid gets the label alone |
+| `title_public` | The title with every position written in it replaced, written on every save. A search by someone who doesn't see the finding exactly matches this column ([Location sensitivity](sensitivity.md)) |
+| `description` | The finder's note, up to 5,000 characters (`TEXT_MAX`), or null |
+| `feature_class` | The finder's class, one of `vocab.FeatureClass`. A stored class this version has no name for is read as `unknown` ([Decision 0035](decisions/0035-a-version-reads-a-stored-class-it-has-no-name-for-as-not-sure.md)) |
+| `period` | One of `vocab.Period`, `unknown` unless the finder says otherwise |
+| `location` | The anchor, the one point everything that places a finding by a point uses. See [The anchor](#the-anchor) |
+| `location_public`, `grid_ref`, `nation` | Kept in step with the anchor. `location_public` is the anchor for an open finding and the centre of its 1 km square otherwise. `grid_ref` is the anchor's 10 m reference, null off both grids. Listeners on the model write the first two on every save |
+| `sensitivity` | `open` or `protected`. A new finding starts at the higher of its class's level and the level asked for, and below the class's level only for a moderator (`sensitivity.starting_sensitivity`). A change to a more sensitive class raises it and never lowers it. The rest is in [Location sensitivity](sensitivity.md) |
+| `view_state` | What the finder was looking at: `layer`, `zoom`, `bearing`, `pitch`, `sun_azimuth`, `sun_altitude` and `exaggeration`, each bounded, and no other key (`schemas.findings.ViewState`). The finding's page opens on it. A reader who doesn't see the finding exactly gets it without `zoom` (`sensitivity.visible_view_state`) |
+| `community_class`, `tier`, `state`, `state_reason`, `confidence`, `assessment`, `open_steps`, `answers_to_next`, `tier_changed_at` | The assessment, written together by `findings.reassess`. See [Confidence](confidence.md) |
+| `observation_count`, `evidence_count`, `comment_count`, `mention_count` | Counts kept on the row for lists. `reassess` writes the first two, leaving out the finder's own answer. Adding and removing comments and mentions move the others |
+| `hidden_at` | Set while a moderator hides the finding. Only its finder and moderators then see it (`findings.may_see_hidden`). See [Moderation](moderation.md) |
+| `client_ref` | The browser's own name for the draft the finding was saved from, never shown. Unique per finder where set (`uq_findings_author_client_ref`) |
+| `created_at`, `updated_at` | When it was made, and when the row last changed |
+
+## Routes
+
+Every write takes a contributor: signed in, not banned, and through the welcome step (`auth/deps.current_contributor`). Every answer is private and varies by cookie, because what it holds depends on who asks.
+
+| Route | Who may | Answer | Rate limit an hour |
+|---|---|---|---|
+| `GET /findings` | Anyone | A page of `FindingSummary`, or GeoJSON for the map. See [Listing findings](#listing-findings) | |
+| `GET /findings/export` | Anyone | The same filters as a GeoJSON or CSV download, with the next cursor in `X-Next-Cursor` ([Evidence and discussion](evidence-and-discussion.md)) | 60, `findings_export` |
+| `POST /findings` | A contributor | 201 `FindingDetail`, or 200 with the finding already made for a `client_ref` the same person sent before | 60, `findings_create` |
+| `GET /findings/{public_id}` | Anyone who may see it | `FindingDetail` | |
+| `PATCH /findings/{public_id}` | The keeper | `FindingDetail` | 120, `findings_edit` |
+| `POST /findings/{public_id}/withdraw` | The finder | `FindingDetail` | 120, `findings_edit` |
+| `PUT /findings/{public_id}/sensitivity` | The finder, a trusted member or a moderator, to raise the level ([Location sensitivity](sensitivity.md)) | `FindingDetail` | 60, `findings_sensitivity` |
+| `GET /findings/{public_id}/export` | Anyone who may see it | One finding as GeoJSON or CSV | 60, `findings_export` |
+| Suggestions and keeping (`api/markings.py`) | See [Keeping and suggestions](#keeping-and-suggestions) and [Suggestions](#suggestions) | | 30, `suggestions`, for a new suggestion; 120, `findings_edit`, for the rest |
+
+`FindingSummary` holds `public_id`, `title`, `feature_class`, `period`, `tier`, `state`, `state_reason`, `confidence`, `sensitivity`, `location`, `author`, `created_at`, `updated_at` and the evidence, comment and mention counts. `FindingDetail` adds `description`, `nation`, `view_state`, `assessment`, `evidence`, `credits`, `answers_visible`, `my_observation`, `following`, `keeper`, `keeping` and `actions`. `actions` says for each thing a viewer might do whether the route would allow it, and the code it would refuse with (`services/actions.py`). Its `edit` runs `findings.check_keeper` and its `withdraw` `findings.check_may_withdraw`. Titles, descriptions and the position in every answer pass through `services/sensitivity.py`.
+
+## Creating, editing and withdrawing
+
+### Creating a finding
+
+`POST /findings` takes `feature_class`, and a `location`, a `path`, or both. A `location` is a GeoJSON point. Without either it is 400 `location_required`. It also takes `title`, `description`, `period`, `view_state`, `sensitivity` and `client_ref`. `outline`, a `LineString` or a one-ring `Polygon` read as an all-corner path, is still taken in place of a path.
+
+`findings.create_finding` then:
+
+1. reads the shape and holds it to the limits (`shape_edits.shape_from_request`);
+2. places the anchor, the point sent or one on the shape, and holds it to the British Isles (`shape_edits.place_anchor`), with `location_derived` set when the server chose it;
+3. sets the starting level and refuses, for any level but `open`, a title or description that writes down a position finer than the 1 km square, with 422 `position_in_text` naming each field (`check_text_for_level`);
+4. stores the finding with a new public id, the suggested title when none was sent, and the shape at revision 0;
+5. follows it for the finder, records `finding_created`, and assesses it under its row lock.
+
+A `client_ref` is 1 to 64 printable ASCII characters without spaces. `findings.create_finding_once` takes a transaction-level advisory lock on the person and the reference, then looks for a finding that person made with it. If there is one, the answer is 200 with that finding, whatever else the request says, and nothing is stored. So two requests at once, from two tabs, make one finding (`tests/findings/test_client_ref.py`).
+
+### Editing a finding
+
+`PATCH /findings/{public_id}` takes any of `location`, `feature_class`, `title`, `description`, `period`, `path` with `path_revision`, `outline` and `view_state`, and leaves out what isn't sent. Only the keeper edits: anyone else is 403 `not_keeper` ([Decision 0038](decisions/0038-found-by-is-the-credit-kept-by-is-who-may-change-a-marking-and-keeping-passes-by-offer-and-acceptance.md)). `findings.update_finding` runs under the finding's row lock.
+
+- **A new point.** `location: null` is 400 `location_required`. A point is held to the British Isles. When the shape isn't changed in the same request, the finding's shape must come within 1,000 m of the point, or, for a finding with no shape, the point must stay within 250 m of the ground second looks were given on (`looked_at.check`). A point sent always clears `location_derived`.
+- **A new shape** goes to `apply_shape_change`. See [Changing a shape](#changing-a-shape).
+- **A new class** is reassessed, since the finder's class counts, and can raise the level.
+- **Text.** A raised level checks the title and description kept as well as those sent. `description: null` clears the note. A title can be replaced and never cleared.
+- **The suggested title.** A title that is still the one the server suggested follows the finding when the anchor moves or the class changes and no title is sent, so it never names a square the finding has left. A title someone wrote stays.
+
+Editing doesn't look at the finding's state, so the keeper can still edit and reshape a withdrawn finding.
+
+### Withdrawing a finding
+
+`POST /findings/{public_id}/withdraw` is the finder's alone: anyone else, the keeper included, is 403 `not_finder`, and a finding already withdrawn is 409 `finding_withdrawn` (`findings.check_may_withdraw`). The finding is reassessed with the state `withdrawn`, which records `state_changed`. No route undoes it. A withdrawn finding keeps its page and leaves every list unless the list asks for that state. It takes no more answers, evidence or suggestions. In the interface, "Withdraw" on the finding's page asks first (`features/finding/Tools.tsx`).
+
+## Listing findings
+
+`GET /findings` lists the findings a viewer may see (`findings.list_findings`, `findings_query`). A hidden finding is listed only to its finder and moderators.
+
+| Parameter | What it does |
+|---|---|
+| `bbox` | West, south, east, north in degrees. It matches the position the viewer may see: an obscured finding by the centre of its square, and a line or area seen exactly wherever it crosses the box (`sensitivity.visible_match_clause`) |
+| `tier`, `state`, `feature_class` | Repeatable, each value at most once. Without `state` every state but `withdrawn` is listed. `feature_class=unknown` also matches a stored class this version has no name for |
+| `author` | A handle, up to 64 characters. A deleted account's findings aren't matched |
+| `q` | 1 to 100 characters, matched anywhere in the title, case aside, or exactly as a public id. Someone who doesn't see a finding exactly searches its `title_public` |
+| `sort` | `newest` (the default) and `oldest` by `created_at`, `confidence` highest first, `updated` newest first. Ties go by id |
+| `format` | `json` (the default) or `geojson` |
+| `zoom` | For GeoJSON only: 9 to 22, 14 by default, which sets how simplified each shape is |
+| `limit`, `cursor` | A page holds 50 by default and at most 200. GeoJSON holds 500 by default and at most 1,000. A larger `limit` for a page is 422 |
+
+Paging is by cursor on the sort's column and the id. The JSON answer is `{items, next_cursor}` of `FindingSummary`, whose `location` has no outline and gives `shape_kind` only to someone who sees the finding exactly. The GeoJSON answer is a `FeatureCollection` with `next_cursor` as a foreign member. Each feature is a `Point` at the position the viewer may see, with `public_id`, `title`, `feature_class`, `period`, `tier`, `state`, `confidence`, `sensitivity`, `obscured`, `square`, `grid_ref`, and `shape` for a line or area seen exactly (`schemas.findings.finding_feature`). How the shape is simplified and cut is under [What each reader is sent](#what-each-reader-is-sent).
 
 ## Shapes
 
@@ -149,7 +240,7 @@ Investigations hold back what is drawn within 1.5 km of a finding the reader doe
 
 ### Keeping and suggestions
 
-A finding's finder is its credit and never changes. Its keeper, `findings.keeper_of(finding)`, is who may change it: `keeper_id`, or the finder while that is null. Everything else tied to the finder stays with the finder: withdrawing, seeing the finding while a moderator has hidden it, raising its level, exact downloads, and the finder's class in the assessment. A keeper who isn't the finder sees a hidden finding no more than any member does. Every route below finds the finding through `get_finding`, so anyone who can't see a hidden finding gets 404 `finding_not_found` before any other refusal.
+A finding's finder is its credit and never changes. Its keeper, `findings.keeper_of(finding)`, is who may change it: `keeper_id`, or the finder while that is null. Everything else tied to the finder stays with the finder: withdrawing, seeing the finding while a moderator has hidden it, raising its level, exact downloads, and the finder's class in the assessment. A keeper who isn't the finder sees a hidden finding no more than any member does. Every route below finds the finding through `get_finding`, so anyone who can't see a hidden finding gets 404 `finding_not_found` before any refusal about the finding itself.
 
 **Handing on** is an offer and an acceptance (`services/keeping.py`).
 
@@ -159,9 +250,9 @@ A finding's finder is its credit and never changes. Its keeper, `findings.keeper
 | `DELETE /findings/{public_id}/keeping/offer` | The person offered, the keeper, and an admin on an orphaned marking | 403 `not_offered` |
 | `POST /findings/{public_id}/keeping/accept` | The person offered | 403 `not_offered`; 409 `finding_withdrawn`; 409 `finding_hidden` (only those who see a hidden finding get this far) |
 
-One offer stands at a time and a new one replaces it. The person offered gets a `keeping_offered` notification with no actor, so an admin's offer reads as a keeper's, an offer made again to the same person while theirs stands sends nothing, and an offer made while the person offered has an unread notification of an offer of that finding sends nothing either, so taking an offer back and making it again can't pester them. Refusing an offer or taking it up marks that notification read, so a later offer is news. An offer to an account since deleted or banned reads as no offer. Taking it on makes them the keeper, or null when they are the finder, clears the offer, follows the finding for them, and records `keeper_changed`, which tells the followers and names the new keeper and no shape. `FindingDetail` gains `keeper`, and `keeping` (`{offered_to, offered_at}`) for the keeper, the person offered and moderators.
+One offer stands at a time and a new one replaces it. The person offered gets a `keeping_offered` notification with no actor, so an admin's offer reads as a keeper's, an offer made again to the same person while theirs stands sends nothing, and an offer made while the person offered has an unread notification of an offer of that finding sends nothing either, so taking an offer back and making it again can't pester them. Refusing an offer or taking it up marks that notification read, so a later offer is news. An offer to an account since deleted or banned reads as no offer. Taking it on makes them the keeper, or null when they are the finder, clears the offer, follows the finding for them, and records `keeper_changed`, which tells the followers and names the new keeper and no shape. `FindingDetail` carries `keeper`, and `keeping` (`{offered_to, offered_at}`) for the keeper, the person offered and moderators.
 
-**Orphaned** means the keeper's account is deleted or banned. Deleting an account (`keeping.forget_keeping`) keeps the keeping with the account, clears offers on what it kept and to it, withdraws its pending suggestions, and gives each active admin one `keeper_gone` notification with `details.markings`, the count and nothing else. A ban keeps the keeping with the person, and clears every offer made to them (`findings.clear_offers_to`), as a deletion does, so to the keeper it reads as a refusal and nothing comes back with the ban lifted to say it was a ban. Lifting a ban clears every standing offer on the markings the person keeps (`findings.clear_offers_kept_by`), so an admin's offer made while they were away can't take a marking from them once they are back. `actions.hand_on` checks `check_keeper` and then, for an admin alone, that the marking is orphaned, so a member's refusal never says a keeper is banned.
+**Orphaned** means the keeper's account is deleted or banned. Deleting an account (`keeping.forget_keeping`) keeps the keeping with the account, clears offers on what it kept and to it, withdraws its pending suggestions, and gives each active admin one `keeper_gone` notification with `details.markings`, the count and nothing else. A ban keeps the keeping with the person, and clears every offer made to them (`findings.clear_offers_to`), as a deletion does, so to the keeper it reads as a refusal and nothing comes back with the ban lifted to say it was a ban. Lifting a ban clears every standing offer on the markings the person keeps (`findings.clear_offers_kept_by`), so an admin's offer made while they were away can't take a marking from them once they are back. `actions.hand_on` runs `keeping.check_may_offer`, which lets the keeper through and an admin only on an orphaned marking and refuses everyone else with `not_keeper`, then `keeping.check_not_hidden`, so a member's refusal never says a keeper is banned.
 
 ### Suggestions
 
@@ -171,11 +262,11 @@ Anyone signed in but the keeper may suggest a change to a finding's shape, which
 |---|---|---|
 | `POST /findings/{public_id}/suggestions` `{path, path_revision}` | 201 `Suggestion` | 409 `finding_withdrawn`, 422 `own_marking` (the keeper), 422 `path_revision_required`, 409 `shape_changed`, the path limits, 422 `suggestion_unchanged`, 409 `too_many_suggestions`, 422 `outline_too_far`, 429 |
 | `DELETE /findings/{public_id}/suggestions/{suggestion_id}` | 204 | 404 `suggestion_not_found`, 403 `not_suggester`, 409 `suggestion_decided` |
-| `POST /findings/{public_id}/suggestions/{suggestion_id}/accept` `{shape_revision}` | 200 `FindingDetail` | 404 `suggestion_not_found`, 403 `not_keeper`, 409 `finding_withdrawn`, 409 `suggestion_decided`, 409 `shape_changed`, then what the change refuses, `looked_at_moved` (with its figure, since only the keeper accepts) and `outline_too_far` among them |
+| `POST /findings/{public_id}/suggestions/{suggestion_id}/accept` `{shape_revision}` | 200 `FindingDetail` | 404 `suggestion_not_found`, 403 `not_keeper`, 409 `finding_withdrawn`, 409 `suggestion_decided`, 422 `own_marking`, 409 `shape_changed`, then what the change refuses, `looked_at_moved` (with its figure, since only the keeper accepts) and `outline_too_far` among them |
 | `POST /findings/{public_id}/suggestions/{suggestion_id}/decline` | 200 `Suggestion` | 404 `suggestion_not_found`, 403 `not_keeper`, 409 `suggestion_decided` |
 
 - **Making one.** The path names `path_revision`, which must be the shape's revision now. It is held to the limits and the anchor when it is made, and not to `looked_at`: any member may suggest, and even a yes or a no would let shapes sent one after another map the ground second looks covered. Making one never answers `looked_at_moved`. The keeper meets the rule on accepting. A person has one pending suggestion on a finding, and a new one withdraws the old. A finding holds at most `SUGGESTIONS_MAX_PENDING = 20`. Suggesting is limited to 30 an hour per member (`suggestions`). The suggester follows the finding, and the keeper gets `shape_suggested`, except while the keeper still has an unread one from that suggester about that finding, so replacing a suggestion again and again doesn't pester them. Accepting or declining marks that notification read, so the suggester's next suggestion is news.
-- **Accepting.** Under the finding's lock, `suggestions.accept` checks the keeper, that the finding isn't withdrawn, that the suggestion is pending, and that `shape_revision` is the shape's revision now. It then calls `apply_shape_change` with the suggester as the one who made the change, held to the limits, the anchor and `looked_at` as they are now. A suggestion made on an older shape is accepted on the revision the keeper saw, and replaces the changes since. One that `looked_at` has outgrown since is refused with `looked_at_moved` and stays pending. The change row credits the suggester, the suggestion records the keeper as `decided_by` and the revision it made, and the suggester gets `suggestion_decided` with `details.accepted`.
+- **Accepting.** Under the finding's lock, `suggestions.accept` checks the keeper, that the finding isn't withdrawn, that the suggestion is pending, and that `shape_revision` is the shape's revision now. It then calls `apply_shape_change` with the suggester as the one who made the change, held to the limits, the anchor and `looked_at` as they are now. A suggestion made on an older shape is accepted on the revision the keeper saw, and replaces the changes since. One that `looked_at` has outgrown since is refused with `looked_at_moved` and stays pending. The change row credits the suggester, the suggestion records the keeper as `decided_by` and, when the shape changed, the revision it made (`applied_revision`), and the suggester gets `suggestion_decided` with `details.accepted`. The finding's followers hear of an accepted change only when it extends the line, as `shape_extended`, the same rule as for the keeper's own edit. Any other accepted change tells the suggester alone.
 - **Declining** sets the state and tells the suggester, with no reason: talk goes in the comments.
 - **A banned or deleted suggester.** Their pending suggestions are left out of every list and count (`findings.suggestions_listed_clause`), and accepting, declining or withdrawing one is `suggestion_not_found`. A banned person's come back when the ban is lifted. A deleted account's are withdrawn when it goes, and the clause covers a deletion that crossed one.
 - **A decided suggestion**, accepted, declined or withdrawn, is found only by its suggester and the keeper. Anyone else gets `suggestion_not_found`, so nobody learns the id was there.
@@ -187,11 +278,11 @@ The interface shows only what the API sends and offers only what the finding's `
 
 - **The byline.** The finding page reads "Found by X on date", and adds "Kept by Y" when `keeper` isn't the finder (`FindingHead.tsx`).
 - **Suggesting.** Where `actions.suggest` allows, the page's "Its shape" section offers "Suggest a change", and so does the change tool's address to someone `actions.edit` refuses. It opens the drawing tool at `/mark/suggest/:publicId` (`SuggestPanel.tsx`) on the keeper's shape, under the editing key `suggest:<id>:<revision>`, so a suggestion and a change never share a path in the tool (`editingKey.ts`). The tool itself is the one "Change the shape" uses, and both panels take the shape up and ask about what is in the way through `savedShape.ts`. "Send the suggestion" posts the whole path with the revision it began on. Nothing of `looked_at` is drawn or said, and nothing is refused for it.
-- **An unfinished suggestion** is held as an unfinished marking is. Close and Escape keep it in hand. While the tool isn't on it, it is drawn dashed with the "not saved" ring at its first point, which takes the tool back to it (`MarkLayer.tsx`). "Mark a finding", "Change the shape" and the suggestion tool for another finding each say what would be discarded and offer "Go back to it" before they take the tool. `unsavedInHand` in `markStore.ts` names it a `suggestion`, and the store forgets it when the person changes. Only Cancel throws it away.
+- **An unfinished suggestion** is held as an unfinished marking is. Close and Escape keep it in hand. While the tool isn't on it, it is drawn dashed with the "not saved" ring at its first point, which takes the tool back to it (`MarkLayer.tsx`). "Mark a finding", "Change the shape" and the suggestion tool for another finding each say what would be discarded and offer "Go back to it" before they take the tool. `unsavedInHand` in `markStore.ts` names it a `suggestion`, and the store forgets it when the person changes. Only Cancel, or a choice to discard it where something asks, throws it away.
 - **Nothing unsent is lost without asking.** Whatever takes the tool asks first over anything unsent it would replace: "Mark a finding" over a change, a suggestion or a draft whose line changed, opening a draft over anything else, and the change and suggestion tools over anything not theirs (`inTheWayOfMarking` in `MarkPanel.tsx`, `inTheWayOf` in `savedShape.ts`). Arriving at either tool settles what "Mark a finding" set aside while it asked. When the server no longer lets the person send what they hold, because the finding was withdrawn or the keeping moved, the tool's page says it wasn't sent and offers to discard it, and to someone who now keeps the marking it offers "Change the shape with your drawing", which carries the drawing over as a change begun on the shape it was drawn on (`HeldHere.tsx`). A person with a suggestion waiting is told before they draw that sending another replaces it.
 - **Suggested changes** (`SuggestedChanges.tsx`) lists the pending suggestions the server sends, with who and when, what each would do and "Made on an earlier shape" when it is behind. "Show on the map" draws one as a wide dashed band beneath the finding's own line (`dashedShape.ts`), so where they run together the finding's solid line shows down its middle, and where they part each shows alone. Accept and Decline appear only where `actions.decide_suggestions` allows. Accepting sends the revision on the page, and one made on an earlier shape is asked about first. A refused accept is said beside the suggestion in the server's words. A suggester's own suggestion has "Withdraw it", found by comparing its suggester's handle with the viewer's. When a card the person acted on goes, focus moves to the next card's first control, the one before, or the panel's title (`focusWhenGone.ts`), and answering an offer or taking one back does the same. An accept, a decline, a marking taken on and an admin's offer or removal ask again for the activity feed, and an admin's acts for the admins' list (`refreshLists.ts`). The timeline says "Suggested by X" on an accepted change.
 - **Handing on** (`Keeping.tsx`). "Hand it on" is among the keeper's tools where `actions.hand_on` allows and `actions.remove_marking` doesn't. It asks for a handle. Every `user_not_found` is answered with one sentence, whatever the server's message. The standing offer, with "Take back the offer", is shown only where `hand_on` allows. The person offered is asked at the top of the page, with "Take it on" and "No thanks", only where `actions.take_keeping` allows. A moderator, who is sent `keeping`, is shown nothing of it.
-- **For admins.** Where `actions.remove_marking` allows, which only ever an admin on an orphaned marking is, the page has a "No keeper" section with "Offer it to someone" and "Remove the marking". Moderation's "No keeper" section, `/mod/markings`, lists `GET /mod/markings/orphaned` and is offered to admins alone. A moderator who types its address is taken to their first section, and the list isn't asked for. The `keeper_gone` notification opens it. "Remove the marking" opens `/mod/markings/:publicId` (`RemoveMarkingPanel.tsx`), which asks for the earlier shapes only where `actions.remove_marking` allows, draws the chosen one the same way beneath the marking, says that the finding, its second looks and its evidence stay, and asks for a reason. Anyone else is told the page is for admins.
+- **For admins.** Where `actions.remove_marking` allows, which only ever an admin on an orphaned marking is, the page has a "No keeper" section with "Remove the marking", and "Offer it to someone" with the standing offer where `actions.hand_on` allows. Moderation's "No keeper" section, `/mod/markings`, lists `GET /mod/markings/orphaned` and is offered to admins alone. A moderator who types its address is taken to their first section, and the list isn't asked for. The `keeper_gone` notification opens it. "Remove the marking" opens `/mod/markings/:publicId` (`RemoveMarkingPanel.tsx`), which asks for the earlier shapes only where `actions.remove_marking` allows, draws the chosen one the same way beneath the marking, says that the finding, its second looks and its evidence stay, and asks for a reason. An admin on a marking that has a keeper is told it has one and that a moderator can hide it. Anyone else is told the page is for admins.
 
 ### Removing an orphaned marking
 
@@ -201,7 +292,7 @@ An admin takes back an orphaned marking's shape and never deletes the finding. E
 - `GET /mod/findings/{public_id}/shapes` lists every change to the shape, newest first, 50 a page, each with its kind, date, who made it, `path_before` and whether that earlier shape can be put back. It is the one route that sends `path_before`.
 - `PUT /mod/findings/{public_id}/marking` `{to_revision, shape_revision, reason}` puts the shape back to how it was at `to_revision`, or removes it when that is null. Refusals come in this order: `admins_only`, 409 `not_orphaned`, 409 `shape_changed`, 422 `no_such_revision`. It never answers `outline_too_far`.
 
-The change goes through `apply_shape_change` with `held_to_looked_at=False`, because an earlier shape may lie outside ground looked at since. `looked_at` itself is kept and still measures what lies beyond it, so the finding is reassessed when that changed. The anchor follows `place_anchor` as for any change, with one exception: when the shape put back doesn't come within 1,000 m of a point the finder placed, the server places the point by that shape, as for a point nobody placed, and marks it `location_derived`. So a marking whose point a keeper dragged away can always be put back, after a removal too. The finding's events and a default title follow its square. The finding, its tier, its answers and its evidence stay. The change row names the admin, and the moderation log records `remove_marking` with the reason and `data = {"from_revision": n, "to_revision": m}`, never a shape, because `log_action` writes `data` to the host's log. Putting back the shape it has changes nothing and logs nothing. A removal records no `shape_extended` and reassesses with no actor, and the timeline names nobody for a change, so nothing a non-admin is sent, the page, the feed, the event stream or a notification, names the admin or says an admin acted. The finding still asks for a look at a new part where there is one.
+The change goes through `apply_shape_change` with `held_to_looked_at=False`, because an earlier shape may lie outside ground looked at since. `looked_at` itself is kept and still measures what lies beyond it, so the finding is reassessed when that changed. The anchor follows `place_anchor` as for any change, with one exception: when the shape put back doesn't come within 1,000 m of a point someone placed (`location_derived` false), the server places the point by that shape, as for a point nobody placed, and marks it `location_derived`. So a marking whose point a keeper dragged away can always be put back, after a removal too. The finding's events and a default title follow its square. The finding, its tier, its answers and its evidence stay. The change row names the admin, and the moderation log records `remove_marking` with the reason and `data = {"from_revision": n, "to_revision": m}`, never a shape, because `log_action` writes `data` to the host's log. Putting back the shape it has changes nothing and logs nothing. A removal records no `shape_extended` and reassesses with no actor, and the timeline names nobody for a change, so nothing a non-admin is sent, the page, the feed, the event stream or a notification, names the admin or says an admin acted. The finding still asks for a look at a new part where there is one.
 
 ### Drawing findings on the map
 
@@ -226,8 +317,83 @@ The overlay asks for the findings in view at every zoom, sends the map's zoom wi
 6. Explore's list is the keyboard route to every finding in view, and focusing or hovering an entry highlights its shape.
 7. While the marking panel is open, taps belong to the drawing tool and other findings don't take them.
 
+## Marking a finding in the interface
+
+"Mark a finding" is the primary action at the foot of the map (`MarkButton.tsx`). It opens `/mark` with the drawing tool started and nothing placed, so the map takes taps at once. The marking panel has four addresses, all in `src/features/mark/`:
+
+| Address | Panel | What it holds |
+|---|---|---|
+| `/mark` | `MarkPanel.tsx` | A new marking |
+| `/mark/:draftId` | `MarkPanel.tsx` | A draft kept in this browser, which a sign-in comes back to |
+| `/mark/finding/:publicId` | `ChangeShapePanel.tsx` | A change to a saved shape. See [Changing a shape](#changing-a-shape) |
+| `/mark/suggest/:publicId` | `SuggestPanel.tsx` | A suggested change. See [Keeping and suggestions in the interface](#keeping-and-suggestions-in-the-interface) |
+
+The gestures, the bars, the handles, the midpoint dots, the "How to draw" card and what happens on leaving are set out in [UI.md, "The drawing tool"](../UI.md#the-drawing-tool) ([Decision 0031](decisions/0031-a-point-s-kind-is-switched-by-a-control-or-a-long-press-on-its-handle-and-overlapping-findings-are-picked-by-their-edges.md), [Decision 0034](decisions/0034-the-drawing-guidance-is-a-list-on-the-map-and-a-line-is-bent-by-dots-on-it-not-by-curve-handles.md)). This section covers the code behind them and how a marking is sent.
+
+### The mark store
+
+`markStore.ts` holds the one drawing in hand, shared by the panel and the map layer: its path and undo history, the active end, the kind of the next point, the selected point, whether taps add points, and the form's class, period, title and note. `draftId` names a draft being edited and `editing` names a saved shape or a suggestion taken up (`editingKey.ts`). Undo goes back through 100 states (`HISTORY_LIMIT` in `path.ts`). Nothing in the store is kept in the browser's storage. It forgets a saved shape or a kept draft when the person changes, and keeps a marking never kept.
+
+`unsavedInHand` names what would be lost: a new marking, a change to a saved shape, a suggestion that isn't sent, or a draft whose line has changed since it was kept. Every way into the tool asks before it replaces that ([Decision 0042](decisions/0042-nothing-drawn-and-not-sent-is-replaced-or-thrown-away-without-asking.md)). At `/mark` the panel carries on with a new marking in hand when any of it is in view. When the marking is elsewhere, `setAside` is set, the panel offers "Go to it" and "Discard it and start here", and a tap adds nothing until one is chosen. A discarded marking comes back from the toast's "Undo" while nothing new has been placed. `src/features/mark/InHand.test.tsx` sets each kind of drawing against each way into the tool.
+
+`MarkLayer.tsx` draws everything marking puts on the map: the path, its handles (`PathHandles.tsx`) and its midpoint dots (`MidpointDots.tsx`) while the tool is open, an unfinished marking or suggestion dashed while it isn't, each draft as a dashed hollow ring with a "not saved" sign, and findings on their way to the server. It turns off double-click zoom and box zoom while the tool is open, and `ExploreLayer.tsx` stops taking clicks. A path of up to 200 points (`SVG_MAX_POINTS`) is drawn in SVG over the map. A longer one is drawn by the map from the `mark-path` GeoJSON source and its three layers.
+
+### The form
+
+`MarkForm.tsx` shows the drawing bars, then, once a point is placed:
+
+- **Where**, the 8-figure grid reference of a spot.
+- **What does it look like?**, the classes from `/meta` with their pictograms, and the chosen class's hint. A class whose level in `/meta` is above the lowest gets a sentence saying it starts at that level and who will see its exact place, in `/meta`'s words (`sensitivityNotice` in `notices.ts`).
+- **A line invited.** A spot whose class is in `LINEAR_CLASSES` (`linear`, `trackway`, `road`) is told the feature runs along the ground, with "Draw it as a line", which carries on from the point. `/meta` doesn't say which classes these are, so the list is the interface's own.
+- **Period**, from `/meta`, "not known" (`unknown`) to start with.
+- **Title**, up to 120 characters. Its placeholder is the interface's guess at the name the server will give (`suggestTitle` in `describe.ts`), such as "Enclosure in SU 10 69". For a line or shape the guess uses `anchorOf` in `path.ts`, the point half way along or a point inside, and can name another square than the server's anchor does. Until the server has named it, a marking without a title is called by its class (`unsavedName`).
+- **Note**, up to 5,000 characters.
+- **The finds notice**, which says the map is for earthworks and gives the reporting route of the nation under the first point from `/meta`'s `notices.find_reporting`, with a link to the scheme where it has one.
+
+On a phone the sheet rests at its peek stop while points are added, and opens half-way once drawing stops, with the map moved if need be so the marking stays in sight above it (`useMarkInView`).
+
+### Sending
+
+`composeFinding` in `compose.ts` checks the form before anything is sent: a point placed, every point inside a 1 km square of either grid, a class chosen, and the path within the limits `/meta` serves (`pathProblem`). Each refusal is said beside the part it is about. The body (`createBody` in `findingDrafts.ts`) carries one point as `location`, and two or more as a `path` with no `location`, so the server places the anchor. It carries `feature_class`, `period`, `view_state` from the map store (`viewStateFrom` in `describe.ts`), a `description` when there is a note, and a `title` only when one was typed. A draft kept by an older build holds that build's suggestion as its title, so a title equal to `suggestTitle` for the same marking isn't sent either.
+
+`useSaveMark.ts` sends it one of two ways.
+
+- **Signed in and through the welcome step**, with no draft open: the marking joins the map and the top of Explore at once (`pending.ts`), and `POST /findings` goes. On success the finding's page opens from the answer, every findings query is asked again, and the pending mark goes once they answer. On a refusal the pending mark goes, the form keeps everything typed, and a toast says why. A shape's or a place's refusal is said beside the drawing or the point too, and a title or note refused for giving a position is said beside that field (`saveProblem`). The toast offers "Try again" only after a failure of the network or the server.
+- **Otherwise, and whenever a draft is open**, the finding is kept as a draft of kind `finding` (`findingDrafts`), the address becomes `/mark/:draftId`, and the sign-in sheet opens. Once the person is ready, the drafts machinery sends it ([Accounts](accounts.md)). A draft taken over at sign-in waits until its maker presses Save. When a draft open in the panel is saved, the panel opens the finding it became (`useSavedDrafts`).
+
+Every save carries a `client_ref`: the draft's id, or for a save made at once one reference per marking, renewed after a success, which "Try again" sends again. So a save the server made but whose answer was lost isn't made twice.
+
+A mode that opens marking over itself, such as a scan, sets `useMarkReturn` (`markReturn.ts`). Saving, keeping a draft or closing the panel then goes back to that mode, and the toast offers "Open it" for the finding.
+
+## The findings data the interface shares
+
+`src/features/findings/` holds what the map, Explore, the finding's page and marking share.
+
+- **Requests** (`api.ts`): `fetchFindingsInBox` for the map's GeoJSON with the shape zoom (`shapeZoom`, a whole number from 9 to 22), `fetchFindingsPage` for a page of 30 (`FINDINGS_PAGE_SIZE`), and `createFinding`.
+- **The box** (`snapBbox`). The view's longitudes are wrapped onto the globe, the box is widened by 500 m on each side so a square whose centre is just out of view still comes, and it is snapped outwards to a step of a thousandth of a degree from zoom 12 in, doubling for each zoom further out. Small drags then ask for a box already in the cache.
+- **Query keys** (`keys.ts`). `findingKeys` puts every key under `["findings"]`: the map's boxes, Explore's pages and each finding's page, whose own keys sit under its detail key (`features/finding/keys.ts`). Invalidating `findingKeys.all` asks again for all of them. When the person changes, the session resets every query whose answer depends on who asks, these among them.
+- **Types** (`types.ts`), taken from the generated `api/schema.ts`. The map's GeoJSON is checked at run time (`parseFindingCollection`): a feature that can't be drawn is dropped, `obscured` counts only when it is `true`, and an obscured feature's shape is never kept.
+- **Filters** (`filters.ts`). `useFindingFilters` holds the person's choice of steps, states and classes for the map and Explore alike. `effectiveFilters` leaves ruled-out findings out of what is asked for while the map hides them, and `withdrawn` is never offered. The map asks with ruled-out findings included and hides their layer itself (`useEffectiveFilters({forMap: true})`), so its switch acts at once.
+- **The map's findings** (`useFindingsInBox.ts`): asked for once the box has held still for 300 ms (`FINDINGS_DEBOUNCE_MS`), used for 30 s, retried once after a failure that may pass, and never asked again of a server without the route.
+- **The finding last chosen** (`selection.ts`): `useSelectedFinding` holds its id and the position the viewer may see, and its square when that is obscured, so the map can mark it while its page is open. It is cleared when the person changes. `findingPath` gives `/f/:id`.
+- **Squares** (`square.ts`): `squareWords` writes "SU1069" as "SU 10 69".
+
+## Explore
+
+Explore is the panel at `/` (`src/features/explore/ExplorePanel.tsx`). It lists the findings in view, newest first, 30 at a time with "Show more", at every zoom ([Decision 0036](decisions/0036-the-map-puts-findings-first-and-record-counts-are-a-choice.md)). `useFindingsList` asks `GET /findings?bbox=` for the same snapped box as the map's markers, after the same 300 ms, with the same filters, so the list and the map agree. The subtitle counts what is listed, "N or more findings in view" while more pages wait.
+
+- **Rows.** Each row (`FindingLink`) shows the class's pictogram, the title, the step and the class. A finding the viewer doesn't see exactly adds "Somewhere in square" and its square. Focusing or hovering a row highlights the finding on the map. Choosing one marks it, as a ring or as its square, and opens `/f/:id`. Other lists of findings use the same row.
+- **Your marks.** Findings being saved and the viewer's own finding drafts head the list, so the list shows what the map shows.
+- **Filters.** "Filters" opens chips for Step, State and "What it looks like", and "Clear filters" clears them.
+- **When there is nothing.** The list says when the filters ask only for ruled-out findings while they are hidden, with "Show them", when nothing matches the filters, when nothing is in view, with "Mark a finding", and when the server has no findings route. When the list fails it offers "Try again", which also asks the map's findings layer again, and the layer's own "Try again" asks the list again.
+
+`ExploreLayer.tsx` makes the map act as the list does. A click opens what `map/findingHits.ts` picks, or the chooser (see [Picking one of overlapping findings](#picking-one-of-overlapping-findings)). A click on an obscured square holding one finding opens it, and one holding several brings Explore there at zoom 14 or closer. The chooser's "Show all in Explore" does the same at zoom 15. A record under the pointer wins over an obscured square. While a finding's page is open, the finding is marked on the map with a ring, or its square drawn bright.
+
 ## Constraints
 
+- A finding always has one point. A title is 1 to 120 characters and a note at most 5,000. A `client_ref` is 1 to 64 printable ASCII characters.
+- A page of `GET /findings` holds at most 200 findings and a GeoJSON answer at most 1,000. The map asks for 500 and draws only what comes.
+- Withdrawing can't be undone.
 - A finding has one part. A path of several parts, or an area with holes, can't be drawn, and an old outline of either kind can only be replaced.
 - Smooth points take their curve from their neighbours. There are no handles to drag.
 - Only the keeper changes a marking. One whose keeper has left can be handed on, or have its shape taken back, only by an admin.
@@ -251,12 +417,19 @@ The overlay asks for the findings in view at every zoom, sends the map's zoom wi
 | The drawing tool, "Change the shape" and "Suggest a change" | `frontend/src/features/mark/` |
 | The byline, suggested changes and handing on, on the finding page | `frontend/src/features/finding/FindingHead.tsx`, `SuggestedChanges.tsx`, `Keeping.tsx`, `Tools.tsx` |
 | The admins' list of markings without a keeper, and a removal | `frontend/src/features/moderation/OrphanedMarkings.tsx`, `RemoveMarkingPanel.tsx` |
+| Findings: the row, creating, editing, withdrawing and listing | `backend/src/fieldclub/api/findings.py`, `services/findings.py`, `schemas/findings.py`, `models/findings.py` |
+| Suggestion and keeping routes | `backend/src/fieldclub/api/markings.py` |
+| Marking a finding: the store, the form and sending | `frontend/src/features/mark/MarkPanel.tsx`, `MarkForm.tsx`, `markStore.ts`, `compose.ts`, `useSaveMark.ts`, `findingDrafts.ts` |
+| The findings data the features share | `frontend/src/features/findings/` |
+| Explore | `frontend/src/features/explore/ExplorePanel.tsx`, `useFindingsList.ts`, `ExploreLayer.tsx` |
 | Drawing and picking on the map | `frontend/src/map/findingsData.ts`, `overlayLayers.ts`, `findingHits.ts`, `frontend/src/features/explore/` |
 
 **Deferred:**
 
 | Part | Gap | Tracking |
 |---|---|---|
+| Classes that invite a line | `/meta` doesn't say which classes run along the ground, so the interface keeps its own list (`LINEAR_CLASSES` in `MarkForm.tsx`) | [Interface leftovers](../plans/interface-leftovers.md) |
+| Followers told of an accepted suggestion | Decision 0039 says an accepted change tells the finding's followers. Only one that extends the line does, as `shape_extended` | [Interface leftovers](../plans/interface-leftovers.md) |
 | Undoing a saved change | `path_before` is kept but nothing offers it | Not planned. [Plan: lines and shapes, phase 2](../plans/lines-phase-2.md) leaves it out |
 
 ## Decisions behind this
@@ -267,4 +440,11 @@ The overlay asks for the findings in view at every zoom, sends the map's zoom wi
 - [Decision 0030 — The privacy guard measures to a protected finding's whole shape, and open shapes near one aren't generalised](decisions/0030-the-privacy-guard-measures-to-a-protected-finding-s-whole-shape-and-open-shapes-near-one-aren-t-generalised.md)
 - [Decision 0031 — A point's kind is switched by a control or a long press on its handle, and overlapping findings are picked by their edges](decisions/0031-a-point-s-kind-is-switched-by-a-control-or-a-long-press-on-its-handle-and-overlapping-findings-are-picked-by-their-edges.md)
 - [Decision 0032 — Findings are open or protected, and the restricted level is dropped](decisions/0032-findings-are-open-or-protected-and-the-restricted-level-is-dropped.md)
+- [Decision 0034 — The drawing guidance is a list on the map, and a line is bent by dots on it, not by curve handles](decisions/0034-the-drawing-guidance-is-a-list-on-the-map-and-a-line-is-bent-by-dots-on-it-not-by-curve-handles.md)
 - [Decision 0035 — A version reads a stored class it has no name for as not sure](decisions/0035-a-version-reads-a-stored-class-it-has-no-name-for-as-not-sure.md)
+- [Decision 0036 — The map puts findings first, and record counts are a choice](decisions/0036-the-map-puts-findings-first-and-record-counts-are-a-choice.md)
+- [Decision 0038 — Found by is the credit, kept by is who may change a marking, and keeping passes by offer and acceptance](decisions/0038-found-by-is-the-credit-kept-by-is-who-may-change-a-marking-and-keeping-passes-by-offer-and-acceptance.md)
+- [Decision 0039 — Other people's changes to a marking are suggestions its keeper accepts or declines](decisions/0039-other-people-s-changes-to-a-marking-are-suggestions-its-keeper-accepts-or-declines.md)
+- [Decision 0040 — An admin takes back an orphaned marking's shape and never deletes the finding](decisions/0040-an-admin-takes-back-an-orphaned-marking-s-shape-and-never-deletes-the-finding.md)
+- [Decision 0041 — The admins' shapes route alone sends the shape before a change](decisions/0041-the-admins-shapes-route-alone-sends-the-shape-before-a-change.md)
+- [Decision 0042 — Nothing drawn and not sent is replaced or thrown away without asking](decisions/0042-nothing-drawn-and-not-sent-is-replaced-or-thrown-away-without-asking.md)

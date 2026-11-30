@@ -1,0 +1,540 @@
+# The API
+
+*Reference: the current design as it stands in the code. The why lives in the decision records linked from each section; the not-yet-built work is under [Implementation status](#implementation-status). Present tense means "true today". If a claim here is stale, the code moved and this doc didn't.*
+
+The API is the FastAPI app the interface talks to. This doc covers what every route has in common: how the app is put together, the middleware and the headers it adds, errors, paging, boxes, rate limits, caching, the full list of routes, the tile and health paths, and `GET /meta`. It also covers the interface's side of the same contract: the API client in `frontend/src/api/client.ts`, the types `pnpm gen:api` generates, and the `/meta` parser in `frontend/src/api/meta.ts`. The backend's code is `backend/src/fieldclub/main.py`, `security.py`, `ratelimit.py`, `request_ids.py`, `redirects.py`, `errors.py`, `http.py`, `api/` and `schemas/common.py`, with `/meta` in `api/meta.py`, `services/meta.py` and `schemas/meta.py`. What each route does belongs to the area doc the [route table](#the-routes) names. Settings and the repository's conventions are in [Layout and conventions](layout-and-conventions.md), and how the suites run is in [Testing](testing.md).
+
+## How the app is built
+
+`main.create_app` builds the app. `discover_routers` imports every module in `fieldclub.api` and mounts its `router` under `/api/v1`, or at the root when the module sets `MOUNT_AT_ROOT = True`, as `tiles.py` and `record_tiles.py` do. A module's `dev_router` holds routes that exist only in development and test: it is mounted when `FIELDCLUB_DEV_LOGIN` is on and `FIELDCLUB_ENV` is `dev` or `test` (`Settings.dev_login_enabled`). Today it holds `POST /auth/dev-login` and `GET /auth/dev-outbox`. A module without a router, such as `api/deps.py`, is left alone. Routers stay thin: they read the request, call a service, commit and shape the reply.
+
+Endpoints are plain `def` functions, run on FastAPI's thread pool, with synchronous SQLAlchemy sessions on psycopg 3 ([Decision 0001](decisions/0001-synchronous-endpoints.md)). Three are `async`: `GET /events/stream`, and the two terrain tile routes, which hand their drawing to threads of their own (`terrain/workers.py`, [Decision 0016](decisions/0016-terrain-requests-never-wait-for-elevation-and-tiles-draw-on-threads-of-their-own.md), [Terrain](terrain.md)). The photo upload's body is read by an `async` dependency, `api/media.upload_body`, while the endpoint stays a plain `def`. The error handlers and `ratelimit.rate_limit_by_address` are `async` because they do no blocking work.
+
+Outbound HTTP goes through one shared client, `http.get_client()`, which carries a timeout (`FIELDCLUB_HTTP_TIMEOUT_S`, 20 s by default, connecting within 10 s at most) and the project's `User-Agent`. An address someone else chose, such as a link a member typed, is fetched through `safe_fetch.fetch`, which has a client of its own with guards against reaching inside the network. One connector builds a client of its own with an extra certificate (`ingest/connectors/portsmouth_gb1900_gazetteer.py`).
+
+`fieldclub-api` (`main.run`) serves the app with uvicorn on `FIELDCLUB_HOST` and `FIELDCLUB_PORT`, with uvicorn's own proxy-header handling off, and one log handler that writes the request's id into each line. After SIGTERM it ends open event streams first and waits at most `FIELDCLUB_SHUTDOWN_GRACE_S` (5 s) for other connections.
+
+When the frontend has been built, `mount_frontend` serves `frontend/dist`. Files under `/assets` are sent as immutable. Any other GET for a path no route claims gets `index.html` with `no-cache`, so a deep link such as `/f/7K3QXM` loads the app. A path under `api`, `tiles`, `healthz` or `assets` (`RESERVED_ROOTS`), or one whose last segment looks like a file name, gets the JSON 404 instead.
+
+## Rules every route follows
+
+- **Paths.** Every route but the tiles and `/healthz` is under `/api/v1`. Bodies are JSON, apart from a photo upload.
+- **Request bodies.** Every request body model is a `schemas.common.RequestModel`. An unknown field is 422 `validation_error`, strings are stripped of surrounding white space, and a string the database can't store, or free-form JSON nested too deep, is refused (`schemas/text.py`).
+- **Size.** A body is at most 1 MB (`security.BODY_MAX_BYTES`). `BodyLimitMiddleware` refuses a longer one with 413 `request_too_large` before anything reads it, whether it states its length or is sent chunked. Only `POST /media` is exempt, and it holds its body to `media.MAX_UPLOAD_BYTES` as it reads.
+- **The client header.** Every POST, PUT, PATCH and DELETE must carry `X-OpenAntiquity-Client: web`, or `auth.csrf.ClientHeaderMiddleware` answers 403 `client_header_required`. The exempt paths are the exact callback paths of the providers that post back cross-site (`auth.oauth.FORM_POST_CALLBACK_PATHS`), today `POST /auth/oauth/apple/callback`, and only for POST. The session cookie itself is [Accounts](accounts.md)'s.
+- **Writes.** Every write is rate-limited. One that stores a contribution takes `Contributor` (`api/deps.py`), which needs a signed-in account that has finished the welcome step and otherwise answers `onboarding_required`. Everything under `/mod` needs the welcome step too, reads included.
+- **Responses.** Every route has a response model, or for a body that isn't JSON its media types, or a 204, or is a redirect, so the generated client covers it. The two terrain tile routes and `/healthz` are left out of the OpenAPI schema.
+- **A finding.** Every route that names a finding finds it through `services.findings.get_finding`: a hidden finding is found only by its finder and moderators, and anyone else gets 404 `finding_not_found`. Lists leave hidden findings out, and withdrawn ones unless `state=withdrawn` is asked for. What each reader is then sent of it is [Findings](findings.md)' and [Sensitivity](sensitivity.md)'s.
+- **`actions`.** A finding's page carries `actions`, one `{allowed, reason}` for each thing the viewer might do there, worked out by running the checks the route itself runs (`services/actions.py`). The interface offers only what `actions` allows. The flags and their reasons are described in [Evidence and discussion](evidence-and-discussion.md).
+
+### The caller's address
+
+Rate limits, bans and the hashed address kept with a session use the caller's address, from `auth.deps.client_ip`.
+
+- When `FIELDCLUB_CLIENT_IP_HEADER` is set, that header alone is read, and a request without exactly one valid address in it gets the socket's. On Fly it is `Fly-Client-IP` (`fly.toml`), which Fly's proxy overwrites.
+- Otherwise the address is the `FIELDCLUB_TRUSTED_PROXY_HOPS`th entry of `X-Forwarded-For` counted from the right, every `X-Forwarded-For` line joined in order, or the socket's when the setting is 0 or the list is too short.
+- Production refuses to start with neither setting given. A Fly machine refuses to start without the header, or with `FIELDCLUB_ENV` other than `prod`.
+
+The header is believed from any sender. It is safe only because every request comes through Fly's proxy: the image binds `0.0.0.0` (`FIELDCLUB_HOST` in `infra/Dockerfile`), and Fly's private network, which is IPv6 and bypasses the proxy, reaches only a service bound to the machine's private address.
+
+### The site's other names
+
+When `FIELDCLUB_REDIRECT_HOSTS` is set, a request whose `Host` is one of those names is answered 308 with the same path and query on `FIELDCLUB_PUBLIC_URL` (`redirects.CanonicalHostMiddleware`). 308 keeps the method. A raw path that doesn't start with `/` is sent to the front page. Any other name is served, so the platform's own address and its health checks still answer. The settings refuse a list that names the public address's own host.
+
+### Middleware order
+
+From the outside in: `RequestIdMiddleware`, `SecurityHeadersMiddleware`, `CanonicalHostMiddleware` when there are names to redirect, `PrivateByDefaultMiddleware`, `ClientHeaderMiddleware`, `BodyLimitMiddleware`, then the routes and the error handlers. So every answer, a redirect and a refusal by middleware included, carries the request id and the security headers. They are middleware and not router dependencies, so no route can be added without them.
+
+### Errors
+
+Every error leaves the app as one envelope (`errors.py`):
+
+```json
+{"error": {"code": "finding_not_found", "message": "There's no finding with that id.", "details": null, "request_id": "3f2a9c01b7de4410"}}
+```
+
+`details` is present only when the error has some, and `request_id` whenever the error is raised while a request is handled.
+
+- Every error raised on purpose is a subclass of `AppError` with a stable `code`, a status and a default `message`. The interface may show `message` and decides what to do by `code`.
+- A request that fails validation is 422 `validation_error`, with `details` a list of `{field, message}`, `field` being the path to it, such as `body.title`.
+- An HTTP error from the framework takes its code from its status: `not_found`, `method_not_allowed`, `payload_too_large` and so on, `http_error` for another 4xx, `internal_error` for a 5xx.
+- Anything unexpected is 500 `internal_error`, logged with its traceback.
+- A 5xx `AppError` marked `expected`, such as `elevation_preparing`, is logged at INFO without a traceback. Every other 5xx is logged at ERROR with one.
+
+Errors every route may answer:
+
+| Status | Code | When |
+|---|---|---|
+| 400 | `invalid_bbox` | A `bbox` that isn't a box |
+| 400 | `invalid_cursor` | A page cursor that is wrong in any way |
+| 401 | `unauthorised` | Signed out where a session is needed |
+| 403 | `client_header_required` | A write without `X-OpenAntiquity-Client: web` |
+| 403 | `onboarding_required` | A contribution before the welcome step |
+| 403 | `banned` | A banned account |
+| 413 | `request_too_large` | A body over 1 MB |
+| 422 | `validation_error` | A value, parameter or `limit` that isn't allowed |
+| 429 | `rate_limited` | A limit is spent. `Retry-After` says how many seconds to wait, rounded up |
+| 500 | `internal_error` | Anything unexpected |
+
+### Request ids
+
+Every response carries `X-Request-ID`, 16 hex digits the server makes for the request and never takes from the client (`request_ids.py`). `RequestIdMiddleware` is the outermost middleware, so redirects, refusals by other middleware, 404s, tiles and event streams carry it. An error body repeats it as `error.request_id`.
+
+Each log line written while the request is handled carries it: on the event loop, in the thread pool, and on the tile threads, which run in a copy of the request's context (`terrain/workers.py`). The last-resort 500 handler, which Starlette runs outside the middleware, takes the id back from the request's scope (`request_ids.from_scope`). When an exception escapes, the middleware leaves the id bound, so the 500's access line and uvicorn's traceback carry it. Work that outlives the request logs without it: the event listener's task is made in a context of its own (`services/events.py`), and a thread such as a background fetch of a missing elevation tile starts with none.
+
+### Paging
+
+Every list comes as `Page`: `{"items": [...], "next_cursor": "..."}`, with `next_cursor` null on the last page. A list takes `limit` and `cursor` (`schemas.common.PageParams`): `limit` is 50 by default and at most 200 unless the list sets its own, and a `limit` above a list's maximum is 422 `validation_error`.
+
+- The cursor is opaque, base64 of a JSON list, at most 512 characters. A cursor that is wrong in any way is 400 `invalid_cursor`.
+- A list whose order is fixed pages by key (`paginate`). A list whose order moves as people answer pages by offset (`offset_page`), and no offset goes past 2,000 (`MAX_OFFSET`).
+- A number held in a cursor or named in a path must fit PostgreSQL's BIGINT (`MAX_ID`).
+
+### Boxes and filters
+
+A `bbox` is `west,south,east,north` in degrees: four finite numbers with west < east and south < north, inside ±180 and ±90. Anything else is 400 `invalid_bbox` (`schemas.common.parse_bbox`, `check_bbox`), and `fieldclub-ingest --bbox` takes the same boxes. A filter with several values is a repeated parameter, `category=a&category=b`, and an unknown value is 422 `validation_error`. The record tile address is the exception: its `category` is comma-separated, because a tile address is a template.
+
+### Rate limits
+
+Limits are token buckets kept in the process (`ratelimit.py`). Each named limiter gives each caller `capacity` requests over `per_seconds`, refilling steadily, and routes that share a name share a budget. Each instance keeps its own count, so the limits are a brake on abuse and not exact quotas.
+
+- `rate_limit(name, capacity, per_seconds)` keys a signed-in caller by account and anyone else by a hash of their address. An IPv6 address counts by its /64, and an IPv4 address written as IPv6 as the IPv4 address. With `contributor=True` the caller is checked first, so a refused 401 or 403 spends nothing.
+- `rate_limit_by_address` keys by address alone and never looks up a session, so a publicly cacheable answer never carries a refreshed session cookie. The tiles and `GET /squares/coverage` use it.
+- `enforce` and `enforce_key` spend a token from inside a route, for a limit that depends on what is asked.
+- A limiter holds at most 50,000 keys. When it is full, buckets that have refilled go first, then the one used longest ago.
+- `FIELDCLUB_RATELIMIT_ENABLED=false` switches every limit off.
+
+Each route's own numbers are in its area doc.
+
+### Caching
+
+`PrivateByDefaultMiddleware` (`main.py`) sends a response that sets no cache policy of its own as `private, no-cache`, with `Vary: Cookie`, because most answers depend on who is asking. A response that sets a cookie is sent `private, no-store` whatever the route said. A route marks itself with `deps.private` or `deps.shared`.
+
+Only answers that are the same for everyone are publicly cacheable:
+
+| Answer | Cache-Control |
+|---|---|
+| `/meta`, `GET /sources`, `GET /sources/refresh-state`, record search, nearby records, a record's page (`deps.shared`) | `public, max-age=300` |
+| `GET /squares/coverage` | `public, max-age=300` |
+| `GET /terrain/coverage` | `public, max-age=60`, with an ETag |
+| `GET /context/live-sources` | `public, max-age=86400` |
+| `GET /context/links` | `public, max-age=3600` |
+| A tile asked for with the current `?v=` | `public, max-age=31536000, immutable` |
+| A tile without it | `public, max-age=3600`, and for a record tile `stale-while-revalidate=86400` as well |
+
+`tests/test_routes.py` marks each public route with `public` and fails when a route's policy and its row disagree, or when a public answer differs between a signed-in member and a signed-out visitor.
+
+### Security headers
+
+`security.SecurityHeadersMiddleware` adds to every response that hasn't set its own: `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`, `Referrer-Policy: strict-origin-when-cross-origin`, `Cross-Origin-Opener-Policy: same-origin`, `Permissions-Policy: camera=(), microphone=(), payment=(), usb=(), geolocation=(self)`, and, when `FIELDCLUB_PUBLIC_URL` is https, `Strict-Transport-Security: max-age=31536000; includeSubDomains`. The app goes by the setting because the proxy in front of it speaks plain http.
+
+Every response also carries a `Content-Security-Policy`, from `security.content_security_policy`:
+
+| Directive | Allows |
+|---|---|
+| `default-src`, `script-src`, `font-src`, `manifest-src` | `'self'` alone. No inline script and no `eval` |
+| `style-src` | `'self'` and the hash of each inline `<style>` block in the built `index.html` (`inline_style_hashes`). An inline `<script>` in the shell fails an assertion |
+| `img-src` | `'self'`, `data:`, `blob:`, the map hosts and the video thumbnail hosts (`VIDEO_IMAGE_HOSTS`: `i.ytimg.com`, `i0` to `i9.ytimg.com`, `i.vimeocdn.com`) |
+| `connect-src` | `'self'`, the map hosts and the live-source hosts |
+| `worker-src`, `child-src` | `'self'` and `blob:`, for MapLibre's workers |
+| `frame-src`, `object-src`, `base-uri`, `frame-ancestors` | `'none'` |
+| `form-action` | `'self'` |
+
+Over https the policy ends with `upgrade-insecure-requests`. The map hosts (`map_hosts`) are the origins of every tile, TileJSON and glyph address in `layers.py`'s `VIEWS`, `DEM` and `OVERLAYS`. The live-source hosts (`live_source_hosts`) are the origins of every shown source's `endpoint` in `data/live_sources.json` (`services.context.shown_live_sources`). An address in either catalogue must be https or a path on this site. The policy is worked out once, when the app is built. A photo (`api/media.py`, `default-src 'none'; sandbox`) and the printable investigation report send stricter policies of their own, which win. The development docs pages go without the policy, because Swagger UI loads from a CDN.
+
+Production serves no API docs and no `/api/openapi.json`. Elsewhere they are at `/api/docs` and `/api/openapi.json`. `fieldclub-openapi` writes the schema to stdout, development-only routes included, so the generated client is the same on every machine.
+
+## The routes
+
+This is every route the app serves, as `tests/test_routes.py` lists them in `ROUTES`. That test fails when the app has a route the table doesn't list, so a new route arrives with its row, and its leak test when it returns a position. All paths below are under `/api/v1` unless they start with `/tiles` or `/healthz`.
+
+### Accounts and people
+
+| Route | What | Described in |
+|---|---|---|
+| `GET /auth/me` | The signed-in person, 401 signed out | [Accounts](accounts.md) |
+| `GET /auth/session` | The person or null, never an error | [Accounts](accounts.md) |
+| `PATCH /auth/me` | Change name, handle, bio or settings | [Accounts](accounts.md) |
+| `DELETE /auth/me` | Delete the account | [Accounts](accounts.md) |
+| `POST /auth/welcome` | The welcome step | [Accounts](accounts.md) |
+| `POST /auth/logout`, `POST /auth/logout-everywhere` | End this session, or all of them | [Accounts](accounts.md) |
+| `GET /auth/handle-suggestion` | A free handle | [Accounts](accounts.md) |
+| `GET /auth/oauth/{provider}/start` | Start a provider sign-in | [Accounts](accounts.md) |
+| `GET` and `POST /auth/oauth/{provider}/callback` | A provider's return | [Accounts](accounts.md) |
+| `POST /auth/email/start`, `POST /auth/email/verify` | The emailed link | [Accounts](accounts.md) |
+| `POST /auth/dev-login`, `GET /auth/dev-outbox` | Development and test only | [Accounts](accounts.md) |
+| `GET /users/{handle}` | A person's page | [Accounts](accounts.md) |
+| `GET /users/{handle}/findings` | Their findings | [Accounts](accounts.md) |
+| `GET /users/{handle}/contributions` | Their evidence, comments, mentions, or their own second looks | [Accounts](accounts.md) |
+| `GET /users/{handle}/points` | A person's own itemised points | [Confidence](confidence.md) |
+
+### Findings and markings
+
+| Route | What | Described in |
+|---|---|---|
+| `GET /findings` | List, filter, or GeoJSON for the map | [Findings](findings.md) |
+| `POST /findings` | Mark a finding | [Findings](findings.md) |
+| `GET /findings/{public_id}` | A finding's page | [Findings](findings.md) |
+| `PATCH /findings/{public_id}` | Change it, its shape included | [Findings](findings.md) |
+| `POST /findings/{public_id}/withdraw` | Withdraw it | [Findings](findings.md) |
+| `PUT /findings/{public_id}/sensitivity` | Raise its level | [Sensitivity](sensitivity.md) |
+| `GET /findings/export`, `GET /findings/{public_id}/export` | Download a filtered set, or one | [Evidence and discussion](evidence-and-discussion.md) |
+| `POST /findings/{public_id}/suggestions` | Suggest a change to the shape | [Findings](findings.md) |
+| `DELETE /findings/{public_id}/suggestions/{suggestion_id}` | Withdraw a suggestion | [Findings](findings.md) |
+| `POST /findings/{public_id}/suggestions/{suggestion_id}/accept`, `/decline` | The keeper decides | [Findings](findings.md) |
+| `PUT` and `DELETE /findings/{public_id}/keeping/offer` | Offer the keeping, or take the offer back | [Findings](findings.md) |
+| `POST /findings/{public_id}/keeping/accept` | Take the keeping on | [Findings](findings.md) |
+
+### Second looks and help wanted
+
+| Route | What | Described in |
+|---|---|---|
+| `PUT /findings/{public_id}/observation` | Give a second look | [Confidence](confidence.md) |
+| `POST /findings/{public_id}/observation/reveal` | The detail of a second look, and the reveal | [Confidence](confidence.md) |
+| `DELETE /findings/{public_id}/observation` | Withdraw one's answer | [Confidence](confidence.md) |
+| `GET /findings/{public_id}/observations` | The answers given | [Confidence](confidence.md) |
+| `GET /review/next` | Blind review cards | [Confidence](confidence.md) |
+| `GET /review/tasks` | Help wanted, grouped by next step | [Confidence](confidence.md) |
+
+### Evidence, discussion, mentions and photos
+
+| Route | What | Described in |
+|---|---|---|
+| `POST /findings/{public_id}/evidence` | Add evidence | [Evidence and discussion](evidence-and-discussion.md) |
+| `DELETE /evidence/{evidence_id}` | Remove one's own | [Evidence and discussion](evidence-and-discussion.md) |
+| `PUT /evidence/{evidence_id}/vote` | Vote on it | [Evidence and discussion](evidence-and-discussion.md) |
+| `POST /evidence/{evidence_id}/verify` | Verify an official item | [Evidence and discussion](evidence-and-discussion.md) |
+| `GET` and `POST /findings/{public_id}/comments` | Comments | [Evidence and discussion](evidence-and-discussion.md) |
+| `DELETE /comments/{comment_id}` | Remove one's own comment | [Evidence and discussion](evidence-and-discussion.md) |
+| `PUT` and `DELETE /findings/{public_id}/follow` | Follow or stop following | [Evidence and discussion](evidence-and-discussion.md) |
+| `GET` and `POST /findings/{public_id}/mentions` | Mentions | [Evidence and discussion](evidence-and-discussion.md) |
+| `DELETE /mentions/{mention_id}` | Remove one's own mention | [Evidence and discussion](evidence-and-discussion.md) |
+| `POST /mentions/preview` | A link's preview | [Evidence and discussion](evidence-and-discussion.md) |
+| `GET /mentions/recent` | The newest mentions | [Evidence and discussion](evidence-and-discussion.md) |
+| `POST /media` | Upload a photo, as the request body | [Evidence and discussion](evidence-and-discussion.md) |
+| `GET /media/{media_id}` | A photo | [Evidence and discussion](evidence-and-discussion.md) |
+| `GET /mod/media`, `POST /mod/media/{media_id}/approve`, `/reject` | The photo approval queue | [Evidence and discussion](evidence-and-discussion.md) |
+
+### Investigations and scanning
+
+| Route | What | Described in |
+|---|---|---|
+| `GET` and `POST /investigations` | List or start one | [Investigations](investigations.md) |
+| `GET`, `PATCH` and `DELETE /investigations/{public_id}` | One investigation | [Investigations](investigations.md) |
+| `GET` and `POST /investigations/{public_id}/items` | Its items | [Investigations](investigations.md) |
+| `PATCH` and `DELETE /investigations/{public_id}/items/{item_id}` | One item | [Investigations](investigations.md) |
+| `POST /investigations/{public_id}/items/{item_id}/move` | Reorder an item | [Investigations](investigations.md) |
+| `GET /investigations/{public_id}/members` | Its members | [Investigations](investigations.md) |
+| `PUT` and `DELETE /investigations/{public_id}/members/{handle}` | Invite, remove, leave or decline | [Investigations](investigations.md) |
+| `POST /investigations/{public_id}/invitation` | Accept an invitation | [Investigations](investigations.md) |
+| `GET /investigations/{public_id}/export` | GeoJSON, CSV or the printable report | [Investigations](investigations.md) |
+| `GET /squares/next` | A square to scan | [Investigations](investigations.md) |
+| `PUT /squares/{ref}` | One's result for a square | [Investigations](investigations.md) |
+| `GET /squares/coverage` | Scans per square | [Investigations](investigations.md) |
+
+### Records, places and terrain
+
+| Route | What | Described in |
+|---|---|---|
+| `GET /records/search`, `GET /records/nearby` | Find records | [Records](records.md) |
+| `GET /records/{record_id}` | A record's page | [Records](records.md) |
+| `GET /records/{record_id}/findings` | The findings linked to it that the viewer sees exactly | [Records](records.md) |
+| `GET /sources` | Every enabled source | [Records](records.md) |
+| `GET /sources/refresh-state` | How the refresh is going | [Ingest](ingest.md) |
+| `GET /findings/{public_id}/suggested-records` | Records that may describe a finding | [Records](records.md) |
+| `GET /context/live-sources` | The sources the browser queries itself | [Records](records.md) |
+| `GET /context/links` | Links to outside viewers for a point | [Records](records.md) |
+| `GET /geo/search` | The search box | [Records](records.md) |
+| `GET /geo/point` | Grid reference, nation, county, height and nearest place of a point | [Terrain](terrain.md) |
+| `POST /terrain/profile` | Heights along a line | [Terrain](terrain.md) |
+| `GET /terrain/coverage` | The 5 km tiles with 1 m elevation | [Terrain](terrain.md) |
+| `GET /tiles/lidar/{style}/{z}/{x}/{y}.png` | A terrain view, 512 px | [Terrain](terrain.md) |
+| `GET /tiles/dem/{z}/{x}/{y}.png` | Elevation in Terrarium encoding, 512 px | [Terrain](terrain.md) |
+| `GET /tiles/records/{z}/{x}/{y}.mvt` | Records as vector tiles | [Records](records.md) |
+
+### Activity
+
+| Route | What | Described in |
+|---|---|---|
+| `GET /activity` | The activity feed | [Activity](activity.md) |
+| `GET /events/stream` | Server-sent events | [Activity](activity.md) |
+| `GET /notifications` | One's notifications, with `unread_count` | [Activity](activity.md) |
+| `POST /notifications/read` | Mark them read | [Activity](activity.md) |
+
+### Reports and moderation
+
+| Route | What | Described in |
+|---|---|---|
+| `POST /reports` | Report something | [Moderation](moderation.md) |
+| `GET /mod/reports`, `POST /mod/reports/{report_id}/resolve` | The report queue | [Moderation](moderation.md) |
+| `POST /mod/{findings,comments,evidence,mentions,media,investigations}/{target_id}/hide` and `/unhide` | Hide or show again, twelve routes from `moderation._HIDE_PATHS` | [Moderation](moderation.md) |
+| `PUT /mod/findings/{public_id}/sensitivity` | A moderator sets the level | [Sensitivity](sensitivity.md) |
+| `GET /mod/users/eligible` | Members with points enough for trusted | [Moderation](moderation.md) |
+| `GET /mod/users/{handle}` | One account, as moderators see it | [Moderation](moderation.md) |
+| `PUT /mod/users/{handle}/role` | Change a role | [Moderation](moderation.md) |
+| `POST /mod/users/{handle}/ban`, `/unban` | Ban or lift a ban | [Moderation](moderation.md) |
+| `GET /mod/actions` | The moderation log | [Moderation](moderation.md) |
+| `GET /mod/markings/orphaned` | Markings without a keeper, admins only | [Findings](findings.md) |
+| `GET /mod/findings/{public_id}/shapes` | A marking's earlier shapes, admins only | [Findings](findings.md) |
+| `PUT /mod/findings/{public_id}/marking` | Take back an orphaned marking's shape, admins only | [Findings](findings.md) |
+
+### The app itself
+
+| Route | What | Described in |
+|---|---|---|
+| `GET /meta` | The meta document | [The meta document](#the-meta-document) |
+| `GET /healthz` | `{"status": "ok", "version": ...}` for the platform's probes | This doc |
+
+## Tiles and health
+
+The tile routes sit outside `/api/v1`, so a CDN can cache them by path. Each address may ask for 2,400 terrain tiles and, from a separate budget, 2,400 record tiles a minute (`TILES_PER_MINUTE` in `api/tiles.py` and `api/record_tiles.py`), counted by address alone with `rate_limit_by_address`. The terrain tile routes are left out of the OpenAPI schema, since the interface takes tile addresses from `/meta`. The record tile route is in it.
+
+Every tile carries an ETag and answers `If-None-Match` with 304 through one helper, `api.deps.not_modified`, which `GET /terrain/coverage` uses too. A 304 repeats the ETag and the cache policy. The addresses in `/meta` carry `?v=`, a token of everything that could change the tile, and a tile asked for with the current token is sent as immutable. What goes into each token, the zoom ranges and the refusals are [Terrain](terrain.md)'s and [Records](records.md)'.
+
+`GET /healthz` sits outside `/api/v1` and the schema, needs no session, and answers `{"status": "ok", "version": ...}` with the package version.
+
+## The meta document
+
+`GET /meta` is the one place the interface learns vocabularies, layers, sign-in providers, sources, notices, the terrain's state, the ladder's numbers and the limits on shapes (`api/meta.py`, `services/meta.build_meta`, `schemas/meta.py`). It needs no session and no client header. It is the same for everyone and is sent `public, max-age=300`. The tile addresses' `?v=` tokens change with an ingest or a new edition, so a copy is kept for five minutes only. Its top-level keys come in this order: `app`, `auth`, `vocab`, `layers`, `sources`, `notices`, `terrain`, `ladder`, `shapes`.
+
+```json
+{
+  "app": {"name": "OpenAntiquity", "version": "0.1.0", "contribution_licence": "CC BY 4.0", "contribution_licence_url": "https://creativecommons.org/licenses/by/4.0/", "contact": null, "commit": "0123456789abcdef0123456789abcdef01234567", "report_email": null},
+  "auth": {
+    "providers": [{"id": "google", "label": "Google", "enabled": true}, {"id": "email", "label": "Email link", "enabled": true}],
+    "dev_login": false, "age_bands": ["16_17", "18_plus"], "terms": {"summary": "...", "url": "/about#terms"}
+  },
+  "vocab": {
+    "feature_classes": [{"id": "enclosure", "label": "Enclosure", "hint": "...", "fish_term": "ENCLOSURE", "sensitivity": "open"}],
+    "periods": [{"id": "iron_age", "label": "Iron Age", "hint": "800 BC to AD 43"}],
+    "evidence_kinds": [{"id": "aerial", "label": "Aerial photo", "strand": "aerial", "group": "desk", "hint": "...", "follow_up": "none"}],
+    "tiers": [{"id": "seen", "label": "Seen by others", "description": "...", "base_score": 30}],
+    "states": [{"id": "known", "label": "Matches a known record", "description": "..."}],
+    "checks": [{"id": "not_modern", "question": "Could it be modern?", "hint": "..."}],
+    "explanations": [{"id": "modern", "label": "Modern feature", "hint": "..."}],
+    "mention_kinds": [{"id": "video", "label": "Video"}],
+    "record_categories": [{"id": "designation", "label": "Designations", "colour": "#ff2f99"}],
+    "report_reasons": [{"id": "spam", "label": "Spam", "hint": "...", "due_hours": null}],
+    "next_steps": [{"id": "need_strand", "label": "Another kind of evidence", "description": "...", "met_by": "evidence", "evidence_kinds": ["lidar_view", "aerial", "historic_map", "record_link", "document"], "record_relations": ["part_of", "related"], "outcome": null, "stance": "supports", "endorsement": "if_added_by_finder", "needs_verification": false}],
+    "link_shows": [{"id": "historic_maps", "label": "Old maps", "description": "..."}],
+    "link_coverages": [{"id": "gb", "label": "Great Britain"}],
+    "link_verified": [{"id": "redirect_only", "label": "Redirects", "description": "..."}],
+    "sensitivity_levels": [{"id": "protected", "label": "Protected", "who_sees": "...", "square_sentence": "... Sign in to see it.", "exact_for": ["member", "finder", "trusted", "expert", "moderator"]}]
+  },
+  "layers": {
+    "views": [
+      {"id": "composite", "title": "Composite", "description": "...", "group": "lidar", "type": "raster", "tiles": ["/tiles/lidar/composite/{z}/{x}/{y}.png?v=3f2a9c01b7de"], "tile_size": 512, "minzoom": 7, "maxzoom": 16, "attribution": "...", "licence": "Open Government Licence v3.0", "licence_url": "...", "reuse": "open", "bounds": null, "default": true},
+      {"id": "raking", "title": "Raking light", "group": "lidar", "type": "raking", "description": "...", "attribution": "...", "licence": "...", "licence_url": "...", "reuse": "open"}
+    ],
+    "dem": {"tiles": ["/tiles/dem/{z}/{x}/{y}.png?v=8c41d07e5a26"], "tile_size": 512, "encoding": "terrarium", "minzoom": 7, "maxzoom": 16, "attribution": "...", "licence": "...", "licence_url": "...", "reuse": "open"},
+    "overlays": [
+      {"id": "osm", "title": "OpenStreetMap", "type": "openmaptiles", "tilejson": "...", "glyphs": "...", "default_opacity": 0.8, "attribution": "...", "licence": "Open Database License 1.0", "licence_url": "...", "reuse": "share_alike"},
+      {"id": "records", "title": "Heritage records", "type": "records", "tiles": ["/tiles/records/{z}/{x}/{y}.mvt?v=5be0c2d19a47"]},
+      {"id": "findings", "title": "Findings", "type": "findings"},
+      {"id": "coverage", "title": "Scan coverage", "type": "coverage"}
+    ],
+    "initial_view": {"center": [-1.8542, 51.4286], "zoom": 14}
+  },
+  "sources": [{"key": "nhle-scheduled", "name": "...", "publisher": "...", "licence": "...", "licence_url": "...", "attribution": "...", "reuse": "open", "licence_label": "OGL v3", "credit": "...", "homepage": "...", "coverage": "...", "category": "designation", "access": "bulk", "record_count": 0, "last_ingest_at": null}],
+  "notices": {"field_visit": {"england": ["..."], "scotland": ["..."], "wales": ["..."], "northern_ireland": ["..."]}, "field_visit_16_17": "...", "sensitivity": "...", "find_reporting": {"england": {"scheme": "Portable Antiquities Scheme", "url": "https://finds.org.uk/", "text": "..."}}},
+  "terrain": {"fine_minzoom": 13, "catalogue_tiles": 5877, "mirrored_tiles": 430, "overview": {"built": true, "built_at": "2026-11-10T09:00:00Z", "tiles": 412, "covers_mirror": false}},
+  "ladder": {
+    "weights": {"member": 1.0, "trusted": 1.5, "expert": 3.0},
+    "seen": {"weight": 2.0, "observers": 2, "ratio": 0.6666666666666666},
+    "corroborated": {"strands": 2, "class_agreement": 0.6666666666666666, "class_people": 2, "class_support": 2.0},
+    "probable": {"check_weight": 2.0, "check_margin": 2.0, "seen_without_reviewer": 7.0},
+    "evidence": {"endorsement_weight": 1.0, "known_weight": 2.0},
+    "disputed": {"weight": 2.0, "ratio_low": 0.33, "ratio_high": 0.6666666666666666},
+    "ruled_out": {"unseen": 3.0, "ratio": 0.33, "explanation": 3.0}
+  },
+  "shapes": {"path_max_points": 5000, "shape_max_vertices": 50000, "shape_max_across_m": 25000, "line_max_length_m": 600000, "shape_max_gap_m": 1000, "curve": "catmull-rom-centripetal-1", "looked_at_max_move_m": 250, "looked_at_min_kept": 0.75}
+}
+```
+
+### `app`
+
+| Field | Holds |
+|---|---|
+| `name`, `version` | `fieldclub.APP_NAME` and the package version |
+| `contribution_licence`, `contribution_licence_url` | The licence contributions are published under, and its page (`vocab.CONTRIBUTION_LICENCE`, `CONTRIBUTION_LICENCE_URL`) |
+| `contact` | `FIELDCLUB_CONTACT`, an email or web address, or null when it is unset or blank |
+| `commit` | The commit the running image was built from, 40 hex digits, read from `FLY_IMAGE_REF` (`registry.fly.io/<app>:<commit>`, with or without `@sha256:<digest>` after it) by `config.commit_from_image`. Null off Fly or for any other form |
+| `report_email` | `FIELDCLUB_REPORT_EMAIL`, where the problem report's email link writes, or null. The report form is [The interface](interface.md)'s |
+
+### `auth`
+
+| Field | Holds |
+|---|---|
+| `providers` | Every sign-in provider in the order the sign-in sheet shows them, each `{id, label, enabled}`. `enabled` is true only when its flow is built and its credentials are configured (`auth.providers.provider_statuses`) |
+| `dev_login` | True where `POST /auth/dev-login` exists |
+| `age_bands` | The bands `POST /auth/welcome` accepts, youngest first, from `FIELDCLUB_MIN_AGE` (`auth.onboarding.allowed_age_bands`) |
+| `terms` | `{summary, url}` from `FIELDCLUB_TERMS_SUMMARY` and `FIELDCLUB_TERMS_URL`. `url` is a path on this site or a full https address |
+
+What these mean for signing in is [Accounts](accounts.md)'.
+
+### `vocab`
+
+Each list is built from a table in `vocab.py`, in the table's order. `vocab._check_complete` asserts at import that each descriptive table matches its enum.
+
+| Field | Each item | Meaning in |
+|---|---|---|
+| `feature_classes` | `id`, `label`, `hint`, `fish_term`, and `sensitivity`, the level a new finding of the class starts at (`sensitivity.default_sensitivity`) | [Findings](findings.md), [Sensitivity](sensitivity.md) |
+| `periods` | `id`, `label`, `hint` | [Findings](findings.md) |
+| `evidence_kinds` | `id`, `label`, `strand`, `group`, `hint`, and `follow_up`: `field` or `official` for the kinds whose adding is logged as `followup_logged` (`services.findings.FIELD_KINDS`, `OFFICIAL_KINDS`, read by `services.meta.follow_up`), `none` for the rest | [Evidence and discussion](evidence-and-discussion.md) |
+| `tiers` | `id`, `label`, `description`, `base_score` | [Confidence](confidence.md) |
+| `states` | `id`, `label`, `description` | [Confidence](confidence.md) |
+| `checks` | `id`, `question`, `hint` | [Confidence](confidence.md) |
+| `explanations` | `id`, `label`, `hint` | [Confidence](confidence.md) |
+| `mention_kinds` | `id`, `label` | [Evidence and discussion](evidence-and-discussion.md) |
+| `record_categories` | `id`, `label`, `colour` | [Records](records.md) |
+| `report_reasons` | `id`, `label`, `hint`, `due_hours` (null where no deadline applies) | [Moderation](moderation.md) |
+| `next_steps` | `confidence.STEP_RULES`: `id` (the step code), `label` and `description` naming its work for the help-wanted lists, `met_by` (`second_look` or `evidence`), `evidence_kinds`, `record_relations`, `outcome`, `stance`, `endorsement` (`not_needed`, `if_added_by_finder` or `unless_added_by_trusted_other`) and `needs_verification` | [Confidence](confidence.md) |
+| `link_shows`, `link_coverages`, `link_verified` | The words for the `shows`, `coverage` and `verified` values of `GET /context/links` | [Records](records.md) |
+| `sensitivity_levels` | `id`, `label`, `who_sees`, `square_sentence` (null for open) and `exact_for`, the viewers who see the exact place, in `vocab.SensitivityViewer` order | [Sensitivity](sensitivity.md) |
+
+### `layers`
+
+The layer catalogue, from `layers.build_layers` with the record tiles' address given the current token (`services.meta.build_layers_for`).
+
+| Field | Holds |
+|---|---|
+| `views` | The main and comparison layers, grouped `lidar`, `imagery`, `historic`, `map`, `geology` in that order. A `raster` view has `tiles`, `tile_size`, `minzoom`, `maxzoom`, `bounds` and `default`. The one `raking` view is drawn in the browser from `dem`. Every view carries `attribution`, `licence`, `licence_url` and `reuse` |
+| `dem` | The elevation tiles: `tiles`, `tile_size`, `encoding` (`terrarium`), the zooms and the terms |
+| `overlays` | `openmaptiles` (`tilejson`, `glyphs`, `default_opacity` and terms), `records` (`tiles`), `findings` (fetched from `GET /findings?format=geojson`, never tiled) and `coverage` |
+| `initial_view` | `center` as longitude then latitude, and `zoom` |
+
+Every layer someone else publishes carries its attribution, licence and reuse class ([Decision 0004](decisions/0004-field-club-is-non-commercial.md)). What each layer is, and which are offered or held back, is [Map](map.md)'s, and the terrain views and their tokens [Terrain](terrain.md)'s.
+
+### `sources`
+
+The same list, in the same order and shape, as `GET /sources`: every enabled source (`schemas.records.SourceOut`, `services.meta.list_sources`). What each field means is [Records](records.md)'.
+
+### `notices`
+
+| Field | Holds |
+|---|---|
+| `field_visit` | Lines for a visit to the ground, by nation: `england`, `scotland`, `wales`, `northern_ireland` (`vocab.FIELD_VISIT_NOTICES`) |
+| `field_visit_16_17` | Shown with them to an account in the 16 to 17 band |
+| `sensitivity` | The general sentence about protected places (`vocab.SENSITIVITY_NOTICE`) |
+| `find_reporting` | Where to report an object found, by nation, each `{scheme, url, text}`, `url` null where there is no one address (`vocab.FIND_REPORTING`, [Decision 0005](decisions/0005-sensitive-findings-are-generalised-by-viewer.md), item 9) |
+
+### `terrain`
+
+| Field | Holds |
+|---|---|
+| `fine_minzoom` | The zoom from which terrain is drawn from the 1 m data |
+| `catalogue_tiles` | How many 5 km tiles of 1 m elevation exist |
+| `mirrored_tiles` | How many the mirror holds, or null when it couldn't be listed |
+| `overview` | `built` (null when its state couldn't be read), `built_at`, `tiles`, and `covers_mirror`, whether the build holds every tile the mirror holds |
+
+What these mean is [Terrain](terrain.md)'s.
+
+### `ladder`
+
+The confidence engine's `Thresholds`, every field once, and the role weights, read from the engine at each request and never copied (`services.meta.build_ladder`, `services.confidence.THRESHOLDS`, `vocab.role_weight`).
+
+| Field | Holds |
+|---|---|
+| `weights` | `member`, `trusted`, `expert` |
+| `seen` | `weight`, `observers`, `ratio` |
+| `corroborated` | `strands`, `class_agreement`, `class_people`, `class_support` |
+| `probable` | `check_weight`, `check_margin`, `seen_without_reviewer` |
+| `evidence` | `endorsement_weight`, `known_weight` |
+| `disputed` | `weight`, `ratio_low`, `ratio_high` |
+| `ruled_out` | `unseen`, `ratio`, `explanation` |
+
+What each number decides is [Confidence](confidence.md)'s. The ratios are sent as floats: `disputed.ratio_low` and `ruled_out.ratio` are 0.33 in the engine itself, and the others are `2 / 3` as a float.
+
+### `shapes`
+
+The limits on a finding's line or shape and the curve's name, from `services.shapes` and `services.looked_at`. They are described in [Findings](findings.md#limits).
+
+### Tests
+
+`backend/tests/api/test_meta.py` holds the document's keys, each vocabulary's shape, the providers, the notices, the caching, the next-step rules and the ladder to the code that makes them. `tests/test_routes.py` lists every route, and `tests/test_security.py` checks the headers, the policy, the body limit, the tile limits and that production serves no docs.
+
+## The interface's client
+
+`frontend/src/api/client.ts` is the one place the interface talks to the API.
+
+- `apiFetch(path, request)` asks `/api/v1` + `path`, with the session cookie (`credentials: "include"`) and `Accept: application/json`. Every method but GET and HEAD carries `X-OpenAntiquity-Client: web`. A list in `query` is sent as a repeated parameter. A body is sent as JSON, or a `file` as itself with its own type. `cache` passes through to `fetch`.
+- A failed answer becomes an `ApiError` with `status`, `code` and `message` from the envelope, `details` when it is an object, `fields` when `details` is a list of `{field, message}`, `requestId` from the envelope or `X-Request-ID`, and `retryAfterMs` from `Retry-After`. An answer without the envelope gets the code `http_<status>`, and a 502, 503 or 504 a message saying the server may be restarting. A dropped connection is status 0, `network_error`, and a reply that isn't JSON is `bad_response`.
+- Every 401 is told to `onUnauthorised` listeners and every 403 to `onForbidden` listeners, which is how the session learns someone was signed out or still owes the welcome step.
+- `isTransient` is true for status 0 or a 5xx. `isEndpointMissing` is true for 404, 405 or 501, and `useOptionalEndpointQuery` stops asking an endpoint the server answered that way.
+- `apiUpload` posts a file through `XMLHttpRequest` so it can report progress, with the same errors and listeners.
+- A failure is kept for a problem report unless the caller aborted it or listed its status in `expected` (`api/failures.ts`, described in [The interface](interface.md)).
+
+### Generated types
+
+`pnpm gen:api` (`frontend/scripts/gen-api.mjs`) runs `uv run fieldclub-openapi` in `backend/` and writes two files: `src/api/schema.d.ts`, the types `openapi-typescript` makes from the schema, and `src/api/paths.ts`, every path below `/api/v1` with its parameters as `{name}`. Nothing is written unless both steps succeed. It then type-checks `scripts/schema-compat.ts` with `tsconfig.schema.json`, which fails when the generated `Meta` no longer fits the hand-written one in `src/api/meta.ts`. Both generated files are committed. Feature folders take their request and response types from `schema.d.ts`.
+
+### Reading `/meta`
+
+`useMeta` (`src/api/useMeta.ts`) fetches `/meta` once and keeps it for the life of the page, retrying a transient failure once after 600 ms. `fetchMeta` hands the answer to `parseMeta`. When `parseMeta` refuses it, `fetchMeta` asks once more with `cache: "reload"`, past the browser's cache, because a browser may hand a new interface the old server's copy for up to five minutes after a deploy. A second refusal fails the query. The shell then shows nothing but "The map couldn't start", the parser's message and "Try again" (`BootScreen` in `features/shell/Shell.tsx`).
+
+`parseMeta` (`src/api/meta.ts`) checks what the interface can't work without and throws `MetaError` for anything else:
+
+- `app.name`, `app.contribution_licence` and `app.contribution_licence_url` as text, and `app.contact`, `app.commit` and `app.report_email` each text or null, so each must be present;
+- `auth.providers`, each with `id`, `label` and `enabled`, and `auth.age_bands`, a list of text when present;
+- every `vocab` list, each `sensitivity_levels` item's words and `exact_for`, each evidence kind's `follow_up`, each link term's `id` and `label`, each next step's `id`, words, `met_by` and `evidence_kinds`, and each record category's `colour` as something MapLibre reads (`isColour`);
+- `sources` a list, and `notices.field_visit_16_17` and `notices.find_reporting`;
+- every number in `shapes` and its `curve`, and every number in each part of `ladder` (`LADDER_FIELDS`);
+- `terrain.fine_minzoom` and `terrain.overview.built`;
+- the layer catalogue: views with unique ids, a known group and type, tiles, tile size, a zoom range that runs forwards and bounds of four numbers, at most one raking view; `dem` with tiles, tile size, zooms and a `terrarium` or `mapbox` encoding; overlays with unique ids, at most one of each type and what each type needs; and `initial_view`.
+
+It doesn't check `auth.dev_login`, `auth.terms`, the layers' terms, `terrain.mirrored_tiles` or `covers_mirror`, which the types mark as possibly absent or the map does without.
+
+## Constraints
+
+- **A required field of `/meta` ships first.** A field `parseMeta` requires has to be in the API's answer in the same release as the interface that requires it, or an earlier one. Otherwise the new interface, reading the old server's `/meta` after asking past the cache, refuses it and shows only "The map couldn't start". An earlier version serving beside a new one during a deploy is the case to plan for.
+- **A new host goes in a catalogue first.** The policy's `img-src` and `connect-src` list only the hosts in `layers.py` and `data/live_sources.json`, so the browser refuses tiles, images or live records from any other. A host the interface uses has to be added there, as an https address, before it is used. The policy is worked out once when the app is built, so a host added to a list at run time isn't in it.
+- **A new route needs its row.** `tests/test_routes.py` fails for a route `ROUTES` doesn't list: it must say whether it is a write and who may make it, how it leaves hidden things out, whether it is public, and name its leak test when it returns a position.
+- **The client header can't be skipped.** Only an exact path in `FORM_POST_CALLBACK_PATHS`, for POST, is exempt. A pattern can't be.
+- **Rate limits are per process.** With several machines each keeps its own buckets.
+- **No inline script.** The app shell must not hold an inline `<script>`, and editing its inline `<style>` changes the hash the policy allows, worked out from the built `index.html`.
+- **Offsets stop at 2,000** on every list paged by offset.
+- **The caller's address is believed from the header** named by `FIELDCLUB_CLIENT_IP_HEADER`. Binding the service to `::` or `fly-local-6pn` would let another machine in the Fly organisation choose its own address.
+
+## Implementation status
+
+**Implemented:**
+
+| Part | Where |
+|---|---|
+| The app, its middleware and the frontend fallback | `backend/src/fieldclub/main.py` |
+| Security headers, the policy and the body limit | `backend/src/fieldclub/security.py` |
+| The client header | `backend/src/fieldclub/auth/csrf.py` |
+| Redirects from the site's other names | `backend/src/fieldclub/redirects.py` |
+| Request ids | `backend/src/fieldclub/request_ids.py` |
+| Errors | `backend/src/fieldclub/errors.py` |
+| Rate limits | `backend/src/fieldclub/ratelimit.py` |
+| Paging, boxes and request bodies | `backend/src/fieldclub/schemas/common.py` |
+| Router helpers and caching | `backend/src/fieldclub/api/deps.py` |
+| The meta document | `backend/src/fieldclub/api/meta.py`, `services/meta.py`, `schemas/meta.py` |
+| The outbound client | `backend/src/fieldclub/http.py` |
+| The interface's client, generated types and `/meta` parser | `frontend/src/api/client.ts`, `schema.d.ts`, `paths.ts`, `meta.ts`, `useMeta.ts`, `frontend/scripts/gen-api.mjs`, `schema-compat.ts` |
+
+**Deferred:**
+
+| Part | Gap | Tracking |
+|---|---|---|
+| The protected level's words | `vocab.sensitivity_levels[].who_sees` for `protected` is three sentences, with the rule about downloads inside it, not a field of its own | [Interface leftovers](../plans/interface-leftovers.md) |
+| The disputed share | `ladder.disputed.ratio_low` and `ladder.ruled_out.ratio` are 0.33, not an exact fraction | [Interface leftovers](../plans/interface-leftovers.md) |
+| Moderators' and admins' weight | No field of `/meta` says that moderators and admins weigh as trusted. `ladder.weights` has `member`, `trusted` and `expert` alone | [Interface leftovers](../plans/interface-leftovers.md) |
+| The points needed for trusted | No route gives it. The interface holds 50 as `TRUSTED_AT` (`features/moderation/access.ts`) | [Interface leftovers](../plans/interface-leftovers.md) |
+| Which parts of moderation a role opens | Copied from the server's checks into `isModerator`, `isAdmin` and `mayApprovePhotos` (`features/moderation/access.ts`) | [Interface leftovers](../plans/interface-leftovers.md) |
+| The classes that invite a line | `LINEAR_CLASSES` in `features/mark/MarkForm.tsx` | [Interface leftovers](../plans/interface-leftovers.md) |
+| The zoom from which records are drawn one by one | `RECORD_FEATURES_FROM_ZOOM = 12` in `map/overlayLayers.ts`, a copy of `record_tiles.FEATURES_FROM_ZOOM` | [Interface leftovers](../plans/interface-leftovers.md) |
+| A profile's caps | `MAX_DISPLAY_NAME`, `MAX_BIO` (`features/account/AccountPage.tsx`) and `HANDLE_MAX_LENGTH` (`features/account/handles.ts`) | [Interface leftovers](../plans/interface-leftovers.md) |
+| The scan limits | `MAX_EXCLUDE`, `MAX_SECONDS`, `MAX_FINDINGS`, `MAX_COVERAGE_KM2` in `features/scan/api.ts` | [Interface leftovers](../plans/interface-leftovers.md) |
+| The repository's address | `SOURCE_URL` in `features/problem/repository.ts` | [Interface leftovers](../plans/interface-leftovers.md) |
+| Help wanted's words | The kinds of helper and each strand's name, `STRAND_WORDS` in `features/help/kinds.ts`. `vocab.evidence_kinds` gives a strand's id and no name | [Interface leftovers](../plans/interface-leftovers.md) |
+| Names of roles, moderation actions and their targets | `ROLE_WORDS` (`features/people/roles.ts`), `VERBS` and `KIND_WORDS` (`features/moderation/describe.ts`), `TARGET_WORDS` (`features/reports/words.ts`) | [Interface leftovers](../plans/interface-leftovers.md) |
+| Words for a stance, an outcome and a kind of credit | `STANCE_WORDS`, `OUTCOME_WORDS` and `CREDIT_WORDS` in `features/finding/describe.ts` | [Interface leftovers](../plans/interface-leftovers.md) |
+
+## Decisions behind this
+
+- [Decision 0001 — Plain synchronous endpoints](decisions/0001-synchronous-endpoints.md)
+- [Decision 0004 — Field Club is non-commercial](decisions/0004-field-club-is-non-commercial.md)
+- [Decision 0005 — Sensitive findings are generalised by viewer](decisions/0005-sensitive-findings-are-generalised-by-viewer.md)
+- [Decision 0016 — Terrain requests never wait for elevation and tiles draw on threads of their own](decisions/0016-terrain-requests-never-wait-for-elevation-and-tiles-draw-on-threads-of-their-own.md)
