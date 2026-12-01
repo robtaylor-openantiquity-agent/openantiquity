@@ -119,7 +119,6 @@ The area docs were written from the code on 2026-11-30, and every decision recor
 
 **Where the privacy guard has a gap:**
 
-- **An evidence item's `organisation` is sent as typed.** Its title and note go through the guard that hides a position from a reader who sees only the square, and its organisation doesn't. Nothing checks the field when it is saved. See [Location sensitivity](../architecture/sensitivity.md).
 - **A notebook note's markup can join a grid reference**, the eighth item of WS1.
 - **The notebook's notice to a reader who sees only the square.** `GENERALISED_NOTICE` tells every reader who sees it to leave each `[position hidden]` in place when editing, a merge that isn't built, even one who can't edit. It shows only when an item's own finding is obscured, and not when the guard holds something back because it lies near one. See [Location sensitivity](../architecture/sensitivity.md).
 - **Some routes name no leak test.** The route table in `backend/tests/test_routes.py` holds each route that returns a place to a test that tries to leak a protected line through it. The `GET`, `POST` and `PATCH` routes on investigations, `/mod/reports` and `/mod/actions` name none, though other tests cover the investigation guard.

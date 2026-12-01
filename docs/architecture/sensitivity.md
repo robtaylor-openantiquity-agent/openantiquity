@@ -126,9 +126,9 @@ Raising the level through `PUT /findings/{public_id}/sensitivity` doesn't check 
 
 ### Hidden when it is read
 
-For anyone who doesn't see a finding exactly, `visible_text` hides the positions in these fields served about it: its title and description, answer notes, comments, evidence titles and notes, mention titles, author names and notes, and the title and note of an investigation item that holds it. Downloads hide the same fields for the download's reader. Text written while the finding was open and later raised is hidden the same way, and so is text other people wrote. When the finding isn't shown to the reader at all, because it is hidden, withdrawn or gone, `visible_text(None, ...)` hides positions from everyone.
+For anyone who doesn't see a finding exactly, `visible_text` hides the positions in these fields served about it: its title and description, answer notes, comments, evidence titles, notes and organisations, mention titles, author names and notes, and the title and note of an investigation item that holds it. Downloads hide the same fields for the download's reader. Text written while the finding was open and later raised is hidden the same way, and so is text other people wrote. When the finding isn't shown to the reader at all, because it is hidden, withdrawn or gone, `visible_text(None, ...)` hides positions from everyone.
 
-An evidence item's `organisation`, free text of up to 240 characters, is served as stored to every reader (`_evidence_out` in `schemas/findings.py`), and isn't checked for positions when it is saved: `add_evidence` checks only the `url`. A position written there reaches a signed-out reader.
+No free-text field of an evidence item is checked for positions when it is saved, apart from its `url`: `add_evidence` checks only that. Its title, note and `organisation` are hidden when read (`_evidence_out` in `schemas/findings.py`).
 
 ### Web addresses
 
@@ -223,7 +223,7 @@ Each route that returns a finding, or anything derived from a finding's position
 
 ## Tests
 
-The rules are tested in `backend/tests/services/test_sensitivity.py` (the viewer table, the square, `location_public` and the trigger, defaults and changes of level), `test_sensitivity_words.py`, `test_text_positions.py` and `test_notes_markdown.py`; routes in `backend/tests/findings/test_leaks.py`, `test_positions_in_text.py`, `test_two_levels.py` and `test_stored_levels.py`, and the leak tests beside each area's own tests, such as `tests/investigations/test_what_is_written_beside_a_finding.py`. `frontend/e2e-full/leaks.spec.ts` reads a protected line signed out through the real backend, the map, Explore, downloads, the feed and the search box among them, and searches every response for a place within 200 m of it. How the suites run is in [Testing](testing.md).
+The rules are tested in `backend/tests/services/test_sensitivity.py` (the viewer table, the square, `location_public` and the trigger, defaults and changes of level), `test_sensitivity_words.py`, `test_text_positions.py` and `test_notes_markdown.py`; routes in `backend/tests/findings/test_leaks.py`, `test_positions_in_text.py`, `test_two_levels.py` and `test_stored_levels.py`. `test_positions_in_text.py` writes a position into every guarded text field and walks every route that returns text about the finding. It also lists every text field of the answers that carry what members type, with how a position in each is kept back, and fails when a field is added without a line. Each area keeps leak tests beside its own tests, such as `tests/investigations/test_what_is_written_beside_a_finding.py`. `frontend/e2e-full/leaks.spec.ts` reads a protected line signed out through the real backend, the map, Explore, downloads, the feed and the search box among them, and searches every response for a place within 200 m of it. How the suites run is in [Testing](testing.md).
 
 ## Constraints
 
@@ -258,7 +258,6 @@ The rules are tested in `backend/tests/services/test_sensitivity.py` (the viewer
 | Part | Gap | Tracking |
 |---|---|---|
 | A notebook note that joins figures into a grid reference | Markup such as `SU 123**456**` makes a reference the typed text doesn't hold. Nothing checks a note when it is saved, the guard reads the typed text, and the interface's renderer shows the joined reference. Only the printable report falls back to plain text. No test covers the route | [Interface leftovers](../plans/interface-leftovers.md) |
-| An evidence item's `organisation` | Served as typed to every reader and never checked when saved, so a position written in it reaches a signed-out reader of a protected finding | [Interface leftovers](../plans/interface-leftovers.md) |
 | Routes that name no leak test | `GET`, `POST` and `PATCH` on `/investigations` and `/investigations/{public_id}`, `GET /mod/reports` and `GET /mod/actions` have no `leak_test` in `backend/tests/test_routes.py` | [Interface leftovers](../plans/interface-leftovers.md) |
 | The notebook's notice to a square-only reader | `GENERALISED_NOTICE` tells the reader to leave each `[position hidden]` in place when editing, a merge that isn't built, to a reader who can't edit. It shows only when an item's own finding is obscured, not when the guard holds a finding by nearness or past holding | [Interface leftovers](../plans/interface-leftovers.md) |
 | `who_sees` for the protected level | Three sentences, with the rule about downloads inside it, which is long for the marking form on a phone. The rule has no field of its own | [Interface leftovers](../plans/interface-leftovers.md) |
