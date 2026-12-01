@@ -36,7 +36,7 @@ Comments, mentions, other people's answers and the timeline's steps aren't in it
 | `verify` | `POST /evidence/{id}/verify` | `findings.check_may_verify`, then some item whose own `verify` is allowed |
 | `hand_on`, `take_keeping`, `remove_marking`, `suggest`, `decide_suggestions` | The keeping, marking and suggestion routes | [Findings](findings.md#keeping-and-suggestions) |
 
-Every route first takes `Contributor`. A signed-out or banned viewer gets `unauthorised` for every action, and someone who hasn't finished the welcome step `onboarding_required`. A few reasons are no route's error, because there is nothing to do: `already_answered`, `answer_withdrawn` (the viewer took their answer back), `highest_level`, `lowest_level` and `nothing_to_verify`. Whether someone may answer turns on their own answer alone, never on anyone else's. `person_actions` in the same file is moderation's, for `GET /mod/users/{handle}`.
+Every route first takes `Contributor`. A signed-out or banned viewer gets `unauthorised` for every action, someone who hasn't finished the welcome step `onboarding_required`, and someone in an age band below the minimum age setting `below_minimum_age` (`onboarding.check_contributor`). A few reasons are no route's error, because there is nothing to do: `already_answered`, `answer_withdrawn` (the viewer took their answer back), `highest_level`, `lowest_level` and `nothing_to_verify`. Whether someone may answer turns on their own answer alone, never on anyone else's. `person_actions` in the same file is moderation's, for `GET /mod/users/{handle}`.
 
 `tests/findings/test_actions.py` holds every flag to its route for each kind of viewer, level and state.
 
@@ -48,14 +48,14 @@ From the top, the page shows the head, an offer of the keeping to this viewer, "
 
 - **The head** (`FindingHead.tsx`) shows the tier as a badge with the report button beside it, the meter, the ladder's steps named beneath it with this finding's marked, a live region for a change of step or state, the state and its reason when the finding isn't open, the byline ([Findings](findings.md#keeping-and-suggestions-in-the-interface)), the class, the class others agree on once answers are visible and it differs, the period, the nearest place `GET /geo/point` names for the position the viewer is shown, and the grid reference. The distance to the place is given only for an exact position. A square is written spaced like a grid reference, "SU 10 69" (`whereRef` in `findings/square.ts`). Someone sent the square sees it with the level's `square_sentence`, and "Sign in" when they are signed out and the level's `exact_for` names `member`. Anyone else gets "See it as the finder did", which applies the finding's `view_state` (`seeAsFinderDid` in `mapView.ts`).
 - **A change of step or state**, from any cause, is said in the head's live region in `/meta`'s words (`changeMessage` in `describe.ts`).
-- **The map.** Opening the page selects the finding on the map, as a ring or as its square, and moves the map to it once per visit (`useFindingOnMap`). It doesn't move when the point, or any part of its line or area, is already on the uncovered part of the map at zoom 14 or closer. Otherwise it goes to zoom 16 or closer for an exact place, and 13.5 for a square (`goToFinding`).
+- **The map.** Opening the page selects the finding on the map, as a ring or as its square, and moves the map to it once per visit (`useFindingOnMap`). For an exact place it doesn't move when the point is on the uncovered part of the map at zoom 14 or closer (`inView`), or when part of its line or area is there and the map is at zoom 14 or closer or the shape is at least 80 px across (`partInView`). A square always moves the map. Otherwise it goes to zoom 16 or closer for an exact place, and 13.5 for a square (`goToFinding`).
 - **Who helped** (`Credits` in `People.tsx`) gives one line per person with everything they did, in words the interface holds (`creditWords` in `describe.ts`).
 
 ### What the viewer may do, in the interface
 
 `positionOf` in `describe.ts` turns `actions` into what the page offers. The client reads no role. `offered` treats `unauthorised` and `onboarding_required` as "once they sign in": the page offers the action, and pressing it asks for sign-in or the welcome step first (`useSignedInFirst` in `feedback.ts`). Answering and adding evidence are offered only on a finding that isn't withdrawn and that the server sent exactly, with `location.obscured` false. Editing, withdrawing, raising, lowering and verifying follow `allowed` alone. The finder's own words, such as "Your finding" and why there are no vote buttons, come from comparing handles.
 
-`Tools.tsx` holds the finder's and keeper's controls: Edit, "Change the shape", "Hand it on", "Protect it", "Lower its protection" and Withdraw, each offered exactly as `actions` allows, under the level's `who_sees` sentence (`levelNow`). Lowering goes through `PUT /mod/findings/{public_id}/sensitivity` with a reason for the moderation log. The levels and their words are [Location sensitivity](sensitivity.md), and editing a finding is [Findings](findings.md). The same file gives everyone "Share and download": "Copy link", "Add to an investigation" on a finding that isn't withdrawn, and GeoJSON and CSV downloads.
+`Tools.tsx` holds the finder's and keeper's controls: Edit, "Change the shape", "Hand it on", "Protect it", "Lower its protection" and Withdraw, each offered exactly as `actions` allows, under the level's `who_sees` sentence (`levelNow`). Lowering goes through `PUT /mod/findings/{public_id}/sensitivity` with a reason for the moderation log. When the server refuses an edit with `position_in_text`, the edit dialog says so beside each field it names, in words from `positionInText.ts`, and the first field named takes focus. Any other refusal is said under the form. The levels and their words are [Location sensitivity](sensitivity.md), and editing a finding is [Findings](findings.md). The same file gives everyone "Share and download": "Copy link", "Add to an investigation" on a finding that isn't withdrawn, and GeoJSON and CSV downloads.
 
 `ReportSlot` in `Slots.tsx` places the report button beside the tier badge, on each comment and evidence item, and on a photo. A mention's card has its own (`MentionCard.tsx`). Nobody is offered it on their own work.
 
@@ -81,12 +81,12 @@ A withdrawn finding says nothing more is asked for, a ruled-out one that nothing
 
 | Route | Answer | Rate limit an hour | Refused with |
 |---|---|---|---|
-| `POST /findings/{public_id}/evidence` `EvidenceIn` | 201 `FindingDetail` | 120 (`evidence`) | 409 `finding_withdrawn`, 403 `location_hidden`, 422 `invalid_evidence`, 422 `position_in_text` on `body.url` |
+| `POST /findings/{public_id}/evidence` `EvidenceIn` | 201 `FindingDetail` | 120 (`evidence`) | 404 `finding_not_found`, 409 `finding_withdrawn`, 403 `location_hidden`, 422 `invalid_evidence`, 422 `position_in_text` on `body.url` |
 | `DELETE /evidence/{evidence_id}` | 204 | 120 (`evidence`) | 404 `evidence_not_found`, 403 `evidence_forbidden` |
 | `PUT /evidence/{evidence_id}/vote` `{value}` | `{evidence_id, value}` | 600 (`evidence_votes`) | 404 `evidence_not_found`, 409 `finding_withdrawn`, 403 `location_hidden`, 403 `vote_not_allowed` |
 | `POST /evidence/{evidence_id}/verify` | `FindingDetail` | 120 (`evidence_verify`) | 404 `evidence_not_found`, 409 `finding_withdrawn`, 403 `verify_not_allowed`, 403 `location_hidden`, 422 `not_official` |
 
-Each runs under the finding's row lock and reassesses the finding ([Confidence](confidence.md)). Adding, voting and verifying make the person follow the finding.
+Each runs under the finding's row lock and reassesses the finding ([Confidence](confidence.md)). Adding, voting +1 or −1 and verifying make the person follow the finding.
 
 ### Adding
 
@@ -102,15 +102,15 @@ Evidence that points at a stored record also keeps the record's identifier, addr
 
 ### Votes, verification and removal
 
-- **A vote** is +1 to endorse, −1 to dispute and 0 to take it back. The contributor and the finder may not vote on an item (`vote_not_allowed`). A vote stores the voter's role at the time ([Decision 0019](decisions/0019-answers-and-votes-keep-the-weight-they-were-given-with.md)). A step a vote causes names no item, since with the voter as actor it would say how they voted.
-- **Verification** is an archaeologist's or a moderator's check (`VERIFIER_ROLES`) of an HER entry, a designation or a publication (`OFFICIAL_KINDS`), never by the finder or the item's contributor. Verifying an item again leaves its first verifier.
-- **Removal** is the contributor's alone, and keeps the row marked deleted. A moderator hides someone else's item instead, with a reason in the moderation log ([Decision 0013](decisions/0013-moderators-hide-what-others-posted-and-every-moderation-route-needs-the-welcome-step.md)).
+- **A vote** is +1 to endorse, −1 to dispute and 0 to take it back. The contributor and the finder may not vote on an item (`vote_not_allowed`). A vote stores the voter's role at the time ([Decision 0019](decisions/0019-answers-and-votes-keep-the-weight-they-were-given-with.md)). A vote keeps counting through its voter's ban (Decision 0019). A step a vote causes names no item.
+- **Verification** is a check by an archaeologist, a moderator or an admin (`VERIFIER_ROLES` in `services/confidence.py`) of an HER entry, a designation or a publication (`OFFICIAL_KINDS`), never by the finder or the item's contributor. Verifying an item again leaves its first verifier.
+- **Removal** is the contributor's alone, and keeps the row marked deleted. `delete_evidence` doesn't check the finding's state, so removal is allowed on a withdrawn finding too. It reassesses the finding. A moderator hides someone else's item instead, with a reason in the moderation log ([Decision 0013](decisions/0013-moderators-hide-what-others-posted-and-every-moderation-route-needs-the-welcome-step.md)).
 
-Standing evidence is what isn't deleted, hidden or by a banned account (`standing_evidence_clause`). Only standing evidence is shown, counted and downloaded. A banned person's comes back when the ban is lifted, and an item that isn't standing is `evidence_not_found` to everyone but moderators.
+Standing evidence is what isn't deleted, hidden or by a banned account (`standing_evidence_clause`). Only standing evidence is shown, counted and downloaded. A banned person's comes back when the ban is lifted. A hidden item, or one by a banned account, is `evidence_not_found` to everyone but moderators. A removed one is `evidence_not_found` to everyone.
 
 ### An item as served
 
-`EvidenceOut` gives each item its kind, stance, title, note, link, record, relation, photo, view, date, organisation, outcome, contributor, when it was added, its verifier unless banned, `vote_total`, `endorsements`, `disputes`, `standing`, `independent`, the viewer's own `my_vote`, and its `actions`. `vote_total` is the weighted sum of the votes the engine counts. `endorsements` and `disputes` say how many people voted each way, leaving out the contributor's, the finder's and banned accounts' votes. For a viewer who doesn't see the exact position, `record_id`, `source_key`, `reference`, `media_id` and `view` are null, `url` is null, positions in the free text are hidden, and `redacted` is true ([Location sensitivity](sensitivity.md)). `media_id` is also null for a photo the viewer may not see (`may_see_media`).
+`EvidenceOut` gives each item its kind, stance, title, note, link, record, relation, photo, view, date, organisation, outcome, contributor, when it was added, its verifier unless banned, `vote_total`, `endorsements`, `disputes`, `standing`, `independent`, the viewer's own `my_vote`, and its `actions`. `vote_total` is the weighted sum of the votes the engine counts. `endorsements` and `disputes` say how many people voted each way, leaving out the contributor's and the finder's votes (`confidence.counted_votes`). A banned voter's vote still counts. For a viewer who doesn't see the exact position, `url`, `record_id`, `source_key`, `reference`, `media_id` and `view` are null, positions in the free text are hidden, and `redacted` is true ([Location sensitivity](sensitivity.md)). `media_id` is also null for a photo the viewer may not see (`may_see_media`).
 
 ### Evidence in the interface
 
@@ -118,7 +118,7 @@ Standing evidence is what isn't deleted, hidden or by a banned account (`standin
 
 - **Voting.** Vote buttons follow the item's own `actions.vote`. Where it is refused, there are none, and on evidence the person added, or on evidence about their own finding, a line says others endorse or dispute it. The viewer's vote shows at once. The counts wait for the server, because the total is weighted.
 - **Verify** follows the item's `actions.verify`, on an item not yet verified.
-- **Adding.** "Add evidence" opens `KindChooser.tsx`, which lists each kind with what it is beside it, from `/meta`, opens in sight with focus on its heading, and closes on Cancel or Escape with focus back on the button. Each kind has its own form (`EvidenceForm.tsx`). What each asks for is in `evidenceForms.ts`, which mirrors `check_evidence_fields` and is checked before sending. Before a site visit, survey or dig is logged, the form shows the nation's field-visit rules from `/meta`'s `notices.field_visit`, and for a 16 or 17 year old `notices.field_visit_16_17`. A ground photo is uploaded as soon as it is chosen ([Photos](#photos)), and the form waits for the upload before it sends. Linking a heritage record (`RecordLinkForm.tsx`) offers the server's suggestions with source and distance, a search of the record index, and a record from a source whose `access` isn't `bulk` by identifier and address alone.
+- **Adding.** "Add evidence" opens `KindChooser.tsx`, which lists each kind with what it is beside it, from `/meta`, opens in sight with focus on its heading, and closes on Cancel or Escape with focus back on the button. Each kind has its own form (`EvidenceForm.tsx`). What each asks for is in `evidenceForms.ts`, checked before sending. It follows `check_evidence_fields` but asks for more in places. The aerial-photo form demands a link and offers no upload, where the server takes a photo or a link. Only the ground-photo form uploads, though the server also takes a photo for a historic map or a site visit. An HER entry or a designation needs its reference typed and has no stance, where the server also takes a stored `record_id`. Before a site visit, survey or dig is logged, the form shows the nation's field-visit rules from `/meta`'s `notices.field_visit`, and for a 16 or 17 year old `notices.field_visit_16_17`. A ground photo is uploaded as soon as it is chosen ([Photos](#photos)), and the form waits for the upload before it sends. Linking a heritage record (`RecordLinkForm.tsx`) offers the server's suggestions with source and distance, a search of the record index, and a record from a source whose `access` isn't `bulk` by identifier and address alone.
 - **At once, and taken back.** A new item shows as a stand-in at once. A refusal reopens the form as it was with the server's reason, beside the link field for `position_in_text`, and a toast. Votes and removal show at once and are put back with a toast when refused. Verify waits for the server.
 
 The page's tests are `FindingPanel.test.tsx`, `describe.test.ts` and `evidenceForms.test.ts`. The backend's are `tests/findings/test_evidence.py` and `test_actions.py`.
@@ -128,10 +128,10 @@ The page's tests are `FindingPanel.test.tsx`, `describe.test.ts` and `evidenceFo
 | Route | Answer | Rate limit an hour | Refused with |
 |---|---|---|---|
 | `GET /findings/{public_id}/comments` | `Page[CommentOut]`, oldest first | | 404 `finding_not_found` |
-| `POST /findings/{public_id}/comments` `{body, parent_id}` | 201 `CommentOut` | 60 (`comments`) | 404 `comment_not_found` for a parent on another finding |
+| `POST /findings/{public_id}/comments` `{body, parent_id}` | 201 `CommentOut` | 60 (`comments`) | 404 `finding_not_found`, 404 `comment_not_found` for a parent on another finding |
 | `DELETE /comments/{comment_id}` | 204 | 60 (`comments`) | 404 `comment_not_found`, 403 `comment_forbidden` |
-| `PUT /findings/{public_id}/follow` | `{following: true}` | 300 (`follows`) | |
-| `DELETE /findings/{public_id}/follow` | `{following: false}` | 300 (`follows`) | |
+| `PUT /findings/{public_id}/follow` | `{following: true}` | 300 (`follows`) | 404 `finding_not_found` |
+| `DELETE /findings/{public_id}/follow` | `{following: false}` | 300 (`follows`) | 404 `finding_not_found` |
 
 Commenting is open to every contributor, whether or not they see the exact place, and on a withdrawn finding too. A body is 1 to 5,000 characters. A comment raises `comment_count`, makes its author follow the finding, and records `comment_added`. Removing one is its author's alone and keeps its place as a placeholder, so replies keep their thread. A moderator hides someone else's instead. A hidden or removed comment is served with no author or body and `deleted: true`, except that its author and moderators still get a hidden one, with `hidden: true`. Positions in a comment are hidden from a reader who doesn't see the finding exactly.
 
@@ -147,11 +147,11 @@ A mention says where a finding was talked about: a video, article, podcast, pape
 |---|---|---|---|
 | `POST /mentions/preview` `{url}` | `MentionPreview` | 20 per contributor (`mention-previews`) | 422 `invalid_address` |
 | `GET /findings/{public_id}/mentions` | `Page[MentionOut]`, newest first | | 404 `finding_not_found` |
-| `POST /findings/{public_id}/mentions` `{url, kind, start_seconds, note}` | 201 `MentionOut` | 30 per contributor (`mentions`) | 409 `finding_withdrawn`, 422 `invalid_address`, 422 `position_in_text` on `body.url`, 409 `mention_exists` with `mention_id`, 409 `mention_hidden` |
+| `POST /findings/{public_id}/mentions` `{url, kind, start_seconds, note}` | 201 `MentionOut` | 30 per contributor (`mentions`) | 404 `finding_not_found`, 409 `finding_withdrawn`, 422 `invalid_address`, 422 `position_in_text` on `body.url`, 409 `mention_exists` with `mention_id`, 409 `mention_hidden` |
 | `DELETE /mentions/{mention_id}` | 204 | 30 per contributor (`mentions`) | 404 `mention_not_found`, 403 `mention_forbidden` |
 | `GET /mentions/recent` | `Page[RecentMention]`, newest first | | |
 
-Both rate limits are taken after the contributor check, so a refused 401 or 403 spends nothing. The preview and the add end the request's transaction before fetching, so no database connection waits on a stranger's server. The add then reads the finding again and checks once more that it is open and visible and that the address doesn't write down its position, since the level may have been raised meanwhile.
+Both rate limits are taken after the contributor check, so a refused 401 or 403 spends nothing. The preview and the add end the request's transaction before fetching. The add then reads the finding again and checks once more that it is open and visible, and checks the level again against the address.
 
 ### Canonical addresses
 
@@ -165,7 +165,7 @@ Both rate limits are taken after the contributor check, so a refused 401 or 403 
 
 The address also gives the kind it looks like: a video for YouTube and Vimeo, a paper for a DOI, a podcast, broadcast or social post for hosts known to be one, and an article otherwise. The member may choose another. A start time beyond 12 hours (`MAX_START_SECONDS`) is refused.
 
-A finding holds at most one mention per `match_key`: the canonical address less `http` or `https`, a leading `www.` and a trailing slash. A partial unique index enforces it over mentions that aren't removed, or are hidden (`MENTION_HOLDS_ADDRESS`).
+A finding holds at most one mention per `match_key`: the canonical address less `http` or `https`, a leading `www.` and a trailing slash. For a YouTube or Vimeo video or a DOI it is the canonical address itself. A partial unique index enforces it over mentions that aren't removed, or are hidden (`MENTION_HOLDS_ADDRESS`).
 
 ### Previews
 
@@ -184,7 +184,7 @@ Every fetch of an address a member or a feed chose goes through `safe_fetch.fetc
 - The content type must be one the caller asked for. Only gzip is accepted, and the body is capped after decompression: 256 KB for JSON, 512 KB for CSL and HTML, where HTML is cut at the cap and kept.
 - Each connect and read has 5 seconds, and the whole fetch a 10 second deadline that bounds every socket operation, headers included.
 - A page is read in the charset its server names only when that is in `TEXT_CHARSETS`, and as UTF-8 otherwise.
-- The client has eight connections of its own, and sends `FIELDCLUB_OUTBOUND_USER_AGENT`'s value as its `User-Agent`.
+- The client has eight connections of its own, and sends `Settings.outbound_user_agent` as its `User-Agent`: `FIELDCLUB_USER_AGENT` when set, and otherwise `OpenAntiquity/<version>` with `FIELDCLUB_CONTACT` when that is set ([Layout and conventions](layout-and-conventions.md)).
 
 A refusal raises `FetchRefusedError`, and anything else that goes wrong `FetchFailedError`.
 
@@ -211,13 +211,13 @@ The backend's tests are in `tests/mentions/`, with `test_safe_fetch.py`, `test_u
 
 ### Uploading
 
-`POST /media` takes the image itself as the request body, not a form, at most 15 MB (`MAX_UPLOAD_BYTES`). A `Content-Length` over that is refused unread, and the body is counted as it streams (`upload_body`). Uploads are limited to 30 an hour (`media_upload`). `services/media.clean_image` is the only way a person's bytes reach storage:
+`POST /media` takes the image itself as the request body, not a form, at most 15 MB (`MAX_UPLOAD_BYTES`). A `Content-Length` over that is refused unread with 413 `image_too_large`, and the body is counted as it streams (`upload_body`). Uploads are limited to 30 an hour (`media_upload`). `services/media.clean_image` is the only way a person's bytes reach storage:
 
 - Pillow must read it as a JPEG, PNG or WebP still image, fully decoded. An animation is `unsupported_image` (415), and anything else, SVG and HEIC included, `not_an_image` (422) or `unsupported_image`.
 - At most 50 million pixels (`MAX_PIXELS`). A picture over 4,096 by 4,096 needs at least 0.005 bytes of file a pixel, one byte for every 200 (`MIN_BYTES_PER_PIXEL`). Either is `image_too_many_pixels` (413).
 - A multi-picture JPEG is read as its first picture. A JPEG is decoded at a half, a quarter or an eighth of its size where that leaves at least 3,072 pixels across (`JPEG_DRAFT_SIDE`).
 - One upload is decoded at a time in the process (`DECODE_SLOTS`). One that waits more than 30 seconds is `uploads_busy` (503).
-- The pixels are scaled to at most 4,096 across, turned the way the EXIF orientation says, copied into a new image and saved as a JPEG at quality 85, or a PNG when it has transparency. No EXIF, GPS, XMP, ICC profile or text survives ([Decision 0005](decisions/0005-sensitive-findings-are-generalised-by-viewer.md)).
+- The pixels are scaled to at most 4,096 pixels on the longer side, turned the way the EXIF orientation says, copied into a new image and saved as a JPEG at quality 85, or a PNG when it has transparency. No EXIF, GPS, XMP, ICC profile or text survives ([Decision 0005](decisions/0005-sensitive-findings-are-generalised-by-viewer.md)).
 - An upload whose cleaned bytes match a refused or hidden photo by SHA-256 is `media_blocked`.
 
 The file is stored under a random 128-bit key in the `media` namespace. No response contains the key. The answer, `MediaOut`, gives the id, `url`, type, size and whether it is approved, refused or hidden. `url` is `/api/v1/media/{id}`.
@@ -230,7 +230,7 @@ A photo is served as `image/jpeg` or `image/png` with `X-Content-Type-Options: n
 
 ### Approval
 
-`GET /mod/media` lists photos waiting for approval to `MEDIA_APPROVER_ROLES`, oldest first, leaving out the approver's own and banned uploaders', each with its uploader and the public ids of the findings it is on that aren't hidden. `POST /mod/media/{id}/approve` and `.../reject` `{reason}` decide one, 600 an hour (`media_decisions`), and nobody decides on their own upload. Both are logged ([Moderation](moderation.md)). Refusing deletes the file once the refusal has committed, so a failed commit leaves the photo with its file. An approved photo is hidden, not refused. Deleting an account deletes its photos and files, keeping the rows of refused and hidden ones to block the image (`forget_account`).
+`GET /mod/media` lists photos waiting for approval to `MEDIA_APPROVER_ROLES`, oldest first, leaving out the approver's own and banned uploaders', each with its uploader and the public ids of the findings it is on that aren't hidden. `POST /mod/media/{id}/approve` and `.../reject` `{reason}` decide one, 600 an hour (`media_decisions`), and nobody decides on their own upload. Both are logged ([Moderation](moderation.md)). Refusing deletes the file once the refusal has committed. An approved photo is hidden, not refused. Deleting an account deletes its photos and files, keeping the rows of refused and hidden ones to block the image (`forget_account`).
 
 ### Storage
 
@@ -250,7 +250,7 @@ The backend's tests are `tests/media/` and `tests/test_storage.py`.
 
 - **Entries** are the evidence items whose kind `/meta` gives a `follow_up` of `field` or `official`: the kinds the server logs as `followup_logged` (`services/meta.follow_up`). They are in date order by `occurred_on`, or the day they were added when they have none (`timelineEntries`). Each shows its date, kind, title or reference, who did it and who logged it, its outcome, verification or stance, its note, and its link through `safeHref`, named for its kind and date.
 - **Changes to the shape** are listed among them by their day ([Findings](findings.md#second-looks-and-the-ground-they-cover)).
-- **Steps on the ladder.** The page asks `GET /activity?finding=<public id>&kind=tier_changed&limit=100` (`timeline/api.ts`). Each entry of the answer is a whole activity event, carrying its finding's summary: public id, title, class, tier, state and location. The query key is `findingPageKeys.ladderEvents(id, as)` under the finding's own key, where `as` is the tier and the entries' ids, so the steps are asked for again whenever the finding's key is invalidated, and whenever the tier or the entries change. A step whose `details.evidence_id` names an entry is shown on that entry, up or down. Every other step is an entry of its own by its date: one that names no item, because a second look, a vote, a change of class or shape, moderation, creation or withdrawal caused it, and one whose item isn't an entry, because it is desk evidence or was hidden or deleted. A step whose item is desk evidence still on the page says which kind it was. A step with no item can't say why it happened. A step this build can't place on the ladder says "moved to".
+- **Steps on the ladder.** The page asks `GET /activity?finding=<public id>&kind=tier_changed&limit=100` (`timeline/api.ts`). Each entry of the answer is an activity event carrying a summary of its finding, not a whole copy: public id, title, class, tier, state and location (`ActivityFinding`). The query key is `findingPageKeys.ladderEvents(id, as)` under the finding's own key, where `as` is the tier and the entries' ids, so the steps are asked for again whenever the finding's key is invalidated, and whenever the tier or the entries change. A step whose `details.evidence_id` names an entry is shown on that entry, up or down. Every other step is an entry of its own by its date: one that names no item, because a second look, a vote, a change of class or shape, moderation, creation or withdrawal caused it, and one whose item isn't an entry, because it is desk evidence or was hidden or deleted. A step whose item is desk evidence still on the page says which kind it was. A step with no item can't say why it happened. A step this build can't place on the ladder says "moved to".
 
 On one day a follow-up comes before a change of shape, and both before a step. "Add to the timeline" is offered where evidence may be added. It opens `KindChooser.tsx` with the follow-up kinds, then the evidence section's own form for the one chosen, so a visit gets the field-visit rules first.
 
@@ -271,7 +271,7 @@ Every date on the page is written by `formatDate` in `describe.ts`, in UTC. The 
 - A finding's page carries all its standing evidence, unpaged.
 - The timeline reads at most 100 steps on the ladder.
 - A mention's preview is cached in one process, so another machine fetches the address again. The fetch budget of 600 an hour is for each process.
-- One photo is decoded at a time in each process. A photo over 15 MB or 50 million pixels is refused, and one of the kinds the browser offers but Pillow isn't told to read, HEIC among them, is refused too.
+- One photo is decoded at a time in each process. A photo over 15 MB or 50 million pixels is refused. Any format but JPEG, PNG and WebP, HEIC included, is refused.
 - A download holds at most 5,000 findings.
 
 ## Implementation status
@@ -297,7 +297,9 @@ Every date on the page is written by `formatDate` in `describe.ts`, in UTC. The 
 | A finding's steps on the ladder | No list of steps comes with the finding. The timeline asks `GET /activity?finding=…&kind=tier_changed&limit=100` for every page, and again whenever the finding's key is invalidated, and each entry carries its finding's summary. A step with no item can't say why it happened | [Interface leftovers](../plans/interface-leftovers.md) |
 | A step code `/meta` doesn't name | `NextSteps.tsx` shows it by its prompt, with no button | [Interface leftovers](../plans/interface-leftovers.md) |
 | Words for a stance, an outcome and a kind of credit | `STANCE_WORDS`, `OUTCOME_WORDS` and `CREDIT_WORDS` in `describe.ts` are the interface's own, and no route gives them. So are a record link's relations (`RELATION_WORDS` in `RecordLinkForm.tsx`) | [Interface leftovers](../plans/interface-leftovers.md) |
-| What each evidence form asks for | `evidenceForms.ts` mirrors `check_evidence_fields`, because `/meta` doesn't say | [Interface leftovers](../plans/interface-leftovers.md) |
+| What each evidence form asks for | `evidenceForms.ts` asks for more than `check_evidence_fields` requires, and `/meta` doesn't describe the fields | [Interface leftovers](../plans/interface-leftovers.md) |
+| An aerial photo's upload | The aerial-photo form demands a link and offers no upload, though the server takes either | [Interface leftovers](../plans/interface-leftovers.md) |
+| Removing evidence on a withdrawn finding | `delete_evidence` allows it and the interface offers Remove, while adding, voting and verifying are refused there | [Interface leftovers](../plans/interface-leftovers.md) |
 | Dates on a finding's page | Formatted in UTC, where the rest of the interface differs | [Interface leftovers](../plans/interface-leftovers.md) |
 
 ## Decisions behind this

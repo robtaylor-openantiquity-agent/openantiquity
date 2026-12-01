@@ -15,9 +15,9 @@ Anyone can read everything public without signing in. Every write needs a sessio
 | `Contributor` | The user once the welcome step is done | 403 `onboarding_required`, or 403 `below_minimum_age` |
 | `require_role(...)` | The user if they hold one of the roles | 403 `forbidden` |
 
-Every route that stores a contribution takes `Contributor`. A deleted account's sessions resolve to nothing, so it is signed out everywhere. Resolving a session that hasn't been touched for an hour (`TOUCH_INTERVAL`) extends it, commits, and sends the cookie again so the browser's copy lives as long as the server's.
+Every route that stores a contribution takes `Contributor`. A deleted account's sessions resolve to nothing, so it is signed out everywhere. Resolving a session that hasn't been touched for an hour (`TOUCH_INTERVAL`) extends it, commits, and sends the cookie again with a fresh `FIELDCLUB_SESSION_DAYS` lifetime. Near the maximum the browser's copy outlives the server's session, which then resolves to nothing.
 
-`client_ip` reads the caller's address. When `FIELDCLUB_CLIENT_IP_HEADER` names a header, such as `Fly-Client-IP`, it reads that header alone, and a request without exactly one valid address there is the socket's. Otherwise `FIELDCLUB_TRUSTED_PROXY_HOPS` says which `X-Forwarded-For` entry, counted from the right, a trusted proxy wrote.
+The caller's address comes from `client_ip`, described in [API](api.md).
 
 ## Signing in with a provider
 
@@ -26,7 +26,7 @@ Sign-in is by provider, with no passwords. Google, Apple, Microsoft, Facebook an
 ### The flow
 
 1. **Start.** `GET /auth/oauth/{provider}/start?next=` checks `next` (see [Where a sign-in lands](#where-a-sign-in-lands)), makes a fresh `state`, OpenID Connect `nonce` and a 64-character PKCE verifier (`auth/flow.py`, `new_flow`), and redirects 302 to the provider.
-2. **The flow cookie.** The state, nonce, verifier, provider and `next` travel in `openantiquity_oauth`, an HMAC-signed, HttpOnly cookie that lasts ten minutes (`FLOW_LIFETIME_S = 600`). Its key is derived from `FIELDCLUB_SECRET_KEY`. It is signed, not encrypted, and is at most 3,800 characters (`MAX_COOKIE_LENGTH`). It is scoped to the provider's callback path, `/api/v1/auth/oauth/{provider}/callback`, which binds the flow to the browser that started it and costs no write per click.
+2. **The flow cookie.** The state, nonce, verifier, provider and `next` travel in `openantiquity_oauth`, an HMAC-signed, HttpOnly cookie that lasts ten minutes (`FLOW_LIFETIME_S = 600`). Its key is derived from `FIELDCLUB_SECRET_KEY`. It is signed, not encrypted, and is at most 3,800 characters (`MAX_COOKIE_LENGTH`). It is scoped to the provider's callback path, `/api/v1/auth/oauth/{provider}/callback`.
 3. **Callback.** The provider returns by GET, or for Apple by a cross-site POST (`response_mode=form_post`). The callback refuses with `state_mismatch` unless the cookie is valid, is for this provider, and its `state` matches. It then completes the provider's exchange, finds or makes the account (`signin.user_for_identity`), starts a session and redirects 303 to `next` on this site. Every outcome is a redirect, and every callback to a provider that is offered clears the flow cookie.
 4. **Apple.** Apple's POST can't carry the client header, so `POST /api/v1/auth/oauth/apple/callback` is the one path exempt from it, for POST only (`oauth.FORM_POST_CALLBACK_PATHS`, `CLIENT_HEADER_EXEMPT` in `main.py`). Its flow cookie is SameSite=None and Secure. The session cookie is SameSite=Lax and doesn't reach that POST, so the flow also holds the SHA-256 of the session the browser presented at the start (`presented_session`), and the callback ends that session too.
 
@@ -42,7 +42,7 @@ Google, Microsoft, Apple and OpenStreetMap go through one OpenID Connect client 
 | Microsoft | `openid email profile` | `name` | Only with the domain-owner flag `xms_edov`. The issuer is the tenant template filled from the token's `tid` |
 | Apple | `name email` | The `user` form field, sent on the first sign-in only | When `email_verified` is true or `"true"`. Only the identity token's address is read, never the form's |
 | OpenStreetMap | `openid` | `preferred_username` | Never: no address is asked for |
-| Facebook | `id,name,email` | `name` | Never |
+| Facebook | `public_profile email`, then the fields `id,name,email` from the profile call | `name` | Never |
 
 Apple's client secret is an ES256 token signed with `FIELDCLUB_APPLE_PRIVATE_KEY`, lasting five minutes (`apple_client_secret`). No picture is asked for, read or stored, and no response carries one ([Decision 0020](decisions/0020-sign-in-providers-pictures-are-not-shown.md)). `users.avatar_url` is never written except to empty it, which every sign-in does. The page's `Content-Security-Policy` names no provider's image host (`security.py`).
 
@@ -73,7 +73,7 @@ A sign-in that fails at the start or the callback redirects 303 to the `next` pa
 | `email_unavailable` | See [Finding or making the account](#finding-or-making-the-account) |
 | `signin_failed` | Anything unexpected |
 
-The start and the callback each allow 30 requests in ten minutes per caller. A caller over that limit gets the usual JSON 429, not a redirect.
+The start and the callback each allow 30 requests in ten minutes per caller. A caller over that limit gets the usual JSON 429 in the browser's window, not a redirect, and the callback then leaves the flow cookie.
 
 ### Where a sign-in lands
 
@@ -105,7 +105,7 @@ A browser that has signed in to a mailbox by link is known by `openantiquity_ema
 `POST /auth/email/verify` `{token, email?}` spends the link with one conditional update: a link works once, within fifteen minutes (`LINK_LIFETIME`), and an unknown, spent or expired link all fail with 400 `link_invalid`.
 
 - **In the browser that asked.** When the link cookie comes back, verify signs in at once.
-- **In any other browser.** Verify answers 409 `confirmation_required` with `details.email` masked (`a***@example.org`) and spends nothing. It signs in only when posted again with the address the person types as `email`, which must be the one the link was sent to, ignoring case. Another address is 409 `email_mismatch`, and spends nothing either. The masked address alone can't stop someone sending their own link to a victim, because anyone can choose an address that masks the same as the victim's. The victim types their own, which isn't the sender's ([Decision 0022](decisions/0022-signed-out-drafts-belong-to-the-tab-that-made-them.md)).
+- **In any other browser.** Verify answers 409 `confirmation_required` with `details.email` masked (`a***@example.org`) and spends nothing. It signs in only when posted again with the address the person types as `email`, which must be the one the link was sent to, ignoring case. Another address is 409 `email_mismatch`, and spends nothing either. The interface never shows the masked address ([Decision 0022](decisions/0022-signed-out-drafts-belong-to-the-tab-that-made-them.md)).
 
 A followed link proves the address. `signin.user_for_email` signs in to the account that holds it, marking it verified if it wasn't, or makes one with that address. The answer is the person, as `GET /auth/me` gives them, with `asked_here`: false when the link was asked for in another browser, and the interface then takes no signed-out drafts over. Verify clears the link cookie and adds the mailbox to the known cookie.
 
@@ -134,7 +134,7 @@ Contributors must be 16 or over ([Decision 0009](decisions/0009-contributors-are
 
 - **The bands** are `16_17` and `18_plus` (`vocab.AgeBand`). The minimum age is `FIELDCLUB_MIN_AGE`, 16 to 18, default 16. A band is accepted only when its youngest age is at least that (`allowed_age_bands`), so at 17 or 18 only `18_plus` is. `/meta` lists the accepted bands as `auth.age_bands`. A band outside them is 403 `below_minimum_age`, and an account already in a lower band is refused the same way on every contribution.
 - **Handle only.** An account in the 16 to 17 band shows only its handle, never a provider name, and so does an account that hasn't chosen a band (`User.shows_handle_only`). `PublicUser` gives the handle as its `display_name` for them, and refuses to be built from anything but a `User`, so the rule can't be skipped. Welcoming into the 16 to 17 band without a chosen display name sets the display name to the handle.
-- **A bio counts.** A bio is public free text, so `PATCH /auth/me` refuses a non-empty `bio` with `onboarding_required` until the welcome step is done. Changing handle, display name or settings, and clearing a bio, stay open.
+- **A bio counts.** A bio is public free text, so `PATCH /auth/me` refuses a non-empty `bio` with `onboarding_required` until the welcome step is done, and with `below_minimum_age` for an account in a band the minimum age no longer allows. Changing handle, display name or settings, and clearing a bio, stay open.
 - **Field visits.** `/meta` serves `notices.field_visit_16_17`, which the evidence form adds for someone in the 16 to 17 band, telling them to go with an adult.
 
 There is no private messaging and no private channel between members (Decision 0009). A person's page says so and offers only a report button. A private investigation has exactly one member ([Investigations](investigations.md)), and an uploaded photo is shown to other people only after a moderator or trusted member approves it ([Evidence and discussion](evidence-and-discussion.md)).
@@ -174,8 +174,8 @@ A handle given up, by a change or by deleting the account, is held back from eve
 
 `DELETE /auth/me` deletes the account at its owner's request and clears the session cookie (`accounts.delete_account`).
 
-- **What goes:** the address, the provider identities, every session, the sign-in links for the account or its address, the bio, settings and picture column, the person's follows and notifications, their private investigations and their memberships and invitations elsewhere (`investigations.forget_account`), and the file of every photo they uploaded. A photo's row goes with its file, except for a refused or hidden photo, whose row stays so that the same image stays refused to everyone, and which nobody can download any more (`media.forget_account`). The files are deleted only after the deletion commits, so a failure leaves orphaned files rather than rows without one.
-- **What stays**, because it was published under an open licence and other people's work builds on it: findings, second looks, evidence, votes, comments, mentions, square surveys and investigation items, credited to "Former member". So do reports they made or that are about them, the moderation log, and their role, reputation and its events.
+- **What goes:** the address, the provider identities, every session, the sign-in links for the account or its address, the bio, settings and picture column, the person's follows and notifications, their private investigations, and their memberships and invitations elsewhere, while a shared investigation they own passes to an editor (`investigations.forget_account`, see [Investigations](investigations.md)), and the file of every photo they uploaded. A photo's row goes with its file, except for a refused or hidden photo, whose row stays so that the same image stays refused to everyone, and which nobody can download any more (`media.forget_account`). The files are deleted only after the deletion commits, so a failure leaves orphaned files rather than rows without one.
+- **What stays:** findings, second looks, evidence, votes, comments, mentions, square surveys and investigation items, credited to "Former member". So do reports they made or that are about them, the moderation log, and their role, reputation and its events.
 - **The row** stays, marked `deleted_at`, with the display name "Former member" and a handle of `Former-` and a random code. The old handle is held back for a year, tied to nobody, and handles they gave up before stay held back, tied to nobody.
 - **Markings they kept** stay kept by the account, so each is orphaned. Offers of the keeping to them or on what they kept are cleared, their pending suggestions are withdrawn, and each admin is told how many (`keeping.forget_keeping`, see [Findings](findings.md#keeping-and-suggestions)).
 
@@ -195,7 +195,7 @@ A handle given up, by a change or by deleting the account, is held back from eve
 | `GET /users/{handle}/contributions?kind=second_look` | The findings they took a second look at, newest finding first, with no id, date or answer | The person. Everyone else gets an empty page |
 | `GET /users/{handle}/points` | Each reputation event, newest first, with its finding where they may still see it | The person. Anyone else is 403 `points_are_private` |
 
-The lists are paged by cursor (see [API](api.md)). An account that shows only its handle (see [The welcome step and the minimum age](#the-welcome-step-and-the-minimum-age)) arrives with the handle as its name and no bio, because free text on a profile is where contact details would go.
+The lists are paged by cursor (see [API](api.md)). An account that shows only its handle (see [The welcome step and the minimum age](#the-welcome-step-and-the-minimum-age)) arrives with the handle as its name and no bio.
 
 What a page counts and lists follows the viewer. Findings that are withdrawn or hidden from the viewer, and anything deleted, are left out. A hidden comment or mention is left out for everyone but moderators and the person themselves, and hidden evidence for everyone. Second looks are counted and listed only to the person, without dates, and the public `reputation` leaves out the points answers earn (`reputation.ANSWER_REASONS`), so nobody can read from someone's page how they answered ([Decision 0008](decisions/0008-second-looks-are-blind.md), [Decision 0010](decisions/0010-people-who-answered-are-named-only-to-those-who-may-see-answers.md)). How reputation is earned is [Confidence and second looks](confidence.md)'s.
 
@@ -246,7 +246,7 @@ Both forms check a handle against the pattern in `account/handles.ts` before sen
 
 ## Drafts made signed out
 
-Marking a finding, answering a second look and scanning a square all work signed out. The result is a draft kept in the browser, and drafts never reach the server until they are saved through their kind's saver (Decision 0002). Drafts live in `localStorage` because a provider's sign-in reloads the page.
+Marking a finding, answering a second look and scanning a square all work signed out. The result is a draft kept in the browser, and drafts never reach the server until they are saved through their kind's saver (Decision 0002). Drafts live in `localStorage`, which survives a provider's full-page round trip.
 
 ### The store
 
@@ -260,11 +260,11 @@ Reading survives damage. An unreadable store is copied aside under `fieldclub.dr
 
 A browser can be shared, so `owner` records who made each draft ([Decision 0022](decisions/0022-signed-out-drafts-belong-to-the-tab-that-made-them.md)). It is `{account}` with `accountIdentity(me)` for someone signed in, or `{signedOut: visit}` for someone who wasn't. A visit is a random value in the tab's `sessionStorage` (`fieldclub.drafts.visit`), so a signed-out draft belongs to the browser tab that made it. A reload and a provider's round trip keep the visit, and a new tab, window or browser doesn't. It starts afresh whenever a signed-in person leaves the tab: a sign-out, a ban, the session running out or another account (`setDraftsViewer`).
 
-`useDrafts`, `listDrafts` and `useKindDrafts` give only the viewer's own drafts (`isViewersDraft`): the signed-in account's, or, signed out, this visit's made in the last 24 hours (`VISIT_DRAFT_MAX_AGE_MS`). So the map, "Your marks", `/mark/:draftId`, the scan and the second-look cards never show anyone else's. `useAllDrafts` and `listAllDrafts` give every draft in the browser, for the drafts bar, the account page and the scan's layout. Drafts kept under the account's creation time, which identified accounts before `Me` had an id, become the person's own when they sign in (`adoptFormerDrafts`).
+`useDrafts`, `listDrafts` and `useKindDrafts` give only the viewer's own drafts (`isViewersDraft`): the signed-in account's, or, signed out, this visit's made in the last 24 hours (`VISIT_DRAFT_MAX_AGE_MS`). So the map, "Your marks", `/mark/:draftId`, the scan and the second-look cards never show anyone else's. `useAllDrafts` and `listAllDrafts` give every draft in the browser, for the drafts bar, the account page and the scan's layout. Drafts whose owner is the account's former identity, its creation time (`formerAccountIdentity`), become the person's own when they sign in (`adoptFormerDrafts`).
 
 ### Taking drafts over at sign-in
 
-The sign-in sheet notes in `sessionStorage` (`fieldclub.drafts.signin`) that a sign-in started in this tab, from which visit and how: a provider's button, an emailed link asked for, or the development sign-in (`noteSignInStarted`). Only a sign-in that finishes in the same tab, the same way, within 30 minutes takes over that visit's drafts (`SIGN_IN_MAX_MS`, `adoptDraftsAfterSignIn` in `useDraftAutoSave.ts`). A provider's comes back as the page loading signed in, and the others finish in the page (`onSignedInHere` in `session.ts`). Reading the note forgets it. The emailed link's page forgets it when the server answers `asked_here: false`. A page that loads already signed in without a note, or hears of a sign-in from another tab, takes over nothing.
+The sign-in sheet notes in `sessionStorage` (`fieldclub.drafts.signin`) that a sign-in started in this tab, from which visit and how: a provider's button, an emailed link asked for, or the development sign-in (`noteSignInStarted`). Only a sign-in that finishes in the same tab, the same way, within 30 minutes takes over that visit's drafts (`SIGN_IN_MAX_MS` and `adoptDraftsAfterSignIn` in `store.ts`, called from `useDraftAutoSave.ts`). A provider's comes back as the page loading signed in, and the others finish in the page (`onSignedInHere` in `session.ts`). Reading the note forgets it. The emailed link's page forgets it when the server answers `asked_here: false`. A page that loads already signed in without a note, or hears of a sign-in from another tab, takes over nothing.
 
 Every draft taken over at sign-in is `held`, whatever its kind ([Decision 0024](decisions/0024-drafts-taken-over-at-sign-in-wait-to-be-sent.md)). It waits until the person presses "Send" on it or "Send all" in the drafts bar, "Send it and see how it compares" on a second look's card or in the review queue, or "Save finding" on the draft's own form (`sendHeldDraft`). Changing a held draft keeps it held. A toast says how many drafts from before the sign-in are waiting, with "Show", and the drafts bar says the same with the reason: they were made in this tab before the sign-in, and someone else may have used it first.
 
@@ -305,8 +305,9 @@ The backend's tests are in `backend/tests/auth/` and `backend/tests/people/`, wi
 | Part | Gap | Tracking |
 |---|---|---|
 | Role names | The words for each role and their sentences are written in `features/people/roles.ts`. No route gives them, though the backend holds them in `vocab.ROLES` | [Interface leftovers](../plans/interface-leftovers.md), WS1 |
-| Point reasons | The words for each reputation reason are written in `features/people/describe.ts`, with no route giving them | Not tracked |
-| Age bands on the welcome sheet | The sheet offers fixed bands and doesn't read `auth.age_bands`, so above a minimum age of 16 it offers a band the server refuses | Not tracked |
+| Point reasons | The words for each reputation reason are written in `features/people/describe.ts`, with no route giving them | [Interface leftovers](../plans/interface-leftovers.md), WS1 |
+| Age bands on the welcome sheet | The sheet offers fixed bands and doesn't read `auth.age_bands`, so above a minimum age of 16 it offers a band the server refuses, and its hint says 16 or over whatever the minimum | [Interface leftovers](../plans/interface-leftovers.md) |
+| Provider sign-in over its rate limit | The start and the callback answer a JSON 429 in the browser's window instead of redirecting with `signin_error`, and the callback leaves the flow cookie | [Interface leftovers](../plans/interface-leftovers.md) |
 
 ## Decisions behind this
 

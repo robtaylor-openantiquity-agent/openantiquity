@@ -19,7 +19,7 @@ The finding page's tools offer "Raise the level" and, to moderators, a dialog to
 
 ### The public position
 
-`findings.location_public` holds the position anyone may see: the exact point for an open finding, and the centre of its 1 km grid square for a protected one (`public_point`). The ORM writes it on every insert, and on every update that changes the location or the level (`refresh_location_public`, called from the listeners in `models/findings.py`). A Core `UPDATE` skips the listeners, so a level or a location is changed only on a loaded `Finding`, or with `change_sensitivity`.
+`findings.location_public` holds the position anyone may see: the exact point for an open finding, and the centre of its 1 km grid square for a protected one (`public_point`). The ORM writes it on every insert, and on every update that changes the location or the level (`refresh_location_public`, called from the listeners in `models/findings.py`). A Core `UPDATE` skips the listeners.
 
 A trigger in `models/extras.sql`, `fieldclub_check_location_public`, refuses an open finding whose public position differs from its location, and a change from open to protected that leaves the public position exact. It can't check the square itself, because the grid is in Python: a protected finding moved within its square, or left with a stale square after a move, isn't caught there.
 
@@ -47,11 +47,11 @@ Downloads are stricter (`downloads_exact`):
 
 `sees_exact_clause` and `exact_clause(viewer, download=...)` are the same rules in SQL. For a signed-in viewer `sees_exact_clause` is a plain `True`, and `tests/services/test_sensitivity.py` holds each clause to its Python rule for every viewer against every level.
 
-Answers, evidence and votes come only from someone who sees the finding exactly: anyone else is refused 403 `location_hidden` (`findings.require_exact`). Comments stay open to everyone signed in. A photo attached as evidence goes only to people who see its finding exactly, besides its uploader and moderators (`media.may_see_media`).
+Answers, evidence, votes, verifying evidence and shape suggestions come only from someone who sees the finding exactly: anyone else is refused 403 `location_hidden` (`findings.require_exact`, called from `check_may_verify` and `suggestions.check_may_suggest` among others). Comments stay open to everyone signed in. A photo attached as evidence goes only to people who see its finding exactly, besides its uploader and moderators (`media.may_fetch_media`).
 
 ### The words in `/meta`
 
-`/meta` serves each level as `vocab.sensitivity_levels`: an id, a label, `who_sees`, `square_sentence` (what someone shown only the square is told) and `exact_for`, the kinds of viewer who see the exact place (`vocab.SENSITIVITY_LEVELS`). `tests/services/test_sensitivity_words.py` holds `exact_for` to `sees_exact`, and checks that a level whose downloads are stricter than its page says so.
+`/meta` serves each level as `vocab.sensitivity_levels`: an id, a label, `who_sees`, `square_sentence`, what someone shown only the square is told, and `exact_for`, the kinds of viewer who see the exact place (`vocab.SENSITIVITY_LEVELS`). `tests/services/test_sensitivity_words.py` holds `exact_for` to `sees_exact`, and checks that a level whose downloads are stricter than its page says so.
 
 For `protected`, `who_sees` is three sentences: "Only people who have signed in see its exact place. Everyone else sees its one-kilometre square. Downloads give its exact place only to its finder, trusted members, archaeologists and moderators." The rule about downloads has no field of its own. The marking form puts `who_sees` after "Findings like this start protected." (`features/mark/notices.ts`), the level chooser shows it under the chosen level (`features/finding/LevelChooser.tsx`), and the finding's tools show it after the level it has now (`levelNow` in `features/finding/describe.ts`). `vocab.SENSITIVITY_NOTICE` is the general sentence `/meta` gives as `sensitivity`.
 
@@ -69,7 +69,7 @@ A response rounds the point to 6 decimal places. A protected finding off both th
 The rest of a generalised finding follows the same rule:
 
 - **Nation.** `visible_nation` gives the square's nation, which is null when the square meets two, in place of the nation of the exact point.
-- **The finder's saved view** loses its zoom (`visible_view_state`), so a zoomed-out view can't hint at a long line's size. Every hidden finding loses it alike.
+- **The finder's saved view** loses its zoom (`visible_view_state`). Every hidden finding loses it alike, point or shape.
 - **Evidence** gives such a reader no record id, source key, reference, photo or saved view, and its title, note and link as the sections on free text say (`schemas/findings.py`, `_evidence_out`).
 - **Next steps.** `look_at_new_part` goes only to someone who sees the finding exactly.
 - **The shape**, its changes and its suggestions are `visible_shape`'s to give ([Findings, "What each reader is sent"](findings.md#what-each-reader-is-sent)).
@@ -78,14 +78,14 @@ The grid is the British National Grid (EPSG:27700), or the Irish Grid (EPSG:2990
 
 ### Copies of a position
 
-No exact position is copied into another table, a cache or a tile, even while a finding is open. A copy stores `square_centre(finding)`, the same at every level, and the position to show is resolved through `visible_location` when it is read. `activity.location` works this way: it is the centre of the finding's square for every finding, and `activity.relocate` moves it when the finding moves ([Activity](activity.md)). An investigation's `area_squares` is stored with its area (`sensitivity.square_cover`). Scan a square's coverage keeps only how many findings someone marked in a public 1 km square, never which ([Investigations](investigations.md)).
+A table that keeps a finding's position to show beside something else, a cache or a tile stores `square_centre(finding)`, the same at every level, never the exact point, even while the finding is open. The position to show is resolved through `visible_location` when it is read. The tables of a finding's own shape changes and suggestions, and an evidence item's saved view, hold exact geometry, and go out only through `visible_shape`, `visible_suggestion` or to readers who see the finding exactly. `activity.location` works this way: it is the centre of the finding's square for every finding, and `activity.relocate` moves it when the finding moves ([Activity](activity.md)). An investigation's `area_squares` is stored with its area (`sensitivity.square_cover`). Scan a square's coverage keeps only how many findings someone marked in a public 1 km square, never which ([Investigations](investigations.md)).
 
 ## Queries for a reader who sees only the square
 
 A query on behalf of a signed-out visitor filters and sorts on `location_public`, never on `location`, so narrowing a box or a distance can't find a protected finding's spot.
 
 - **A box.** `visible_match_clause(viewer, area)` matches the position the viewer may see: `location_public` for a signed-out visitor, `location` for a signed-in one. A finding's line or shape matches the box too, only where the viewer sees it exactly, found first through the index on shaped findings (`idx_findings_outline_shaped`). `GET /findings` and the map use it.
-- **A title search.** `GET /findings?q=` matches `title` for findings the reader sees exactly and `title_public` for the rest, so a search can't read a hidden position out a figure at a time. `title_public` is the title with its positions hidden (`refresh_title_public`), rewritten on every insert and update, so a title written before the rules last changed catches up when the finding is next saved.
+- **A title search.** `GET /findings?q=` matches `title` for findings the reader sees exactly and `title_public` for the rest, so a search can't read a hidden position out a figure at a time. `title_public` is the title with its positions hidden, rewritten on every insert and update whatever changed (`refresh_title_public`).
 - **Suggested records** start from `visible_location` (`records.suggest_for_finding`). For someone who sees only the square, distances run to the square itself, so everything inside it is 0 m away, and ties are broken by distance from its centre. Distances, order and the set returned are the same wherever in the square the finding lies.
 - **The search box.** `GET /geo/search` by public id gives the square's centre at zoom 14, `obscured`, and the square as its `bbox` (`search.as_finding`).
 - **The review queue** offers only findings the reader sees exactly (`review._answerable`), and measures nearness on `location_public` for a signed-out reader.
@@ -122,11 +122,13 @@ On a finding that isn't open, `findings.check_text_for_level` refuses text holdi
 - adding evidence whose `url` holds one (`body.url`);
 - adding a mention whose address or canonical address holds one (`body.url`, `mentions._check_address_for_level`).
 
-Raising the level through `PUT /findings/{public_id}/sensitivity` doesn't check the text kept: what is in it is hidden on the way out. A suggested title is "<class> in <square>", which `text_positions` doesn't count as a position. The interface shows a refusal beside the field it names (`features/finding/positionInText.ts`) and leaves what counts to the server.
+Raising the level through `PUT /findings/{public_id}/sensitivity` doesn't check the text kept: what is in it is hidden on the way out. A suggested title is "<class> in <square>", which `text_positions` doesn't count as a position. The interface shows a refusal beside the field it names (`features/finding/positionInText.ts`) and leaves what counts to the server. In the edit dialog and the marking form, the first field refused takes focus and comes into view (`EditDialog` in `features/finding/Tools.tsx`, `features/mark/MarkForm.tsx`).
 
 ### Hidden when it is read
 
-For anyone who doesn't see a finding exactly, `visible_text` hides every position in what is served about it: its title and description, answer notes, comments, evidence titles and notes, mention titles, author names and notes, and the title and note of an investigation item that holds it. Downloads hide the same fields for the download's reader. Text written while the finding was open and later raised is hidden the same way, and so is text other people wrote. When the finding isn't shown to the reader at all, because it is hidden, withdrawn or gone, `visible_text(None, ...)` hides positions from everyone.
+For anyone who doesn't see a finding exactly, `visible_text` hides the positions in these fields served about it: its title and description, answer notes, comments, evidence titles and notes, mention titles, author names and notes, and the title and note of an investigation item that holds it. Downloads hide the same fields for the download's reader. Text written while the finding was open and later raised is hidden the same way, and so is text other people wrote. When the finding isn't shown to the reader at all, because it is hidden, withdrawn or gone, `visible_text(None, ...)` hides positions from everyone.
+
+An evidence item's `organisation`, free text of up to 240 characters, is served as stored to every reader (`_evidence_out` in `schemas/findings.py`), and isn't checked for positions when it is saved: `add_evidence` checks only the `url`. A position written there reaches a signed-out reader.
 
 ### Web addresses
 
@@ -163,7 +165,7 @@ While the guard holds one finding or more:
 | Its summary and notes, and every item's title and note | Their positions hidden |
 | A reference's citation | Its positions hidden |
 | A reference's link | Only a DOI's or a video's address rebuilt from its identifier (`PositionGuard.url`) |
-| A saved view whose centre, or a height profile whose line, comes within 1.5 km of a held finding | The item with `unavailable: near_protected` and no view or profile (`investigations.item_content`) |
+| A saved view whose centre, or a height profile whose line, comes within 1.5 km of a finding the guard holds | The item with `unavailable: near_protected` and no view or profile (`investigations.item_content`) |
 | An area within 1.5 km of one | `area_squares`: the whole 1 km squares of the grid under it that its bounding box covers (`square_cover`), so it never cuts a finding's public square. None when the area and a held finding lie on different grids (`PositionGuard.area`) |
 
 `GET /investigations?bbox=` matches an area near such a finding by its `area_squares`, as it is shown (`list_investigations`). An area covering more than 2,000 squares round is shown as the bounding box of its squares' corners (`_COVER_EDGE_MAX`). An open finding's own line or area is shown by its own level, whatever protected findings it passes near (Decision 0030).
@@ -174,7 +176,7 @@ Apart from the guard, the title and note of a finding item lose their positions 
 
 ## Findings on the map
 
-Findings reach the map through `GET /findings?bbox=&format=geojson&zoom=`, never through tiles, because the answer depends on the reader. The response is sent `Cache-Control: private, no-cache` with `Vary: Cookie` (`api.deps.private`). Record tiles carry no findings ([Records](records.md)).
+Findings reach the map through `GET /findings?bbox=&format=geojson&zoom=`, never through tiles, since the answer depends on the reader (Decision 0005). The response is sent `Cache-Control: private, no-cache` with `Vary: Cookie` (`api.deps.private`). Record tiles carry no findings ([Records](records.md)).
 
 The `bbox` matches the position the reader may see, so an obscured finding matches by the centre of its square, and for a reader who sees a finding exactly it matches the finding's shape as well (`visible_match_clause`). A GeoJSON answer holds 500 findings by default and at most 1,000, with `next_cursor` when more matched. Each feature carries the anchor or the square's centre with `obscured`, `square` and `grid_ref`, and `properties.shape` only for a reader who sees the finding exactly ([Findings, "What each reader is sent"](findings.md#what-each-reader-is-sent)).
 
@@ -186,8 +188,8 @@ The interface never works out a level's rule for itself. It shows what the API s
 
 - **On the map** an obscured finding is the outline of its 1 km square, dashed in the tier colour over a casing, never a marker or a line (`map/findingsData.ts`, `map/overlayLayers.ts`). Obscured findings that share a square and a state are drawn as one square with a count. A tap inside a square opens its finding, or Explore for a square holding several (`features/explore/ExploreLayer.tsx`).
 - **On the finding page** the grid reference row reads "Square" with the square spaced as `SU 10 69` (`whereRef` in `features/findings/square.ts`), "Near" gives the place's name without a distance, and the page says "You're seeing the one-kilometre square it is in, not the place itself." followed by the level's `square_sentence`, with "Sign in" where the level's `exact_for` includes members (`features/finding/FindingHead.tsx`). Opening such a finding frames its square at zoom 13.5 (`SQUARE_ZOOM` in `features/finding/mapView.ts`).
-- **Elsewhere** the activity feed, the search box ("shown as its one-kilometre square") and recent mentions name the square in place of a grid reference.
-- **In a notebook** a page holding a finding the reader sees only as its square shows `GENERALISED_NOTICE` (`features/investigations/describe.ts`), and an item held back reads "It is near a protected finding, so only people who see that finding's exact place can open it."
+- **Elsewhere** the activity feed, the search box, which says "shown as its one-kilometre square", and recent mentions name the square in place of a grid reference.
+- **In a notebook** a page shows `GENERALISED_NOTICE` only when an item's own finding is obscured (`features/investigations/describe.ts`), and an item held back reads "It is near a protected finding, so only people who see that finding's exact place can open it."
 - **Text** with `[position hidden]` in it is shown as it comes.
 
 ## Every route that returns a place
@@ -211,12 +213,13 @@ Each route that returns a finding, or anything derived from a finding's position
 | `GET /investigations/{public_id}/items` and the item writes | Items, their findings and contents | `PositionGuard`, `item_text`, `item_content`, `location_out` |
 | `GET /investigations/{public_id}/export` | Download | `PositionGuard(download=True)`, `exports.export_rows` |
 | `GET /users/{handle}`, `.../findings`, `.../contributions`, `.../points` | People's findings and contributions | `ActivityFinding.build`: `location_out`, `visible_text` |
-| `GET /activity`, `GET /notifications` | Events and their findings | `location_out`, `visible_text`; an investigation's title through its `PositionGuard`; `shape_extended` only where `sees_exact_clause` holds |
+| `GET /activity` | Events and their findings | `location_out`, `visible_text`; an investigation's title through its `PositionGuard`; `shape_extended` only where `sees_exact_clause` holds |
+| `GET /notifications` | Notifications and their findings | `location_out`, `visible_text`; an investigation by its public id alone, with no title |
 | `GET /events/stream` | Ids and kinds only | `feed.public_event` |
-| `GET /media/{media_id}` | A photo | `sees_exact` in `media.may_see_media` |
+| `GET /media/{media_id}` | A photo | `sees_exact` in `media.may_fetch_media` |
 | `GET /mod/reports`, `GET /mod/actions`, `PUT /mod/findings/{public_id}/sensitivity`, the admins' marking routes | Moderation views | Moderators and admins only, who see every place exactly |
 
-`backend/tests/test_routes.py` lists every route the app serves. Each row names the leak test that reads it as every kind of reader against every level, or says it carries no position. `test_every_leak_test_includes_a_line_finding` checks, through `tests/leak_record.py`, that each named test read a protected line through its route as someone who sees only its square and checked the response. A route that answers only someone signed in, and isn't a download, has no such reader and may prove nothing. The investigation reads and the moderation reads name no leak test there.
+`backend/tests/test_routes.py` lists every route the app serves, and fails when one has no row. A row that returns a place names its leak test, which reads it as every kind of reader against every level. A row with no leak test names nothing, and the table doesn't check that its route returns no place. `test_every_leak_test_includes_a_line_finding` checks, through `tests/leak_record.py`, that each named test read a protected line through its route as someone who sees only its square and checked the response. A route that answers only someone signed in, and isn't a download, has no such reader and may prove nothing. `GET /investigations`, `GET /investigations/{public_id}`, `POST /investigations`, `PATCH /investigations/{public_id}`, `GET /mod/reports` and `GET /mod/actions` name no leak test. Of these only the two investigation reads answer someone signed out, and `tests/investigations/test_what_is_written_beside_a_finding.py` reads them as one, outside the table.
 
 ## Tests
 
@@ -230,7 +233,8 @@ The rules are tested in `backend/tests/services/test_sensitivity.py` (the viewer
 - `text_positions` reads patterns. A position written in a form it doesn't list, such as words describing a place, isn't hidden, and some ordinary text is hidden as a position.
 - A view saved in an investigation that holds no protected finding and draws nothing within 1.5 km of one isn't guarded, and an open line drawn to point at someone else's protected finding says where it is (Decision 0030, point 3). Investigation areas drawn along a protected line show a signed-out reader roughly where it runs, to within about 2 km (Decision 0030, point 4).
 - Every investigation read, list page and feed page runs one more spatial query, on findings near what was drawn.
-- A geometry a client sends, an outline or an investigation's area, has at most 2,000 positions and 200 parts (`schemas/shapes.py`, 422 `geometry_too_complex`), and its structure is checked before shapely sees it. These limits are the API's ([API](api.md)).
+- A Core `INSERT` with no level stores `open`, whatever the class: the column's `server_default` is `open`, and only the ORM's `before_insert` listener sets the class default.
+- A geometry a client sends, an outline or an investigation's area, has at most 2,000 positions and 200 parts (`GEOMETRY_MAX_POINTS`, `GEOMETRY_MAX_PARTS` in `schemas/shapes.py`), or it is refused with 422 `geometry_too_complex`. They are counted after the request's JSON is parsed, and the 1 MB limit on a request body (`security.BODY_MAX_BYTES`) bounds what is parsed. Its structure is checked before shapely sees it: every part non-empty, a line of two positions or more, a ring of four or more that closes, and a position of two or three finite numbers. GEOS can crash the process on a polygon with an empty hole.
 
 ## Implementation status
 
@@ -254,6 +258,9 @@ The rules are tested in `backend/tests/services/test_sensitivity.py` (the viewer
 | Part | Gap | Tracking |
 |---|---|---|
 | A notebook note that joins figures into a grid reference | Markup such as `SU 123**456**` makes a reference the typed text doesn't hold. Nothing checks a note when it is saved, the guard reads the typed text, and the interface's renderer shows the joined reference. Only the printable report falls back to plain text. No test covers the route | [Interface leftovers](../plans/interface-leftovers.md) |
+| An evidence item's `organisation` | Served as typed to every reader and never checked when saved, so a position written in it reaches a signed-out reader of a protected finding | [Interface leftovers](../plans/interface-leftovers.md) |
+| Routes that name no leak test | `GET`, `POST` and `PATCH` on `/investigations` and `/investigations/{public_id}`, `GET /mod/reports` and `GET /mod/actions` have no `leak_test` in `backend/tests/test_routes.py` | [Interface leftovers](../plans/interface-leftovers.md) |
+| The notebook's notice to a square-only reader | `GENERALISED_NOTICE` tells the reader to leave each `[position hidden]` in place when editing, a merge that isn't built, to a reader who can't edit. It shows only when an item's own finding is obscured, not when the guard holds a finding by nearness or past holding | [Interface leftovers](../plans/interface-leftovers.md) |
 | `who_sees` for the protected level | Three sentences, with the rule about downloads inside it, which is long for the marking form on a phone. The rule has no field of its own | [Interface leftovers](../plans/interface-leftovers.md) |
 
 ## Decisions behind this

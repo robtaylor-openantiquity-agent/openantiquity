@@ -8,23 +8,24 @@ The API is the FastAPI app the interface talks to. This doc covers what every ro
 
 `main.create_app` builds the app. `discover_routers` imports every module in `fieldclub.api` and mounts its `router` under `/api/v1`, or at the root when the module sets `MOUNT_AT_ROOT = True`, as `tiles.py` and `record_tiles.py` do. A module's `dev_router` holds routes that exist only in development and test: it is mounted when `FIELDCLUB_DEV_LOGIN` is on and `FIELDCLUB_ENV` is `dev` or `test` (`Settings.dev_login_enabled`). Today it holds `POST /auth/dev-login` and `GET /auth/dev-outbox`. A module without a router, such as `api/deps.py`, is left alone. Routers stay thin: they read the request, call a service, commit and shape the reply.
 
-Endpoints are plain `def` functions, run on FastAPI's thread pool, with synchronous SQLAlchemy sessions on psycopg 3 ([Decision 0001](decisions/0001-synchronous-endpoints.md)). Three are `async`: `GET /events/stream`, and the two terrain tile routes, which hand their drawing to threads of their own (`terrain/workers.py`, [Decision 0016](decisions/0016-terrain-requests-never-wait-for-elevation-and-tiles-draw-on-threads-of-their-own.md), [Terrain](terrain.md)). The photo upload's body is read by an `async` dependency, `api/media.upload_body`, while the endpoint stays a plain `def`. The error handlers and `ratelimit.rate_limit_by_address` are `async` because they do no blocking work.
+Endpoints are plain `def` functions, run on FastAPI's thread pool, with synchronous SQLAlchemy sessions on psycopg 3 ([Decision 0001](decisions/0001-synchronous-endpoints.md)). Three are `async`: `GET /events/stream`, and the two terrain tile routes, which hand their drawing to threads of their own (`terrain/workers.py`, [Decision 0016](decisions/0016-terrain-requests-never-wait-for-elevation-and-tiles-draw-on-threads-of-their-own.md), [Terrain](terrain.md)). The photo upload's body is read by an `async` dependency, `api/media.upload_body`, while the endpoint stays a plain `def`. The error handlers and `ratelimit.rate_limit_by_address` are `async` too.
 
-Outbound HTTP goes through one shared client, `http.get_client()`, which carries a timeout (`FIELDCLUB_HTTP_TIMEOUT_S`, 20 s by default, connecting within 10 s at most) and the project's `User-Agent`. An address someone else chose, such as a link a member typed, is fetched through `safe_fetch.fetch`, which has a client of its own with guards against reaching inside the network. One connector builds a client of its own with an extra certificate (`ingest/connectors/portsmouth_gb1900_gazetteer.py`).
+Outbound HTTP goes through one shared client, `http.get_client()`, which carries a timeout (`FIELDCLUB_HTTP_TIMEOUT_S`, 20 s by default, connecting within 10 s at most) and the project's `User-Agent`. An address someone else chose, such as a link a member typed, is fetched through `safe_fetch.fetch`, which has a client of its own with guards against reaching inside the network. One connector builds a client of its own with an extra certificate (`ingest/connectors/portsmouth_gb1900_gazetteer.py`). How callers use the client is in [Layout and conventions](layout-and-conventions.md).
 
 `fieldclub-api` (`main.run`) serves the app with uvicorn on `FIELDCLUB_HOST` and `FIELDCLUB_PORT`, with uvicorn's own proxy-header handling off, and one log handler that writes the request's id into each line. After SIGTERM it ends open event streams first and waits at most `FIELDCLUB_SHUTDOWN_GRACE_S` (5 s) for other connections.
 
-When the frontend has been built, `mount_frontend` serves `frontend/dist`. Files under `/assets` are sent as immutable. Any other GET for a path no route claims gets `index.html` with `no-cache`, so a deep link such as `/f/7K3QXM` loads the app. A path under `api`, `tiles`, `healthz` or `assets` (`RESERVED_ROOTS`), or one whose last segment looks like a file name, gets the JSON 404 instead.
+When the frontend has been built, `mount_frontend` serves `frontend/dist`. Files under `/assets` are sent as immutable. A GET or HEAD for another file in `frontend/dist` gets that file. Any other GET or HEAD for a path no route claims gets `index.html` with `no-cache`, so a deep link such as `/f/7K3QXM` loads the app. A path under `api`, `tiles`, `healthz` or `assets` (`RESERVED_ROOTS`), or one whose last segment looks like a file name, gets the JSON 404 instead.
 
 ## Rules every route follows
 
 - **Paths.** Every route but the tiles and `/healthz` is under `/api/v1`. Bodies are JSON, apart from a photo upload.
-- **Request bodies.** Every request body model is a `schemas.common.RequestModel`. An unknown field is 422 `validation_error`, strings are stripped of surrounding white space, and a string the database can't store, or free-form JSON nested too deep, is refused (`schemas/text.py`).
+- **Request bodies.** Every request body model is a `schemas.common.RequestModel`. An unknown field is 422 `validation_error`, strings are stripped of surrounding white space, and a string the database can't store, or free-form JSON nested more than 32 deep, is refused (`schemas/text.py`, `MAX_JSON_DEPTH`).
+- **Geometry.** A geometry a client sends, a finding's `outline` or an investigation's area, has at most 2,000 positions and 200 parts (`schemas/shapes.py`, `GEOMETRY_MAX_POINTS` and `GEOMETRY_MAX_PARTS`), or the request is 422 `geometry_too_complex`. `check_shape` checks every list is the right depth and holds enough positions before shapely sees it, and `schemas.common.from_geojson` then refuses an empty shape, one that crosses itself, and coordinates outside longitude and latitude with 422 `validation_error`. A finding's `path` has its own limits ([Findings](findings.md#limits)).
 - **Size.** A body is at most 1 MB (`security.BODY_MAX_BYTES`). `BodyLimitMiddleware` refuses a longer one with 413 `request_too_large` before anything reads it, whether it states its length or is sent chunked. Only `POST /media` is exempt, and it holds its body to `media.MAX_UPLOAD_BYTES` as it reads.
 - **The client header.** Every POST, PUT, PATCH and DELETE must carry `X-OpenAntiquity-Client: web`, or `auth.csrf.ClientHeaderMiddleware` answers 403 `client_header_required`. The exempt paths are the exact callback paths of the providers that post back cross-site (`auth.oauth.FORM_POST_CALLBACK_PATHS`), today `POST /auth/oauth/apple/callback`, and only for POST. The session cookie itself is [Accounts](accounts.md)'s.
-- **Writes.** Every write is rate-limited. One that stores a contribution takes `Contributor` (`api/deps.py`), which needs a signed-in account that has finished the welcome step and otherwise answers `onboarding_required`. Everything under `/mod` needs the welcome step too, reads included.
-- **Responses.** Every route has a response model, or for a body that isn't JSON its media types, or a 204, or is a redirect, so the generated client covers it. The two terrain tile routes and `/healthz` are left out of the OpenAPI schema.
-- **A finding.** Every route that names a finding finds it through `services.findings.get_finding`: a hidden finding is found only by its finder and moderators, and anyone else gets 404 `finding_not_found`. Lists leave hidden findings out, and withdrawn ones unless `state=withdrawn` is asked for. What each reader is then sent of it is [Findings](findings.md)' and [Sensitivity](sensitivity.md)'s.
+- **Writes.** Every write is rate-limited. One that stores a contribution takes `Contributor` (`auth/deps.py`, re-exported by `api/deps.py`), which needs a signed-in account that has finished the welcome step and otherwise answers 403 `onboarding_required`, or 403 `below_minimum_age` for an account whose band the minimum age no longer admits ([Decision 0002](decisions/0002-accounts-required-to-save.md), [Decision 0009](decisions/0009-contributors-are-16-or-over-and-there-is-no-private-messaging.md)). Everything under `/mod` needs the welcome step too, reads included ([Decision 0013](decisions/0013-moderators-hide-what-others-posted-and-every-moderation-route-needs-the-welcome-step.md)).
+- **Responses.** Every route has a response model, or for a body that isn't JSON its media types, or a 204, or is a redirect, so the generated client covers it. The two terrain tile routes and `/healthz` are left out of the OpenAPI schema, and every other route is in it.
+- **A finding.** Every route that names a finding finds it through `services.findings.get_finding`: a hidden finding is found only by its finder and moderators, and anyone else gets 404 `finding_not_found`. Lists leave hidden findings out, and withdrawn ones unless `state=withdrawn` is asked for. A route about one finding answers for a withdrawn one too, suggested records included. What each reader is then sent of it is [Findings](findings.md)' and [Sensitivity](sensitivity.md)'s.
 - **`actions`.** A finding's page carries `actions`, one `{allowed, reason}` for each thing the viewer might do there, worked out by running the checks the route itself runs (`services/actions.py`). The interface offers only what `actions` allows. The flags and their reasons are described in [Evidence and discussion](evidence-and-discussion.md).
 
 ### The caller's address
@@ -35,7 +36,7 @@ Rate limits, bans and the hashed address kept with a session use the caller's ad
 - Otherwise the address is the `FIELDCLUB_TRUSTED_PROXY_HOPS`th entry of `X-Forwarded-For` counted from the right, every `X-Forwarded-For` line joined in order, or the socket's when the setting is 0 or the list is too short.
 - Production refuses to start with neither setting given. A Fly machine refuses to start without the header, or with `FIELDCLUB_ENV` other than `prod`.
 
-The header is believed from any sender. It is safe only because every request comes through Fly's proxy: the image binds `0.0.0.0` (`FIELDCLUB_HOST` in `infra/Dockerfile`), and Fly's private network, which is IPv6 and bypasses the proxy, reaches only a service bound to the machine's private address.
+The header is believed from any sender, so it is safe only while every request reaches the service through Fly's proxy. The image binds `0.0.0.0` (`FIELDCLUB_HOST` in `infra/Dockerfile`). The hosting on Fly is described in [the hosting guide](../../infra/README.md).
 
 ### The site's other names
 
@@ -43,14 +44,14 @@ When `FIELDCLUB_REDIRECT_HOSTS` is set, a request whose `Host` is one of those n
 
 ### Middleware order
 
-From the outside in: `RequestIdMiddleware`, `SecurityHeadersMiddleware`, `CanonicalHostMiddleware` when there are names to redirect, `PrivateByDefaultMiddleware`, `ClientHeaderMiddleware`, `BodyLimitMiddleware`, then the routes and the error handlers. So every answer, a redirect and a refusal by middleware included, carries the request id and the security headers. They are middleware and not router dependencies, so no route can be added without them.
+From the outside in: `RequestIdMiddleware`, `SecurityHeadersMiddleware`, `CanonicalHostMiddleware` when there are names to redirect, `PrivateByDefaultMiddleware`, `ClientHeaderMiddleware`, `BodyLimitMiddleware`, then the routes and the error handlers. So every answer, a redirect and a refusal by middleware included, carries the request id and the security headers. Being middleware, they cover every route, including one added later.
 
 ### Errors
 
 Every error leaves the app as one envelope (`errors.py`):
 
 ```json
-{"error": {"code": "finding_not_found", "message": "There's no finding with that id.", "details": null, "request_id": "3f2a9c01b7de4410"}}
+{"error": {"code": "finding_not_found", "message": "There's no finding with that id.", "request_id": "3f2a9c01b7de4410"}}
 ```
 
 `details` is present only when the error has some, and `request_id` whenever the error is raised while a request is handled.
@@ -69,16 +70,18 @@ Errors every route may answer:
 | 400 | `invalid_cursor` | A page cursor that is wrong in any way |
 | 401 | `unauthorised` | Signed out where a session is needed |
 | 403 | `client_header_required` | A write without `X-OpenAntiquity-Client: web` |
+| 403 | `forbidden` | A role the route needs is missing (`require_role`) |
 | 403 | `onboarding_required` | A contribution before the welcome step |
+| 403 | `below_minimum_age` | An account whose age band the minimum age no longer admits |
 | 403 | `banned` | A banned account |
 | 413 | `request_too_large` | A body over 1 MB |
 | 422 | `validation_error` | A value, parameter or `limit` that isn't allowed |
-| 429 | `rate_limited` | A limit is spent. `Retry-After` says how many seconds to wait, rounded up |
+| 429 | `rate_limited` | A limit is spent. `Retry-After` says how many seconds to wait, rounded up and at least 1 |
 | 500 | `internal_error` | Anything unexpected |
 
 ### Request ids
 
-Every response carries `X-Request-ID`, 16 hex digits the server makes for the request and never takes from the client (`request_ids.py`). `RequestIdMiddleware` is the outermost middleware, so redirects, refusals by other middleware, 404s, tiles and event streams carry it. An error body repeats it as `error.request_id`.
+Every response carries `X-Request-ID`, 16 hex digits the server makes for the request and never takes from the client (`request_ids.py`). Redirects, refusals by other middleware, 404s, tiles and event streams carry it. An error body repeats it as `error.request_id`.
 
 Each log line written while the request is handled carries it: on the event loop, in the thread pool, and on the tile threads, which run in a copy of the request's context (`terrain/workers.py`). The last-resort 500 handler, which Starlette runs outside the middleware, takes the id back from the request's scope (`request_ids.from_scope`). When an exception escapes, the middleware leaves the id bound, so the 500's access line and uvicorn's traceback carry it. Work that outlives the request logs without it: the event listener's task is made in a context of its own (`services/events.py`), and a thread such as a background fetch of a missing elevation tile starts with none.
 
@@ -92,13 +95,13 @@ Every list comes as `Page`: `{"items": [...], "next_cursor": "..."}`, with `next
 
 ### Boxes and filters
 
-A `bbox` is `west,south,east,north` in degrees: four finite numbers with west < east and south < north, inside ±180 and ±90. Anything else is 400 `invalid_bbox` (`schemas.common.parse_bbox`, `check_bbox`), and `fieldclub-ingest --bbox` takes the same boxes. A filter with several values is a repeated parameter, `category=a&category=b`, and an unknown value is 422 `validation_error`. The record tile address is the exception: its `category` is comma-separated, because a tile address is a template.
+A `bbox` is `west,south,east,north` in degrees: four finite numbers with west < east and south < north, inside ±180 and ±90. Anything else is 400 `invalid_bbox` (`schemas.common.parse_bbox`, `check_bbox`), and `fieldclub-ingest --bbox` takes the same boxes. A filter with several values is a repeated parameter, `category=a&category=b`, and an unknown value is 422 `validation_error`. The record tile address is the exception: its `category` is comma-separated.
 
 ### Rate limits
 
 Limits are token buckets kept in the process (`ratelimit.py`). Each named limiter gives each caller `capacity` requests over `per_seconds`, refilling steadily, and routes that share a name share a budget. Each instance keeps its own count, so the limits are a brake on abuse and not exact quotas.
 
-- `rate_limit(name, capacity, per_seconds)` keys a signed-in caller by account and anyone else by a hash of their address. An IPv6 address counts by its /64, and an IPv4 address written as IPv6 as the IPv4 address. With `contributor=True` the caller is checked first, so a refused 401 or 403 spends nothing.
+- `rate_limit(name, capacity, per_seconds)` keys a signed-in caller by account and anyone else by a hash of their address. An IPv6 address counts by its /64, and an IPv4 address written as IPv6 as the IPv4 address. A budget a stranger could spend from many addresses can count IPv6 callers by their /48 instead (`IPV6_SITE_PREFIX`), as one budget of `POST /auth/email/start` does. With `contributor=True` the caller is checked first, so a refused 401 or 403 spends nothing.
 - `rate_limit_by_address` keys by address alone and never looks up a session, so a publicly cacheable answer never carries a refreshed session cookie. The tiles and `GET /squares/coverage` use it.
 - `enforce` and `enforce_key` spend a token from inside a route, for a limit that depends on what is asked.
 - A limiter holds at most 50,000 keys. When it is full, buckets that have refilled go first, then the one used longest ago.
@@ -108,7 +111,7 @@ Each route's own numbers are in its area doc.
 
 ### Caching
 
-`PrivateByDefaultMiddleware` (`main.py`) sends a response that sets no cache policy of its own as `private, no-cache`, with `Vary: Cookie`, because most answers depend on who is asking. A response that sets a cookie is sent `private, no-store` whatever the route said. A route marks itself with `deps.private` or `deps.shared`.
+`PrivateByDefaultMiddleware` (`main.py`) sends a response that sets no cache policy of its own as `private, no-cache`, with `Vary: Cookie`. A response that sets a cookie is sent `private, no-store` whatever the route said. A route marks itself with `deps.private` or `deps.shared`.
 
 Only answers that are the same for everyone are publicly cacheable:
 
@@ -119,14 +122,15 @@ Only answers that are the same for everyone are publicly cacheable:
 | `GET /terrain/coverage` | `public, max-age=60`, with an ETag |
 | `GET /context/live-sources` | `public, max-age=86400` |
 | `GET /context/links` | `public, max-age=3600` |
-| A tile asked for with the current `?v=` | `public, max-age=31536000, immutable` |
-| A tile without it | `public, max-age=3600`, and for a record tile `stale-while-revalidate=86400` as well |
+| A terrain tile asked for with the token of the build it was drawn from, or a record tile with the current token while no ingest run is going | `public, max-age=31536000, immutable` |
+| Any other tile | `public, max-age=3600`, and for a record tile `stale-while-revalidate=86400` as well |
+| A terrain tile drawn as not cacheable (`RenderedTile.cacheable`, [Terrain](terrain.md)) | `no-cache` |
 
 `tests/test_routes.py` marks each public route with `public` and fails when a route's policy and its row disagree, or when a public answer differs between a signed-in member and a signed-out visitor.
 
 ### Security headers
 
-`security.SecurityHeadersMiddleware` adds to every response that hasn't set its own: `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`, `Referrer-Policy: strict-origin-when-cross-origin`, `Cross-Origin-Opener-Policy: same-origin`, `Permissions-Policy: camera=(), microphone=(), payment=(), usb=(), geolocation=(self)`, and, when `FIELDCLUB_PUBLIC_URL` is https, `Strict-Transport-Security: max-age=31536000; includeSubDomains`. The app goes by the setting because the proxy in front of it speaks plain http.
+`security.SecurityHeadersMiddleware` adds to every response that hasn't set its own: `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`, `Referrer-Policy: strict-origin-when-cross-origin`, `Cross-Origin-Opener-Policy: same-origin`, `Permissions-Policy: camera=(), microphone=(), payment=(), usb=(), geolocation=(self)`, and, when `FIELDCLUB_PUBLIC_URL` is https, `Strict-Transport-Security: max-age=31536000; includeSubDomains`. The app can't tell https from the request itself, since the proxy speaks plain http to it.
 
 Every response also carries a `Content-Security-Policy`, from `security.content_security_policy`:
 
@@ -140,7 +144,7 @@ Every response also carries a `Content-Security-Policy`, from `security.content_
 | `frame-src`, `object-src`, `base-uri`, `frame-ancestors` | `'none'` |
 | `form-action` | `'self'` |
 
-Over https the policy ends with `upgrade-insecure-requests`. The map hosts (`map_hosts`) are the origins of every tile, TileJSON and glyph address in `layers.py`'s `VIEWS`, `DEM` and `OVERLAYS`. The live-source hosts (`live_source_hosts`) are the origins of every shown source's `endpoint` in `data/live_sources.json` (`services.context.shown_live_sources`). An address in either catalogue must be https or a path on this site. The policy is worked out once, when the app is built. A photo (`api/media.py`, `default-src 'none'; sandbox`) and the printable investigation report send stricter policies of their own, which win. The development docs pages go without the policy, because Swagger UI loads from a CDN.
+Over https the policy ends with `upgrade-insecure-requests`. The map hosts (`map_hosts`) are the origins of every tile, TileJSON and glyph address in `layers.py`'s `VIEWS`, `DEM` and `OVERLAYS`. The live-source hosts (`live_source_hosts`) are the origins of every shown source's `endpoint` in `data/live_sources.json` (`services.context.shown_live_sources`). An address in either catalogue must be https or a path on this site. The policy is worked out once, when the app is built. A photo (`api/media.py`, `default-src 'none'; sandbox`) and the printable investigation report send stricter policies of their own, which win. The development docs pages go without the policy.
 
 Production serves no API docs and no `/api/openapi.json`. Elsewhere they are at `/api/docs` and `/api/openapi.json`. `fieldclub-openapi` writes the schema to stdout, development-only routes included, so the generated client is the same on every machine.
 
@@ -287,15 +291,15 @@ This is every route the app serves, as `tests/test_routes.py` lists them in `ROU
 
 ## Tiles and health
 
-The tile routes sit outside `/api/v1`, so a CDN can cache them by path. Each address may ask for 2,400 terrain tiles and, from a separate budget, 2,400 record tiles a minute (`TILES_PER_MINUTE` in `api/tiles.py` and `api/record_tiles.py`), counted by address alone with `rate_limit_by_address`. The terrain tile routes are left out of the OpenAPI schema, since the interface takes tile addresses from `/meta`. The record tile route is in it.
+The tile routes sit outside `/api/v1`. Each address may ask for 2,400 terrain tiles and, from a separate budget, 2,400 record tiles a minute (`TILES_PER_MINUTE` in `api/tiles.py` and `api/record_tiles.py`), counted by address alone with `rate_limit_by_address`.
 
-Every tile carries an ETag and answers `If-None-Match` with 304 through one helper, `api.deps.not_modified`, which `GET /terrain/coverage` uses too. A 304 repeats the ETag and the cache policy. The addresses in `/meta` carry `?v=`, a token of everything that could change the tile, and a tile asked for with the current token is sent as immutable. What goes into each token, the zoom ranges and the refusals are [Terrain](terrain.md)'s and [Records](records.md)'.
+Every tile carries an ETag and answers `If-None-Match` with 304 through one helper, `api.deps.not_modified`, which `GET /terrain/coverage` uses too. A 304 repeats the ETag and the cache policy. The addresses in `/meta` carry `?v=`, a token of everything that could change the tile, and a tile asked for with the current token is sent as immutable, on the conditions in [Caching](#caching). What goes into each token, the zoom ranges and the refusals are [Terrain](terrain.md)'s and [Records](records.md)'.
 
-`GET /healthz` sits outside `/api/v1` and the schema, needs no session, and answers `{"status": "ok", "version": ...}` with the package version.
+`GET /healthz` sits outside `/api/v1` and the schema and needs no session. Its `version` is the package version.
 
 ## The meta document
 
-`GET /meta` is the one place the interface learns vocabularies, layers, sign-in providers, sources, notices, the terrain's state, the ladder's numbers and the limits on shapes (`api/meta.py`, `services/meta.build_meta`, `schemas/meta.py`). It needs no session and no client header. It is the same for everyone and is sent `public, max-age=300`. The tile addresses' `?v=` tokens change with an ingest or a new edition, so a copy is kept for five minutes only. Its top-level keys come in this order: `app`, `auth`, `vocab`, `layers`, `sources`, `notices`, `terrain`, `ladder`, `shapes`.
+`GET /meta` is the one place the interface learns vocabularies, layers, sign-in providers, sources, notices, the terrain's state, the ladder's numbers and the limits on shapes (`api/meta.py`, `services/meta.build_meta`, `schemas/meta.py`). It needs no session and no client header. It is the same for everyone and is sent `public, max-age=300`. Its top-level keys come in this order: `app`, `auth`, `vocab`, `layers`, `sources`, `notices`, `terrain`, `ladder`, `shapes`.
 
 ```json
 {
@@ -323,7 +327,7 @@ Every tile carries an ETag and answers `If-None-Match` with 304 through one help
   },
   "layers": {
     "views": [
-      {"id": "composite", "title": "Composite", "description": "...", "group": "lidar", "type": "raster", "tiles": ["/tiles/lidar/composite/{z}/{x}/{y}.png?v=3f2a9c01b7de"], "tile_size": 512, "minzoom": 7, "maxzoom": 16, "attribution": "...", "licence": "Open Government Licence v3.0", "licence_url": "...", "reuse": "open", "bounds": null, "default": true},
+      {"id": "multi_shade", "title": "Multi-direction shade", "description": "...", "group": "lidar", "type": "raster", "tiles": ["/tiles/lidar/multi_shade/{z}/{x}/{y}.png?v=3f2a9c01b7de"], "tile_size": 512, "minzoom": 7, "maxzoom": 16, "attribution": "...", "licence": "Open Government Licence v3.0", "licence_url": "...", "reuse": "open", "bounds": null, "default": true},
       {"id": "raking", "title": "Raking light", "group": "lidar", "type": "raking", "description": "...", "attribution": "...", "licence": "...", "licence_url": "...", "reuse": "open"}
     ],
     "dem": {"tiles": ["/tiles/dem/{z}/{x}/{y}.png?v=8c41d07e5a26"], "tile_size": 512, "encoding": "terrarium", "minzoom": 7, "maxzoom": 16, "attribution": "...", "licence": "...", "licence_url": "...", "reuse": "open"},
@@ -358,7 +362,7 @@ Every tile carries an ETag and answers `If-None-Match` with 304 through one help
 | `name`, `version` | `fieldclub.APP_NAME` and the package version |
 | `contribution_licence`, `contribution_licence_url` | The licence contributions are published under, and its page (`vocab.CONTRIBUTION_LICENCE`, `CONTRIBUTION_LICENCE_URL`) |
 | `contact` | `FIELDCLUB_CONTACT`, an email or web address, or null when it is unset or blank |
-| `commit` | The commit the running image was built from, 40 hex digits, read from `FLY_IMAGE_REF` (`registry.fly.io/<app>:<commit>`, with or without `@sha256:<digest>` after it) by `config.commit_from_image`. Null off Fly or for any other form |
+| `commit` | The commit the running image was built from, 40 hex digits, read from `FLY_IMAGE_REF` by `config.commit_from_image`, which takes `registry.fly.io/<app>:<commit>` with or without `@sha256:<digest>` after it. Null off Fly or for any other form |
 | `report_email` | `FIELDCLUB_REPORT_EMAIL`, where the problem report's email link writes, or null. The report form is [The interface](interface.md)'s |
 
 ### `auth`
@@ -380,7 +384,7 @@ Each list is built from a table in `vocab.py`, in the table's order. `vocab._che
 |---|---|---|
 | `feature_classes` | `id`, `label`, `hint`, `fish_term`, and `sensitivity`, the level a new finding of the class starts at (`sensitivity.default_sensitivity`) | [Findings](findings.md), [Sensitivity](sensitivity.md) |
 | `periods` | `id`, `label`, `hint` | [Findings](findings.md) |
-| `evidence_kinds` | `id`, `label`, `strand`, `group`, `hint`, and `follow_up`: `field` or `official` for the kinds whose adding is logged as `followup_logged` (`services.findings.FIELD_KINDS`, `OFFICIAL_KINDS`, read by `services.meta.follow_up`), `none` for the rest | [Evidence and discussion](evidence-and-discussion.md) |
+| `evidence_kinds` | `id`, `label`, `strand`, `group`, `hint`, and `follow_up`: `field` or `official` for the kinds whose adding is logged as `followup_logged`, and `none` for the rest. The sets are `services.findings.FIELD_KINDS` and `OFFICIAL_KINDS`, read by `services.meta.follow_up` | [Evidence and discussion](evidence-and-discussion.md) |
 | `tiers` | `id`, `label`, `description`, `base_score` | [Confidence](confidence.md) |
 | `states` | `id`, `label`, `description` | [Confidence](confidence.md) |
 | `checks` | `id`, `question`, `hint` | [Confidence](confidence.md) |
@@ -390,7 +394,7 @@ Each list is built from a table in `vocab.py`, in the table's order. `vocab._che
 | `report_reasons` | `id`, `label`, `hint`, `due_hours` (null where no deadline applies) | [Moderation](moderation.md) |
 | `next_steps` | `confidence.STEP_RULES`: `id` (the step code), `label` and `description` naming its work for the help-wanted lists, `met_by` (`second_look` or `evidence`), `evidence_kinds`, `record_relations`, `outcome`, `stance`, `endorsement` (`not_needed`, `if_added_by_finder` or `unless_added_by_trusted_other`) and `needs_verification` | [Confidence](confidence.md) |
 | `link_shows`, `link_coverages`, `link_verified` | The words for the `shows`, `coverage` and `verified` values of `GET /context/links` | [Records](records.md) |
-| `sensitivity_levels` | `id`, `label`, `who_sees`, `square_sentence` (null for open) and `exact_for`, the viewers who see the exact place, in `vocab.SensitivityViewer` order | [Sensitivity](sensitivity.md) |
+| `sensitivity_levels` | `id`, `label`, `who_sees`, `square_sentence`, which is null for open, and `exact_for`, the viewers who see the exact place, in `vocab.SensitivityViewer` order | [Sensitivity](sensitivity.md) |
 
 ### `layers`
 
@@ -400,7 +404,7 @@ The layer catalogue, from `layers.build_layers` with the record tiles' address g
 |---|---|
 | `views` | The main and comparison layers, grouped `lidar`, `imagery`, `historic`, `map`, `geology` in that order. A `raster` view has `tiles`, `tile_size`, `minzoom`, `maxzoom`, `bounds` and `default`. The one `raking` view is drawn in the browser from `dem`. Every view carries `attribution`, `licence`, `licence_url` and `reuse` |
 | `dem` | The elevation tiles: `tiles`, `tile_size`, `encoding` (`terrarium`), the zooms and the terms |
-| `overlays` | `openmaptiles` (`tilejson`, `glyphs`, `default_opacity` and terms), `records` (`tiles`), `findings` (fetched from `GET /findings?format=geojson`, never tiled) and `coverage` |
+| `overlays` | `openmaptiles` (`tilejson`, `glyphs`, `default_opacity` and terms), `records` (`tiles`), `findings` and `coverage`. The findings overlay is fetched from `GET /findings?format=geojson` and never tiled |
 | `initial_view` | `center` as longitude then latitude, and `zoom` |
 
 Every layer someone else publishes carries its attribution, licence and reuse class ([Decision 0004](decisions/0004-field-club-is-non-commercial.md)). What each layer is, and which are offered or held back, is [Map](map.md)'s, and the terrain views and their tokens [Terrain](terrain.md)'s.
@@ -449,10 +453,6 @@ What each number decides is [Confidence](confidence.md)'s. The ratios are sent a
 
 The limits on a finding's line or shape and the curve's name, from `services.shapes` and `services.looked_at`. They are described in [Findings](findings.md#limits).
 
-### Tests
-
-`backend/tests/api/test_meta.py` holds the document's keys, each vocabulary's shape, the providers, the notices, the caching, the next-step rules and the ladder to the code that makes them. `tests/test_routes.py` lists every route, and `tests/test_security.py` checks the headers, the policy, the body limit, the tile limits and that production serves no docs.
-
 ## The interface's client
 
 `frontend/src/api/client.ts` is the one place the interface talks to the API.
@@ -463,6 +463,7 @@ The limits on a finding's line or shape and the curve's name, from `services.sha
 - `isTransient` is true for status 0 or a 5xx. `isEndpointMissing` is true for 404, 405 or 501, and `useOptionalEndpointQuery` stops asking an endpoint the server answered that way.
 - `apiUpload` posts a file through `XMLHttpRequest` so it can report progress, with the same errors and listeners.
 - A failure is kept for a problem report unless the caller aborted it or listed its status in `expected` (`api/failures.ts`, described in [The interface](interface.md)).
+- `api/geo.ts` reads `GET /geo/point` and checks the answer (`fetchGeoPoint`, `parseGeoPoint`, `GeoPointError`, `isFromFineData`). What the route answers is [Terrain](terrain.md)'s. `api/guards.ts` holds the shape checks the parsers share, such as `isRecord` and `isFiniteNumber`.
 
 ### Generated types
 
@@ -470,7 +471,7 @@ The limits on a finding's line or shape and the curve's name, from `services.sha
 
 ### Reading `/meta`
 
-`useMeta` (`src/api/useMeta.ts`) fetches `/meta` once and keeps it for the life of the page, retrying a transient failure once after 600 ms. `fetchMeta` hands the answer to `parseMeta`. When `parseMeta` refuses it, `fetchMeta` asks once more with `cache: "reload"`, past the browser's cache, because a browser may hand a new interface the old server's copy for up to five minutes after a deploy. A second refusal fails the query. The shell then shows nothing but "The map couldn't start", the parser's message and "Try again" (`BootScreen` in `features/shell/Shell.tsx`).
+`useMeta` (`src/api/useMeta.ts`) fetches `/meta` once and keeps it for the life of the page, retrying a transient failure once after 600 ms. `fetchMeta` hands the answer to `parseMeta`. When `parseMeta` refuses it, `fetchMeta` asks once more with `cache: "reload"`, past the browser's cache. A second refusal fails the query. The shell then shows nothing but "The map couldn't start", the parser's message and "Try again" (`BootScreen` in `features/shell/Shell.tsx`).
 
 `parseMeta` (`src/api/meta.ts`) checks what the interface can't work without and throws `MetaError` for anything else:
 
@@ -482,7 +483,11 @@ The limits on a finding's line or shape and the curve's name, from `services.sha
 - `terrain.fine_minzoom` and `terrain.overview.built`;
 - the layer catalogue: views with unique ids, a known group and type, tiles, tile size, a zoom range that runs forwards and bounds of four numbers, at most one raking view; `dem` with tiles, tile size, zooms and a `terrarium` or `mapbox` encoding; overlays with unique ids, at most one of each type and what each type needs; and `initial_view`.
 
-It doesn't check `auth.dev_login`, `auth.terms`, the layers' terms, `terrain.mirrored_tiles` or `covers_mirror`, which the types mark as possibly absent or the map does without.
+It checks nothing else. In particular it doesn't check `app.version`, `auth.dev_login`, `auth.terms`, the layers' terms, `notices.field_visit` and `notices.sensitivity`, `terrain.catalogue_tiles`, `terrain.overview.built_at` and `tiles`, the items of the other vocabularies, or the `sources` items. `terrain.mirrored_tiles` and `terrain.overview.covers_mirror` aren't in the interface's `Meta` type.
+
+## Tests
+
+`backend/tests/api/test_meta.py` holds `/meta`'s keys, each vocabulary's shape, the providers, the notices, the caching, the next-step rules and the ladder to the code that makes them. `tests/test_routes.py` lists every route, and `tests/test_security.py` checks the headers, the policy, the body limit, the tile limits and that production serves no docs. The middleware and helpers have their own: `test_errors.py`, `test_ratelimit.py`, `test_request_ids.py`, `test_redirects.py`, `test_http.py`, `test_main.py`, `test_frontend_paths.py` and `tests/auth/test_csrf.py`. The interface's are beside the code in `frontend/src/api/`: `client.test.ts`, `meta.test.ts`, `useMeta.test.ts`, `failures.test.ts`, `expectedFailures.test.ts` and `geo.test.ts`.
 
 ## Constraints
 
@@ -492,8 +497,7 @@ It doesn't check `auth.dev_login`, `auth.terms`, the layers' terms, `terrain.mir
 - **The client header can't be skipped.** Only an exact path in `FORM_POST_CALLBACK_PATHS`, for POST, is exempt. A pattern can't be.
 - **Rate limits are per process.** With several machines each keeps its own buckets.
 - **No inline script.** The app shell must not hold an inline `<script>`, and editing its inline `<style>` changes the hash the policy allows, worked out from the built `index.html`.
-- **Offsets stop at 2,000** on every list paged by offset.
-- **The caller's address is believed from the header** named by `FIELDCLUB_CLIENT_IP_HEADER`. Binding the service to `::` or `fly-local-6pn` would let another machine in the Fly organisation choose its own address.
+- **The caller's address is believed from the header** named by `FIELDCLUB_CLIENT_IP_HEADER`, so the service must be reached only through the proxy that sets it ([The caller's address](#the-callers-address)).
 
 ## Implementation status
 
@@ -512,12 +516,13 @@ It doesn't check `auth.dev_login`, `auth.terms`, the layers' terms, `terrain.mir
 | Router helpers and caching | `backend/src/fieldclub/api/deps.py` |
 | The meta document | `backend/src/fieldclub/api/meta.py`, `services/meta.py`, `schemas/meta.py` |
 | The outbound client | `backend/src/fieldclub/http.py` |
-| The interface's client, generated types and `/meta` parser | `frontend/src/api/client.ts`, `schema.d.ts`, `paths.ts`, `meta.ts`, `useMeta.ts`, `frontend/scripts/gen-api.mjs`, `schema-compat.ts` |
+| The interface's client, generated types and `/meta` parser | `frontend/src/api/client.ts`, `schema.d.ts`, `paths.ts`, `meta.ts`, `useMeta.ts`, `geo.ts`, `guards.ts`, `frontend/scripts/gen-api.mjs`, `schema-compat.ts` |
 
 **Deferred:**
 
 | Part | Gap | Tracking |
 |---|---|---|
+| Why outbound HTTP has more than one client | Decision 0001, point 3, says one shared client. `safe_fetch` keeps a guarded client of its own for addresses others chose, and the GB1900 gazetteer connector builds one for its certificate. Both are deliberate, and no decision record holds why | [Interface leftovers](../plans/interface-leftovers.md), decisions still to be written |
 | The protected level's words | `vocab.sensitivity_levels[].who_sees` for `protected` is three sentences, with the rule about downloads inside it, not a field of its own | [Interface leftovers](../plans/interface-leftovers.md) |
 | The disputed share | `ladder.disputed.ratio_low` and `ladder.ruled_out.ratio` are 0.33, not an exact fraction | [Interface leftovers](../plans/interface-leftovers.md) |
 | Moderators' and admins' weight | No field of `/meta` says that moderators and admins weigh as trusted. `ladder.weights` has `member`, `trusted` and `expert` alone | [Interface leftovers](../plans/interface-leftovers.md) |
@@ -535,6 +540,9 @@ It doesn't check `auth.dev_login`, `auth.terms`, the layers' terms, `terrain.mir
 ## Decisions behind this
 
 - [Decision 0001 — Plain synchronous endpoints](decisions/0001-synchronous-endpoints.md)
+- [Decision 0002 — Accounts are required to save](decisions/0002-accounts-required-to-save.md)
 - [Decision 0004 — Field Club is non-commercial](decisions/0004-field-club-is-non-commercial.md)
 - [Decision 0005 — Sensitive findings are generalised by viewer](decisions/0005-sensitive-findings-are-generalised-by-viewer.md)
+- [Decision 0009 — Contributors are 16 or over and there is no private messaging](decisions/0009-contributors-are-16-or-over-and-there-is-no-private-messaging.md)
+- [Decision 0013 — Moderators hide what others posted and every moderation route needs the welcome step](decisions/0013-moderators-hide-what-others-posted-and-every-moderation-route-needs-the-welcome-step.md)
 - [Decision 0016 — Terrain requests never wait for elevation and tiles draw on threads of their own](decisions/0016-terrain-requests-never-wait-for-elevation-and-tiles-draw-on-threads-of-their-own.md)
