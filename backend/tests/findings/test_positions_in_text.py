@@ -8,14 +8,17 @@ with every such position replaced.
 
 from __future__ import annotations
 
-from typing import Any
+from typing import Any, get_args
 
 import pytest
 from fastapi.testclient import TestClient
+from pydantic import BaseModel
 from sqlalchemy import update
 from sqlalchemy.orm import Session
 
 from fieldclub.models import Finding
+from fieldclub.schemas.findings import CommentOut, EvidenceOut, FindingDetail, FindingSummary, ObservationOut
+from fieldclub.schemas.mentions import MentionOut
 from fieldclub.services import findings, sensitivity
 from fieldclub.services.text_positions import PLACEHOLDER
 from fieldclub.vocab import EvidenceKind, FeatureClass, InvestigationItemKind, Sensitivity, Visible
@@ -35,6 +38,7 @@ WRITTEN = {
     "answer_note": "Faint at E 410250 N 169960",
     "mention_title": "Walk to SK 111 222",
     "mention_note": "From 51°25'43\"N 1°51'15\"W",
+    "mention_author": "By the stile at NT 777 888",
     "item_note": "Recheck at TL 333 444",
     # Map links, as people paste them, in a comment, an evidence link and a mention's address.
     "map_comment": "Bing https://www.bing.com/maps?cp=51.42879~-1.85403&lvl=18 and Google "
@@ -48,6 +52,7 @@ POSITIONS = (
     "ST 123 456",
     "filled.count",
     "555 666",
+    "777 888",
     "10200 69900",
     "410250",
     "SK 111 222",
@@ -159,6 +164,7 @@ class World:
         answer(db, finding, self.member, Visible.YES, note=WRITTEN["answer_note"])
         made = mention(db, finding, self.helper, title=WRITTEN["mention_title"])
         made.note = WRITTEN["mention_note"]
+        made.author_name = WRITTEN["mention_author"]
         # As `unfurl.canonical` stores an OpenStreetMap link: the fragment goes, the query stays.
         linked = mention(db, finding, self.helper, title="Where it is")
         linked.url = linked.canonical_url = WRITTEN["mention_url"]
@@ -355,3 +361,55 @@ def test_a_map_link_is_refused_on_a_finding_that_is_not_open(
         json={"kind": "historic_map", "title": "OS map", "url": WRITTEN["mention_url"]},
     )
     assert added.status_code == 201, added.text
+
+
+# How each text field of what a finding's page serves is kept from someone who sees only the square.
+HIDDEN = "a position written in it is hidden, by `sensitivity.visible_text` or `visible_url`"
+WITHHELD = "sent only to someone who sees the exact position"
+NOT_TYPED = "not free text: an id, a code, or made by the server"
+TEXT_FIELDS: dict[type[BaseModel], dict[str, str]] = {
+    FindingSummary: {"public_id": NOT_TYPED, "state_reason": NOT_TYPED, "title": HIDDEN},
+    FindingDetail: {
+        "public_id": NOT_TYPED,
+        "state_reason": NOT_TYPED,
+        "nation": NOT_TYPED,
+        "title": HIDDEN,
+        "description": HIDDEN,
+    },
+    EvidenceOut: {
+        "title": HIDDEN,
+        "note": HIDDEN,
+        "url": HIDDEN,
+        "organisation": HIDDEN,
+        "reference": WITHHELD,
+        "source_key": WITHHELD,
+    },
+    CommentOut: {"body": HIDDEN},
+    ObservationOut: {"note": HIDDEN},
+    MentionOut: {
+        "title": HIDDEN,
+        "note": HIDDEN,
+        "author_name": HIDDEN,
+        "url": HIDDEN,
+        "canonical_url": HIDDEN,
+        "thumbnail_url": WITHHELD,
+        "provider": NOT_TYPED,
+    },
+}
+
+
+def _is_text(annotation: object) -> bool:
+    return annotation is str or set(get_args(annotation)) == {str, type(None)}
+
+
+@pytest.mark.parametrize("model", TEXT_FIELDS, ids=lambda model: model.__name__)
+def test_every_text_field_a_page_serves_says_how_a_position_in_it_is_kept_back(
+    model: type[BaseModel],
+) -> None:
+    """A new text field fails here until it has a line above: the moment to send it through the guard.
+
+    `World` writes a position into every field marked `HIDDEN`, so the walk
+    over the routes proves each of those. Give a new one a position there too.
+    """
+    served = {name for name, field in model.model_fields.items() if _is_text(field.annotation)}
+    assert served == set(TEXT_FIELDS[model])
