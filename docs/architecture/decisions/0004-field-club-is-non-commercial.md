@@ -1,6 +1,8 @@
 # Decision 0004 — Field Club is non-commercial
 
-**Status:** Proposed.
+**Status:** Accepted (2026-11-30).
+
+**Current architecture:** [Layout and conventions, "Licence"](../layout-and-conventions.md#licence).
 
 **TL;DR.** In the context of indexing every public archaeological dataset in the UK, facing several valuable sources licensed for non-commercial use only, we chose to run Field Club as a non-commercial service and admit those sources, to give contributors the fullest picture of what is already known, accepting that any later monetisation would first require removing them.
 

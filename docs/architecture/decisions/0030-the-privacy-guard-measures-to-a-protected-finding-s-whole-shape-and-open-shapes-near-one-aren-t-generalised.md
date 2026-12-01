@@ -1,8 +1,8 @@
 # Decision 0030 — The privacy guard measures to a protected finding's whole shape, and open shapes near one aren't generalised
 
-**Status:** Proposed.
+**Status:** Accepted (2026-11-30).
 
-**Current architecture:** [Findings, "What each reader is sent"](../findings.md#what-each-reader-is-sent).
+**Current architecture:** [Location sensitivity, "The position guard"](../sensitivity.md#the-position-guard).
 
 **TL;DR.** In the context of findings drawn as lines and areas many kilometres long, facing a guard on investigations that measured only from a protected finding's anchor, and open roads drawn past barrows other people protected, we chose to measure the 1.5 km guard to a protected finding's whole shape and to show an open finding's shape by its own level alone, so that no view beside a protected road reaches a square-only reader and most roads stay visible to signed-out visitors, accepting more held-back views along protected lines, a line drawn to point at a protected finding saying where it is until a moderator raises it, and investigation areas drawn along a protected line showing roughly where it runs.
 

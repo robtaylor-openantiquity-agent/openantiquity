@@ -1,6 +1,6 @@
 # Decision 0041 — The admins' shapes route alone sends the shape before a change
 
-**Status:** Proposed.
+**Status:** Accepted (2026-11-30).
 
 **Current architecture:** [Findings, "Removing an orphaned marking"](../findings.md#removing-an-orphaned-marking).
 

@@ -1,8 +1,8 @@
 # Decision 0042 — Nothing drawn and not sent is replaced or thrown away without asking
 
-**Status:** Proposed.
+**Status:** Accepted (2026-11-30).
 
-**Current architecture:** [UI.md, "The drawing tool"](../../UI.md#the-drawing-tool).
+**Current architecture:** [Marking and Explore, "The mark store"](../marking-and-explore.md#the-mark-store).
 
 **TL;DR.** In the context of one drawing tool that marks a finding, changes a saved shape and suggests a change to someone else's, facing work lost in live use when something else took the map, we chose one rule for every way into the tool, that whatever would replace a drawing in hand asks first and that a refusal from the server never costs the drawing, accepting more questions put to the person.
 

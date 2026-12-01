@@ -1,6 +1,8 @@
 # Decision 0008 — Second looks are blind
 
-**Status:** Proposed.
+**Status:** Accepted (2026-11-30).
+
+**Current architecture:** [Confidence and second looks, "Second looks"](../confidence.md#second-looks).
 
 **TL;DR.** In the context of asking members to check each other's findings, facing the tendency of people to see what they've been told is there, we chose to hide the finder's interpretation and everyone else's answers until a reviewer has given their own, to keep each second look independent, accepting that reviewers get less context and the queue is a little less inviting.
 

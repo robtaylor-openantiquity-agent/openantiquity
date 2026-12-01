@@ -1,8 +1,8 @@
 # Decision 0021 — What is written and drawn beside a protected finding is generalised for each reader
 
-**Status:** Proposed. Its first point is replaced by Decision 0023.
+**Status:** Accepted (2026-11-30). Its first point is replaced by Decision 0023.
 
-**Current architecture:** [Location sensitivity in the build contract](../../ARCHITECTURE.md#location-sensitivity).
+**Current architecture:** [Location sensitivity, "Positions written in words"](../sensitivity.md#positions-written-in-words).
 
 **TL;DR.** In the context of investigations that hold protected and restricted findings beside saved map views, height profiles, an area and notes, facing those giving away the place that the finding itself shows only as a 1 km square, we chose to generalise them for each reader when they are read, and to refuse a map link only where a finding's own text is refused, so that items saved earlier are covered too, accepting that a reader sees fewer views and a coarser area than the writer drew.
 

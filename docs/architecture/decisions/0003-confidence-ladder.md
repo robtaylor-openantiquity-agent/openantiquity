@@ -1,6 +1,8 @@
 # Decision 0003 — Confidence is a ladder of rules
 
-**Status:** Proposed.
+**Status:** Accepted (partial) (2026-11-30).
+
+**Current architecture:** [Confidence and second looks, "The engine"](../confidence.md#the-engine).
 
 **TL;DR.** In the context of findings whose worth depends on independent checking, facing the need for a confidence measure people can read and act on, we chose a ladder of named tiers with explicit rules to make every unmet condition a concrete task for the next person, accepting thresholds that are judgement calls until real data can tune them.
 

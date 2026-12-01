@@ -1,8 +1,8 @@
 # Decision 0031 — A point's kind is switched by a control or a long press on its handle, and overlapping findings are picked by their edges
 
-**Status:** Proposed. Its second point is replaced by Decision 0034.
+**Status:** Accepted (2026-11-30). Its second point is replaced by Decision 0034.
 
-**Current architecture:** [UI.md, "The drawing tool"](../../UI.md#the-drawing-tool) and [Findings, "Picking one of overlapping findings"](../findings.md#picking-one-of-overlapping-findings).
+**Current architecture:** [Marking and Explore, "Marking a finding in the interface"](../marking-and-explore.md#marking-a-finding-in-the-interface) and [Findings, "Picking one of overlapping findings"](../findings.md#picking-one-of-overlapping-findings).
 
 **TL;DR.** In the context of a drawing tool where each point is straight or curved, on a map where shapes overlap, facing a phone with no Shift key and taps that hit only a marker under the exact tap position, we chose a visible control and a long press on a point's handle to switch its kind, never pressure or a long press on the map, and chose to pick areas by their edges, let the more specific candidate win and open a chooser between equals, accepting slower mixing of kinds on a phone and a road that hides the edge of a field system it crosses.
 

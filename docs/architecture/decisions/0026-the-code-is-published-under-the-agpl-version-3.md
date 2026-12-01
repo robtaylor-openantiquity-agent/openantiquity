@@ -1,8 +1,8 @@
 # Decision 0026 — The code is published under the AGPL version 3
 
-**Status:** Proposed.
+**Status:** Accepted (2026-11-30).
 
-**Current architecture:** [README.md, "Licence"](../../../README.md#licence).
+**Current architecture:** [Layout and conventions, "Licence"](../layout-and-conventions.md#licence).
 
 **TL;DR.** In the context of a non-commercial heritage service whose code was about to be made public for the first time, facing a repository with no licence, which gives nobody the right to reuse anything, we chose the GNU Affero General Public License, version 3 only, to let anyone use, change and host the code while any hosted copy that is changed has to offer its source, accepting that some companies and public bodies won't take code under it.
 

@@ -1,6 +1,8 @@
 # Decision 0002 — Accounts are required to save
 
-**Status:** Proposed.
+**Status:** Accepted (2026-11-30). Its third point is replaced by Decision 0024.
+
+**Current architecture:** [Accounts and drafts, "Who may do what"](../accounts.md#who-may-do-what).
 
 **TL;DR.** In the context of a public map where anyone can mark a possible site, facing a shared dataset that anonymous marks would clutter, we chose to let people explore and mark freely but require a provider sign-in to save, so that every stored contribution has an accountable owner, accepting that some people will leave at the sign-in step.
 

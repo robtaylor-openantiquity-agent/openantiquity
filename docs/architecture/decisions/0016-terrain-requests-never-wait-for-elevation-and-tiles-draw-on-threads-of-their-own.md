@@ -1,8 +1,8 @@
 # Decision 0016 — Terrain requests never wait for elevation and tiles draw on threads of their own
 
-**Status:** Proposed.
+**Status:** Accepted (2026-11-30).
 
-**Current architecture:** [ARCHITECTURE.md, "Terrain service"](../../ARCHITECTURE.md#terrain-service).
+**Current architecture:** [Terrain, "Never waiting"](../terrain.md#never-waiting).
 
 **TL;DR.** In the context of map tiles drawn from a mirror that fills on first use, facing downloads of 13 seconds to three minutes that held every worker thread and left the rest of the API unanswered, we chose to fetch missing elevation in the background and answer the request at once with `elevation_preparing`, and to draw terrain tiles in `async` endpoints on a bounded pool of their own, to keep the API answering whatever the map asks for, accepting that a first visit to an area shows "being prepared" instead of terrain until the fetch ends.
 

@@ -1,6 +1,6 @@
 # Decision 0039 — Other people's changes to a marking are suggestions its keeper accepts or declines
 
-**Status:** Proposed.
+**Status:** Accepted (partial) (2026-11-30).
 
 **Current architecture:** [Findings, "Suggestions"](../findings.md#suggestions).
 

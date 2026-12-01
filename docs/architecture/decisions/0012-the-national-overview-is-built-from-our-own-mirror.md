@@ -1,6 +1,8 @@
 # Decision 0012 — The national overview is built from our own mirror
 
-**Status:** Proposed.
+**Status:** Accepted (2026-11-30).
+
+**Current architecture:** [Terrain, "The national overview"](../terrain.md#the-national-overview).
 
 **TL;DR.** In the context of drawing map tiles below zoom 13 for all of England, facing a 10 m national composite that Defra's server wouldn't deliver, we chose to mosaic the 8 m overviews already inside our own mirrored 5 km tiles into one cloud-optimised file per build, versioned by the tiles it holds, to get cacheable low-zoom tiles from the same edition as the 1 m data, accepting that the overview only covers what has been mirrored and must be rebuilt as the mirror grows.
 

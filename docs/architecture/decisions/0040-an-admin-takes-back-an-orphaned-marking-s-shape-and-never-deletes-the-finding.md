@@ -1,6 +1,6 @@
 # Decision 0040 — An admin takes back an orphaned marking's shape and never deletes the finding
 
-**Status:** Proposed.
+**Status:** Accepted (2026-11-30).
 
 **Current architecture:** [Findings, "Removing an orphaned marking"](../findings.md#removing-an-orphaned-marking).
 

@@ -1,8 +1,8 @@
 # Decision 0017 — The public name is OpenAntiquity and internal identifiers stay fieldclub
 
-**Status:** Proposed.
+**Status:** Accepted (2026-11-30). In its fourth point, cloud resource names no longer hold: on Fly they carry the public name (Decision 0018).
 
-**Current architecture:** [ARCHITECTURE.md, "Conventions"](../../ARCHITECTURE.md#conventions).
+**Current architecture:** [Layout and conventions, "Names"](../layout-and-conventions.md#names).
 
 **TL;DR.** In the context of a product not yet public, facing a name with an unwanted second meaning whose nearest domains belonged to other people, we chose to call it OpenAntiquity everywhere a person outside can see and to leave the identifier `fieldclub` in the code and the cloud project, accepting two names for one thing in exchange for a rename that touched text and not structure.
 

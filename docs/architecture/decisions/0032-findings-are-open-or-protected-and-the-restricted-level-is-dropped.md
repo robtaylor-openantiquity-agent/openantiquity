@@ -1,8 +1,8 @@
 # Decision 0032 — Findings are open or protected, and the restricted level is dropped
 
-**Status:** Proposed.
+**Status:** Accepted (2026-11-30).
 
-**Current architecture:** [DESIGN.md, "Protecting sites"](../../DESIGN.md#protecting-sites).
+**Current architecture:** [Location sensitivity, "The two levels"](../sensitivity.md#the-two-levels).
 
 **TL;DR.** In the context of a live site with three sensitivity levels, facing a proof that the strictest level's own guard let a member find a restricted finding's exact place, and a level nobody could yet use, we chose to drop `restricted` and keep `open` and `protected`, to remove the fault by construction and the cost of guarding every feature against members, accepting that a free account is all that stands between anyone and a protected finding's place.
 

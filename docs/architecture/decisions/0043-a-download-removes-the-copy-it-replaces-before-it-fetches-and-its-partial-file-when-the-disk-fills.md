@@ -1,8 +1,8 @@
 # Decision 0043 — A download removes the copy it replaces before it fetches, and its partial file when the disk fills
 
-**Status:** Proposed.
+**Status:** Accepted (2026-11-30).
 
-**Current architecture:** [ARCHITECTURE.md, "Ingest"](../../ARCHITECTURE.md#ingest).
+**Current architecture:** [Ingest, the refresh and jobs, "Downloads and the kept copy"](../ingest.md#downloads-and-the-kept-copy).
 
 **TL;DR.** In the context of bulk sources whose files the hourly machine keeps on a 10 GB volume between refreshes, facing a nightly refresh that had failed for four nights because one source's old and new files didn't fit together, we chose to have a download remove the copy it is about to replace before it fetches, and remove what it had fetched when the disk fills, to make a refresh need room for one copy of each file at no cost, accepting that a fetch that fails leaves no copy of that file on disk.
 

@@ -1,8 +1,8 @@
 # Decision 0024 — Drafts taken over at sign-in wait to be sent
 
-**Status:** Proposed.
+**Status:** Accepted (2026-11-30).
 
-**Current architecture:** [Frontend in the build contract](../../ARCHITECTURE.md#frontend).
+**Current architecture:** [Accounts and drafts, "Taking drafts over at sign-in"](../accounts.md#taking-drafts-over-at-sign-in).
 
 <!--
 Status words and their meaning: see README.md § Status legend.

@@ -1,8 +1,8 @@
 # Decision 0022 — Signed-out drafts belong to the tab that made them
 
-**Status:** Proposed. Its fourth point is replaced by Decision 0024.
+**Status:** Accepted (2026-11-30). Its fourth point is replaced by Decision 0024.
 
-**Current architecture:** [Frontend in the build contract](../../ARCHITECTURE.md#frontend).
+**Current architecture:** [Accounts and drafts, "Whose a draft is"](../accounts.md#whose-a-draft-is).
 
 <!--
 Status words and their meaning: see README.md § Status legend.

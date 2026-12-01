@@ -1,8 +1,8 @@
 # Decision 0044 — The refresh writes down each of its runs, and a scheduled workflow raises an issue when it is behind
 
-**Status:** Proposed.
+**Status:** Accepted (2026-11-30).
 
-**Current architecture:** [ARCHITECTURE.md, "Ingest"](../../ARCHITECTURE.md#ingest).
+**Current architecture:** [Ingest, the refresh and jobs, "The refresh report"](../ingest.md#the-refresh-report).
 
 **TL;DR.** In the context of a nightly source refresh that had failed for four nights with nobody told, facing a second way to go wrong that leaves no failed run behind, we chose to have the refresh write down each of its runs, the site report whether last night's finished and where each source stands, and a scheduled GitHub workflow keep one issue open while anything is behind, to tell the owner the morning after without giving any machine a new key, accepting a new table, a public route that names each source's state, and a check that depends on GitHub's scheduler.
 

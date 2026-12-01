@@ -1,8 +1,8 @@
 # Decision 0019 — Answers and votes keep the weight they were given with
 
-**Status:** Proposed.
+**Status:** Accepted (2026-11-30).
 
-**Current architecture:** [Moderation in the build contract](../../ARCHITECTURE.md#moderation).
+**Current architecture:** [Confidence and second looks, "Weights"](../confidence.md#weights).
 
 **TL;DR.** In the context of second looks that nobody who hasn't answered may tie to a person, facing a moderator who could change a named member's role or ban them and read each of their answers off the public score, we chose to fix an answer's and a vote's weight when it is given and to keep both counting through a ban, so that a change of standing never moves a score through someone's answers, accepting that a banned account's past answers and votes go on counting.
 

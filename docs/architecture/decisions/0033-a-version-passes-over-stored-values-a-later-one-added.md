@@ -1,8 +1,8 @@
 # Decision 0033 — A version passes over stored values a later one added
 
-**Status:** Proposed.
+**Status:** Accepted (2026-11-30).
 
-**Current architecture:** [ARCHITECTURE.md, "Conventions"](../../ARCHITECTURE.md#conventions).
+**Current architecture:** [Layout and conventions, "Stored vocabularies"](../layout-and-conventions.md#stored-vocabularies).
 
 **TL;DR.** In the context of a live site whose deploys change the database first and swap the web machines afterwards, facing a version that answered 500 wherever it met an activity kind or a next step a later version had stored, we chose to have every version pass over the kinds and steps it has no name for, so that two versions can serve side by side and a deploy can be gone back from, accepting that the earlier version shows a feed and a finding without what the later one added.
 

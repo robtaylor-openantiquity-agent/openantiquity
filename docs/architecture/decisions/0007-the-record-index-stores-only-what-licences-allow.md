@@ -1,6 +1,8 @@
 # Decision 0007 — The record index stores only what licences allow
 
-**Status:** Proposed.
+**Status:** Accepted (partial) (2026-11-30).
+
+**Current architecture:** [Records and search, "Sources"](../records.md#sources).
 
 **TL;DR.** In the context of wanting every public archaeological record in the UK beside the map, facing publishers whose terms range from open through research-only to no scripted access at all, we chose three access modes per source (stored, queried live from the browser, or linked) to show as much as possible without holding data we have no right to hold, accepting an uneven experience where England's undesignated sites are slower and patchier than everything else.
 

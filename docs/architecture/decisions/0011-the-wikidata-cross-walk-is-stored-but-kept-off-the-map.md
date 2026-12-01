@@ -1,6 +1,8 @@
 # Decision 0011 — The Wikidata cross-walk is stored but kept off the map
 
-**Status:** Proposed.
+**Status:** Accepted (2026-11-30).
+
+**Current architecture:** [Records and search, "Disabled sources"](../records.md#disabled-sources).
 
 **TL;DR.** In the context of a Wikidata connector whose items each duplicate a record another source already holds, facing a map and a search that would show every hillfort twice or more, we chose to store the items under a source marked `enabled = false`, which every map, tile, search and attribution query already leaves out, to keep the identifier cross-walk without a change to the records model, accepting that the cross-walk lives in `records.raw` until a purpose-built table is worth the work.
 

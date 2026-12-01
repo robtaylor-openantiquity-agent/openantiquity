@@ -1,8 +1,8 @@
 # Decision 0035 — A version reads a stored class it has no name for as not sure
 
-**Status:** Proposed.
+**Status:** Accepted (2026-11-30).
 
-**Current architecture:** [ARCHITECTURE.md, "Conventions"](../../ARCHITECTURE.md#conventions).
+**Current architecture:** [Layout and conventions, "Stored vocabularies"](../layout-and-conventions.md#stored-vocabularies).
 
 **TL;DR.** In the context of a live site where two versions serve side by side during a deploy and a rollback leaves the later version's rows behind, facing a version that answered 500 wherever it met a feature class a later version had stored, we chose to have every version read such a class as `unknown`, the class the interface calls "Not sure", and never write "Not sure" over it unless someone chooses another class, so that a new class can be added in a deploy of its own, accepting that an earlier version shows and assesses such a finding as unclassified until it is back on a version that knows the class.
 

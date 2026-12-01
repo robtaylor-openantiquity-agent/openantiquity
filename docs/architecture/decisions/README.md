@@ -38,50 +38,50 @@ Write all three in the same present tense and a reader can't tell *why we did it
 
 | # | Title | Status |
 |---|---|---|
-| [0001](0001-synchronous-endpoints.md) | Plain synchronous endpoints | Proposed |
-| [0002](0002-accounts-required-to-save.md) | Accounts are required to save | Proposed |
-| [0003](0003-confidence-ladder.md) | Confidence is a ladder of rules | Proposed |
-| [0004](0004-field-club-is-non-commercial.md) | Field Club is non-commercial | Proposed |
-| [0005](0005-sensitive-findings-are-generalised-by-viewer.md) | Sensitive findings are generalised by viewer | Proposed |
-| [0006](0006-terrain-tiles-are-rendered-from-raw-elevation.md) | Terrain tiles are rendered from raw elevation | Proposed |
-| [0007](0007-the-record-index-stores-only-what-licences-allow.md) | The record index stores only what licences allow | Proposed |
-| [0008](0008-second-looks-are-blind.md) | Second looks are blind | Proposed |
-| [0009](0009-contributors-are-16-or-over-and-there-is-no-private-messaging.md) | Contributors are 16 or over and there is no private messaging | Proposed |
-| [0010](0010-people-who-answered-are-named-only-to-those-who-may-see-answers.md) | People who answered are named only to those who may see answers | Proposed |
-| [0011](0011-the-wikidata-cross-walk-is-stored-but-kept-off-the-map.md) | The Wikidata cross-walk is stored but kept off the map | Proposed |
-| [0012](0012-the-national-overview-is-built-from-our-own-mirror.md) | The national overview is built from our own mirror | Proposed |
-| [0013](0013-moderators-hide-what-others-posted-and-every-moderation-route-needs-the-welcome-step.md) | Moderators hide what others posted and every moderation route needs the welcome step | Proposed |
+| [0001](0001-synchronous-endpoints.md) | Plain synchronous endpoints | Accepted (partial) (2026-11-30) |
+| [0002](0002-accounts-required-to-save.md) | Accounts are required to save | Accepted (2026-11-30) |
+| [0003](0003-confidence-ladder.md) | Confidence is a ladder of rules | Accepted (partial) (2026-11-30) |
+| [0004](0004-field-club-is-non-commercial.md) | Field Club is non-commercial | Accepted (2026-11-30) |
+| [0005](0005-sensitive-findings-are-generalised-by-viewer.md) | Sensitive findings are generalised by viewer | Accepted (2026-11-30) |
+| [0006](0006-terrain-tiles-are-rendered-from-raw-elevation.md) | Terrain tiles are rendered from raw elevation | Accepted (partial) (2026-11-30) |
+| [0007](0007-the-record-index-stores-only-what-licences-allow.md) | The record index stores only what licences allow | Accepted (partial) (2026-11-30) |
+| [0008](0008-second-looks-are-blind.md) | Second looks are blind | Accepted (2026-11-30) |
+| [0009](0009-contributors-are-16-or-over-and-there-is-no-private-messaging.md) | Contributors are 16 or over and there is no private messaging | Accepted (2026-11-30) |
+| [0010](0010-people-who-answered-are-named-only-to-those-who-may-see-answers.md) | People who answered are named only to those who may see answers | Accepted (2026-11-30) |
+| [0011](0011-the-wikidata-cross-walk-is-stored-but-kept-off-the-map.md) | The Wikidata cross-walk is stored but kept off the map | Accepted (2026-11-30) |
+| [0012](0012-the-national-overview-is-built-from-our-own-mirror.md) | The national overview is built from our own mirror | Accepted (2026-11-30) |
+| [0013](0013-moderators-hide-what-others-posted-and-every-moderation-route-needs-the-welcome-step.md) | Moderators hide what others posted and every moderation route needs the welcome step | Accepted (2026-11-30) |
 | [0014](archive/0014-a-second-look-s-detail-is-asked-before-it-is-sent.md) | A second look's detail is asked before it is sent | Superseded by Decision 0008 (2026-11-11), before acceptance: the API took the answer alone and its detail after it (point 8). |
-| [0015](0015-records-are-hidden-during-a-blind-second-look.md) | Records are hidden during a blind second look | Proposed |
-| [0016](0016-terrain-requests-never-wait-for-elevation-and-tiles-draw-on-threads-of-their-own.md) | Terrain requests never wait for elevation and tiles draw on threads of their own | Proposed |
-| [0017](0017-the-public-name-is-open-antiquity-and-internal-identifiers-stay-fieldclub.md) | The public name is OpenAntiquity and internal identifiers stay fieldclub | Proposed |
-| [0018](0018-hosting-moves-to-fly-io-with-managed-postgres-and-tigris.md) | Hosting moves to Fly.io with Managed Postgres and Tigris | Proposed |
-| [0019](0019-answers-and-votes-keep-the-weight-they-were-given-with.md) | Answers and votes keep the weight they were given with | Proposed |
-| [0020](0020-sign-in-providers-pictures-are-not-shown.md) | Sign-in providers' pictures are not shown | Proposed |
-| [0021](0021-what-is-written-and-drawn-beside-a-protected-finding-is-generalised-for-each-reader.md) | What is written and drawn beside a protected finding is generalised for each reader | Proposed |
-| [0022](0022-signed-out-drafts-belong-to-the-tab-that-made-them.md) | Signed-out drafts belong to the tab that made them | Proposed |
-| [0023](0023-what-is-drawn-near-a-protected-finding-is-judged-by-distance-and-shown-as-whole-squares.md) | What is drawn near a protected finding is judged by distance and shown as whole squares | Proposed |
-| [0024](0024-drafts-taken-over-at-sign-in-wait-to-be-sent.md) | Drafts taken over at sign-in wait to be sent | Proposed |
-| [0025](0025-spend-on-fly-is-watched-by-hand-each-week-and-bounded-by-limits.md) | Spend on Fly is watched by hand each week and bounded by limits | Proposed |
-| [0026](0026-the-code-is-published-under-the-agpl-version-3.md) | The code is published under the AGPL version 3 | Proposed |
-| [0027](0027-the-web-app-never-fetches-elevation-and-a-deploy-checks-the-mirror-first.md) | The web app never fetches elevation, and a deploy checks the mirror first | Proposed |
-| [0028](0028-a-finding-s-shape-is-its-tapped-points-under-one-fixed-curve-within-size-caps-around-an-anchor-that-stays-put.md) | A finding's shape is its tapped points under one fixed curve, within size caps, around an anchor that stays put | Proposed |
-| [0029](0029-only-the-finder-changes-a-shape-a-change-keeps-the-second-looks-and-most-of-what-was-looked-at-stays.md) | Only the finder changes a shape, a change keeps the second looks, and most of what was looked at stays | Proposed |
-| [0030](0030-the-privacy-guard-measures-to-a-protected-finding-s-whole-shape-and-open-shapes-near-one-aren-t-generalised.md) | The privacy guard measures to a protected finding's whole shape, and open shapes near one aren't generalised | Proposed |
-| [0031](0031-a-point-s-kind-is-switched-by-a-control-or-a-long-press-on-its-handle-and-overlapping-findings-are-picked-by-their-edges.md) | A point's kind is switched by a control or a long press on its handle, and overlapping findings are picked by their edges | Proposed |
-| [0032](0032-findings-are-open-or-protected-and-the-restricted-level-is-dropped.md) | Findings are open or protected, and the restricted level is dropped | Proposed |
-| [0033](0033-a-version-passes-over-stored-values-a-later-one-added.md) | A version passes over stored values a later one added | Proposed |
-| [0034](0034-the-drawing-guidance-is-a-list-on-the-map-and-a-line-is-bent-by-dots-on-it-not-by-curve-handles.md) | The drawing guidance is a list on the map, and a line is bent by dots on it, not by curve handles | Proposed |
-| [0035](0035-a-version-reads-a-stored-class-it-has-no-name-for-as-not-sure.md) | A version reads a stored class it has no name for as not sure | Proposed |
-| [0036](0036-the-map-puts-findings-first-and-record-counts-are-a-choice.md) | The map puts findings first, and record counts are a choice | Proposed |
-| [0037](0037-a-problem-report-is-public-so-it-carries-no-place-finer-than-a-one-kilometre-square.md) | A problem report is public, so it carries no place finer than a one-kilometre square | Proposed |
-| [0038](0038-found-by-is-the-credit-kept-by-is-who-may-change-a-marking-and-keeping-passes-by-offer-and-acceptance.md) | Found by is the credit, kept by is who may change a marking, and keeping passes by offer and acceptance | Proposed |
-| [0039](0039-other-people-s-changes-to-a-marking-are-suggestions-its-keeper-accepts-or-declines.md) | Other people's changes to a marking are suggestions its keeper accepts or declines | Proposed |
-| [0040](0040-an-admin-takes-back-an-orphaned-marking-s-shape-and-never-deletes-the-finding.md) | An admin takes back an orphaned marking's shape and never deletes the finding | Proposed |
-| [0041](0041-the-admins-shapes-route-alone-sends-the-shape-before-a-change.md) | The admins' shapes route alone sends the shape before a change | Proposed |
-| [0042](0042-nothing-drawn-and-not-sent-is-replaced-or-thrown-away-without-asking.md) | Nothing drawn and not sent is replaced or thrown away without asking | Proposed |
-| [0043](0043-a-download-removes-the-copy-it-replaces-before-it-fetches-and-its-partial-file-when-the-disk-fills.md) | A download removes the copy it replaces before it fetches, and its partial file when the disk fills | Proposed |
-| [0044](0044-the-refresh-writes-down-each-of-its-runs-and-a-scheduled-workflow-raises-an-issue-when-it-is-behind.md) | The refresh writes down each of its runs, and a scheduled workflow raises an issue when it is behind | Proposed |
+| [0015](0015-records-are-hidden-during-a-blind-second-look.md) | Records are hidden during a blind second look | Accepted (2026-11-30) |
+| [0016](0016-terrain-requests-never-wait-for-elevation-and-tiles-draw-on-threads-of-their-own.md) | Terrain requests never wait for elevation and tiles draw on threads of their own | Accepted (2026-11-30) |
+| [0017](0017-the-public-name-is-open-antiquity-and-internal-identifiers-stay-fieldclub.md) | The public name is OpenAntiquity and internal identifiers stay fieldclub | Accepted (2026-11-30) |
+| [0018](0018-hosting-moves-to-fly-io-with-managed-postgres-and-tigris.md) | Hosting moves to Fly.io with Managed Postgres and Tigris | Accepted (partial) (2026-11-30) |
+| [0019](0019-answers-and-votes-keep-the-weight-they-were-given-with.md) | Answers and votes keep the weight they were given with | Accepted (2026-11-30) |
+| [0020](0020-sign-in-providers-pictures-are-not-shown.md) | Sign-in providers' pictures are not shown | Accepted (2026-11-30) |
+| [0021](0021-what-is-written-and-drawn-beside-a-protected-finding-is-generalised-for-each-reader.md) | What is written and drawn beside a protected finding is generalised for each reader | Accepted (2026-11-30) |
+| [0022](0022-signed-out-drafts-belong-to-the-tab-that-made-them.md) | Signed-out drafts belong to the tab that made them | Accepted (2026-11-30) |
+| [0023](0023-what-is-drawn-near-a-protected-finding-is-judged-by-distance-and-shown-as-whole-squares.md) | What is drawn near a protected finding is judged by distance and shown as whole squares | Accepted (2026-11-30) |
+| [0024](0024-drafts-taken-over-at-sign-in-wait-to-be-sent.md) | Drafts taken over at sign-in wait to be sent | Accepted (2026-11-30) |
+| [0025](0025-spend-on-fly-is-watched-by-hand-each-week-and-bounded-by-limits.md) | Spend on Fly is watched by hand each week and bounded by limits | Accepted (2026-11-30) |
+| [0026](0026-the-code-is-published-under-the-agpl-version-3.md) | The code is published under the AGPL version 3 | Accepted (2026-11-30) |
+| [0027](0027-the-web-app-never-fetches-elevation-and-a-deploy-checks-the-mirror-first.md) | The web app never fetches elevation, and a deploy checks the mirror first | Accepted (partial) (2026-11-30) |
+| [0028](0028-a-finding-s-shape-is-its-tapped-points-under-one-fixed-curve-within-size-caps-around-an-anchor-that-stays-put.md) | A finding's shape is its tapped points under one fixed curve, within size caps, around an anchor that stays put | Accepted (2026-11-30) |
+| [0029](0029-only-the-finder-changes-a-shape-a-change-keeps-the-second-looks-and-most-of-what-was-looked-at-stays.md) | Only the finder changes a shape, a change keeps the second looks, and most of what was looked at stays | Accepted (2026-11-30) |
+| [0030](0030-the-privacy-guard-measures-to-a-protected-finding-s-whole-shape-and-open-shapes-near-one-aren-t-generalised.md) | The privacy guard measures to a protected finding's whole shape, and open shapes near one aren't generalised | Accepted (2026-11-30) |
+| [0031](0031-a-point-s-kind-is-switched-by-a-control-or-a-long-press-on-its-handle-and-overlapping-findings-are-picked-by-their-edges.md) | A point's kind is switched by a control or a long press on its handle, and overlapping findings are picked by their edges | Accepted (2026-11-30) |
+| [0032](0032-findings-are-open-or-protected-and-the-restricted-level-is-dropped.md) | Findings are open or protected, and the restricted level is dropped | Accepted (2026-11-30) |
+| [0033](0033-a-version-passes-over-stored-values-a-later-one-added.md) | A version passes over stored values a later one added | Accepted (2026-11-30) |
+| [0034](0034-the-drawing-guidance-is-a-list-on-the-map-and-a-line-is-bent-by-dots-on-it-not-by-curve-handles.md) | The drawing guidance is a list on the map, and a line is bent by dots on it, not by curve handles | Accepted (2026-11-30) |
+| [0035](0035-a-version-reads-a-stored-class-it-has-no-name-for-as-not-sure.md) | A version reads a stored class it has no name for as not sure | Accepted (2026-11-30) |
+| [0036](0036-the-map-puts-findings-first-and-record-counts-are-a-choice.md) | The map puts findings first, and record counts are a choice | Accepted (2026-11-30) |
+| [0037](0037-a-problem-report-is-public-so-it-carries-no-place-finer-than-a-one-kilometre-square.md) | A problem report is public, so it carries no place finer than a one-kilometre square | Accepted (2026-11-30) |
+| [0038](0038-found-by-is-the-credit-kept-by-is-who-may-change-a-marking-and-keeping-passes-by-offer-and-acceptance.md) | Found by is the credit, kept by is who may change a marking, and keeping passes by offer and acceptance | Accepted (2026-11-30) |
+| [0039](0039-other-people-s-changes-to-a-marking-are-suggestions-its-keeper-accepts-or-declines.md) | Other people's changes to a marking are suggestions its keeper accepts or declines | Accepted (partial) (2026-11-30) |
+| [0040](0040-an-admin-takes-back-an-orphaned-marking-s-shape-and-never-deletes-the-finding.md) | An admin takes back an orphaned marking's shape and never deletes the finding | Accepted (2026-11-30) |
+| [0041](0041-the-admins-shapes-route-alone-sends-the-shape-before-a-change.md) | The admins' shapes route alone sends the shape before a change | Accepted (2026-11-30) |
+| [0042](0042-nothing-drawn-and-not-sent-is-replaced-or-thrown-away-without-asking.md) | Nothing drawn and not sent is replaced or thrown away without asking | Accepted (2026-11-30) |
+| [0043](0043-a-download-removes-the-copy-it-replaces-before-it-fetches-and-its-partial-file-when-the-disk-fills.md) | A download removes the copy it replaces before it fetches, and its partial file when the disk fills | Accepted (2026-11-30) |
+| [0044](0044-the-refresh-writes-down-each-of-its-runs-and-a-scheduled-workflow-raises-an-issue-when-it-is-behind.md) | The refresh writes down each of its runs, and a scheduled workflow raises an issue when it is behind | Accepted (2026-11-30) |
 
 (`new decision` appends rows for you. `uv run docs/scripts/doctool.py lint` checks this table against the files.)
 

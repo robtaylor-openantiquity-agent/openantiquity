@@ -1,8 +1,8 @@
 # Decision 0015 — Records are hidden during a blind second look
 
-**Status:** Proposed.
+**Status:** Accepted (2026-11-30).
 
-**Current architecture:** [ARCHITECTURE.md, "Frontend"](../../ARCHITECTURE.md#frontend).
+**Current architecture:** [Confidence and second looks, "The second-look queue"](../confidence.md#the-second-look-queue).
 
 **TL;DR.** In the context of a blind second look, facing heritage records that can say what is at the spot, we chose to hold the records overlay off the map from the moment the queue opens until the card is answered, to keep the answer the reviewer's own, accepting that the reviewer can't check the records while answering.
 

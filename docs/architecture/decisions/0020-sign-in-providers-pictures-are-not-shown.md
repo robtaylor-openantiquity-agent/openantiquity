@@ -1,8 +1,8 @@
 # Decision 0020 — Sign-in providers' pictures are not shown
 
-**Status:** Proposed.
+**Status:** Accepted (2026-11-30).
 
-**Current architecture:** [Accounts in the build contract](../../ARCHITECTURE.md#accounts).
+**Current architecture:** [Accounts and drafts, "The providers"](../accounts.md#the-providers).
 
 **TL;DR.** In the context of a site whose privacy notice says it doesn't track people, facing every visitor's browser fetching members' profile pictures from Google's and Facebook's servers, we chose to show no picture from a sign-in provider at all, so that no page makes a request to a provider for someone who only reads it, accepting bylines with initials where a face was.
 

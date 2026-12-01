@@ -1,8 +1,8 @@
 # Decision 0036 — The map puts findings first, and record counts are a choice
 
-**Status:** Proposed.
+**Status:** Accepted (2026-11-30).
 
-**Current architecture:** [UI.md, "Markers"](../../UI.md#markers).
+**Current architecture:** [The map, "Record counts"](../map.md#record-counts).
 
 **TL;DR.** In the context of a map that had just gone live with heritage records drawn at every zoom and findings only from zoom 9, facing an owner who found the zoomed-out view busy with records and empty of findings, we chose to draw findings at every zoom with markers that stand out, to draw records only from zoom 12 where they are single records, and to make the zoomed-out counts of records a switch that starts off, so that the map shows first what people have found, accepting that someone zoomed out sees no sign of the records unless they ask.
 

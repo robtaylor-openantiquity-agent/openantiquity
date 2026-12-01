@@ -1,6 +1,8 @@
 # Decision 0010 — People who answered are named only to those who may see answers
 
-**Status:** Proposed.
+**Status:** Accepted (2026-11-30).
+
+**Current architecture:** [Confidence and second looks, "Who may see answers"](../confidence.md#who-may-see-answers).
 
 **TL;DR.** In the context of a finding's public page, facing a score and tier that move with every second look, we chose to leave the people who answered out of the page's credits for anyone who may not see answers, so that nobody can tie a yes or a no to a named member, accepting that the page thanks fewer people and that the score and tier still say, without names, which way the answers lean.
 

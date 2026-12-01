@@ -1,6 +1,8 @@
 # Decision 0009 — Contributors are 16 or over and there is no private messaging
 
-**Status:** Proposed.
+**Status:** Accepted (2026-11-30).
+
+**Current architecture:** [Accounts and drafts, "The welcome step and the minimum age"](../accounts.md#the-welcome-step-and-the-minimum-age).
 
 **TL;DR.** In the context of a UK service where members post content and may visit remote sites, facing duties towards under-18s under the Online Safety Act and new under-16 rules due in 2027, we chose a minimum contributor age of 16 with an age band recorded at sign-up, and no private channel between members of any kind, to include older teenagers while keeping the service low-risk, accepting the children's risk assessment and safety duties that come with knowingly admitting 16 and 17 year olds.
 

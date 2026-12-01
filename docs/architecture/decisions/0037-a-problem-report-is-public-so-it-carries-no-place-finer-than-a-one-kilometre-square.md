@@ -1,8 +1,8 @@
 # Decision 0037 — A problem report is public, so it carries no place finer than a one-kilometre square
 
-**Status:** Proposed.
+**Status:** Accepted (2026-11-30).
 
-**Current architecture:** [UI.md, "Reporting a problem"](../../UI.md#reporting-a-problem).
+**Current architecture:** [The interface, "Report a problem"](../interface.md#report-a-problem).
 
 **TL;DR.** In the context of a "Report a problem" form whose text is posted to a public issue tracker, facing members who see a protected finding's exact place on its page, we chose to keep coordinates out of every report and to offer the map's position only as a one-kilometre square, and only on pages that show no finding, draft or investigation, accepting that a report says less about where a fault was seen.
 

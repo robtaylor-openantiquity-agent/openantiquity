@@ -1,6 +1,6 @@
 # Decision 0038 — Found by is the credit, kept by is who may change a marking, and keeping passes by offer and acceptance
 
-**Status:** Proposed.
+**Status:** Accepted (2026-11-30).
 
 **Current architecture:** [Findings, "Keeping and suggestions"](../findings.md#keeping-and-suggestions).
 

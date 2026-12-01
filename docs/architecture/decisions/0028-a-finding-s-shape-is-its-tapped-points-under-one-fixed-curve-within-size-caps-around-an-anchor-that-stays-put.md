@@ -1,6 +1,6 @@
 # Decision 0028 — A finding's shape is its tapped points under one fixed curve, within size caps, around an anchor that stays put
 
-**Status:** Proposed.
+**Status:** Accepted (2026-11-30).
 
 **Current architecture:** [Findings, "Shapes"](../findings.md#shapes).
 

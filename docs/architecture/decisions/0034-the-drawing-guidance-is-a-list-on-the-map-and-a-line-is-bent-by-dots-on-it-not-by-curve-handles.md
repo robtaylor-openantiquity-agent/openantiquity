@@ -1,8 +1,8 @@
 # Decision 0034 — The drawing guidance is a list on the map, and a line is bent by dots on it, not by curve handles
 
-**Status:** Proposed.
+**Status:** Accepted (2026-11-30).
 
-**Current architecture:** [UI.md, "The drawing tool"](../../UI.md#the-drawing-tool).
+**Current architecture:** [Marking and Explore, "Marking a finding in the interface"](../marking-and-explore.md#marking-a-finding-in-the-interface).
 
 **TL;DR.** In the context of a drawing tool that had just gone live, facing an owner who drew a ring and couldn't find how to switch a point's kind though the panel said so, and who asked to see and adjust curve handles, we chose to put the tool's guidance on the map as a list with icons in the search box's place and to bend a line by dragging a dot on it, so that the gestures can be found without reading prose and a curve can be adjusted without a second kind of curve, accepting that search is one press further away while drawing and that a curve is shaped only by its points.
 

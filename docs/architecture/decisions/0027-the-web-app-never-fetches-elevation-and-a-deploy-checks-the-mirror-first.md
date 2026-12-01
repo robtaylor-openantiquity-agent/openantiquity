@@ -1,8 +1,8 @@
 # Decision 0027 — The web app never fetches elevation, and a deploy checks the mirror first
 
-**Status:** Proposed.
+**Status:** Accepted (partial) (2026-11-30).
 
-**Current architecture:** [ARCHITECTURE.md, "Terrain service"](../../ARCHITECTURE.md#terrain-service).
+**Current architecture:** [Terrain, "Where the API adds nothing"](../terrain.md#where-the-api-adds-nothing).
 
 **TL;DR.** In the context of a web app on Fly that holds no supply login, facing squares that answer "unavailable" when an elevation tile is missing, where Decision 0016 has them answer "being prepared", we chose to keep the web app from fetching, hold the whole mirror from the start, and have each deploy check the mirror before it replaces anything, to keep Defra's login out of the public service without letting a gap arrive unseen, accepting that a tile lost between deploys stays blank until someone runs the mirror job.
 

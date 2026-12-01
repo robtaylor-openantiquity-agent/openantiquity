@@ -1,6 +1,6 @@
 # Decision 0025 — Spend on Fly is watched by hand each week and bounded by limits
 
-**Status:** Proposed.
+**Status:** Accepted (2026-11-30).
 
 **Current architecture:** [infra/README.md, "Spend"](../../../infra/README.md#spend).
 
