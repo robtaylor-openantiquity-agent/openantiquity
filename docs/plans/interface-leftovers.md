@@ -59,7 +59,7 @@ The interface decides or words each of these itself because no route gives it. T
 - **Numbers and lists with no route:** the points needed for trusted (`TRUSTED_AT` in `moderation/access.ts`), which parts of moderation a role opens, the classes that invite a line (`LINEAR_CLASSES`), the zoom from which records are drawn one by one, a profile's caps, the scan limits, the repository's address, the 200-character limit on a search, the 1,000 m precision of a square and the zoom of 13 from which live sources are asked.
 - **Words with no route:** the kinds of helper in Help wanted and each strand's name, the names of roles, of moderation actions and of what they act on, the words for a stance, an outcome and a kind of credit, the name of each kind of activity, and the reason given with each award of points.
 - **The evidence forms' rules.** `finding/evidenceForms.ts` holds its own copy of what each kind of evidence needs, and asks for more than the server requires. The aerial-photo form demands a link and offers no upload, though the server takes either. See [Evidence and discussion](../architecture/evidence-and-discussion.md).
-- **The age bands on the welcome sheet.** The sheet offers fixed bands and doesn't read `auth.age_bands` from `/meta`. See [Accounts and drafts](../architecture/accounts.md).
+- **The age bands on the welcome sheet.** The sheet offers fixed bands and doesn't read `auth.age_bands` from `/meta`, and its hint says 16 or over whatever the minimum is. See [Accounts and drafts](../architecture/accounts.md).
 
 **Exit criteria:**
 
@@ -74,11 +74,12 @@ The interface decides or words each of these itself because no route gives it. T
 
 - Dates are formatted in local time on a record's page and in investigations, and in UTC on a finding's page. West of Greenwich a date with no time can show a day early. One rule for all three. See [The interface](../architecture/interface.md).
 - With every terrain tile in view refused and the street overlay off, the map is black apart from the notice. The default layers include the streets. See [The map](../architecture/map.md).
+- A backend without the elevation supply's login answers each 1 m tile the mirror lacks `elevation_preparing` on the first request each minute and `elevation_credentials_missing` after it, so a contributor's clone draws no terrain. See [Terrain](../architecture/terrain.md).
 - The terrain notice watches the main pane only. A refused tile in the comparison pane gets the layer's toast and no reason.
 - The reason a height is approximate is a tooltip and hidden text for a screen reader. A sighted person using a keyboard or a tablet doesn't meet it.
 - The guide has no notes for the two hillshade layers other publishers serve, `ea_hillshade` and `nls_hillshade`.
 - `finding/NextSteps.tsx` shows a step code `/meta` doesn't name by its prompt, with no button. It could use the step's label.
-- The shots spec for investigations, "the lists", failed once with two "Accept" buttons and passed in the runs either side. The cause isn't known. The in-memory stand-in isn't shared: each page gets a new one, and the shots run one at a time. CI doesn't run shots. See [Testing](../architecture/testing.md).
+- The shots spec for investigations, "the lists", failed once with two "Accept" buttons and passed in the runs either side. The cause isn't known. The in-memory stand-in isn't shared: each page gets a new one. The shots configuration runs a file's tests one at a time, on two workers. CI doesn't run shots. See [Testing](../architecture/testing.md).
 - Form screenshots scroll 4 to 16 pixels differently from run to run, so they can't be compared exactly.
 
 **Exit criteria:**
@@ -108,6 +109,8 @@ The area docs were written from the code on 2026-11-30, and every decision recor
 
 **Where the code differs from a decision:**
 
+- **Decision 0018, points 6 and 10.** The Terraform, `bootstrap.sh` and `add-defra-secrets.sh` are still in the repository, and the Google project `fieldclub-uk` still runs, held back. WS8 of [`v1-england.md`](v1-england.md) takes it down. See [Layout and conventions](../architecture/layout-and-conventions.md).
+- **Decision 0001, point 3.** `safe_fetch` keeps a guarded HTTP client of its own, and one connector builds a client for its certificate. Both are deliberate, and no record holds why: [the plan of decisions to write](decisions-to-write.md) asks for a successor record. See [The API](../architecture/api.md).
 - **Decision 0003, point 5.** An archaeologist finder's own "same as" link to a record makes their finding `known` with nobody else's input, and pays them the point. See [Confidence and second looks](../architecture/confidence.md).
 - **Decision 0006, points 1 and 4.** The default view is `multi_shade`, not the combined blend, and no layer says which survey a height came from. See [Terrain](../architecture/terrain.md).
 - **Decision 0007.** Some live sources are withheld from the interface, the Archaeology Data Service catalogue and Know Your Place among them. No route fills in the context links built from a record's own id, Heritage Gateway's and the Portable Antiquities Scheme's among them. See [Records and search](../architecture/records.md).
@@ -118,12 +121,13 @@ The area docs were written from the code on 2026-11-30, and every decision recor
 
 - **An evidence item's `organisation` is sent as typed.** Its title and note go through the guard that hides a position from a reader who sees only the square, and its organisation doesn't. Nothing checks the field when it is saved. See [Location sensitivity](../architecture/sensitivity.md).
 - **A notebook note's markup can join a grid reference**, the eighth item of WS1.
+- **The notebook's notice to a reader who sees only the square.** `GENERALISED_NOTICE` tells every reader who sees it to leave each `[position hidden]` in place when editing, a merge that isn't built, even one who can't edit. It shows only when an item's own finding is obscured, and not when the guard holds something back because it lies near one. See [Location sensitivity](../architecture/sensitivity.md).
 - **Some routes name no leak test.** The route table in `backend/tests/test_routes.py` holds each route that returns a place to a test that tries to leak a protected line through it. The `GET`, `POST` and `PATCH` routes on investigations, `/mod/reports` and `/mod/actions` name none, though other tests cover the investigation guard.
 
 **Where the code does something a reader wouldn't expect:**
 
 - **A withdrawn finding can still be changed.** `PATCH /findings/{id}` doesn't check the state, so its keeper can edit and reshape it. Evidence on it can be removed, and its keeping can be offered though never taken. Answers, votes, new evidence, mentions and suggestions are all refused with `finding_withdrawn`.
-- **The withdraw dialog says the finding "stays on the map".** A withdrawn finding keeps its page and is left off the map and every list but an investigation's. Two route descriptions in `api/findings.py` are stale the same way, and reach the OpenAPI document.
+- **The withdraw dialog says the finding "stays on the map".** A withdrawn finding keeps its page and is left off the map and every list but an investigation's. The withdraw route's description in `api/findings.py` says the finding stays visible, and the edit route's says the finder corrects it, where the keeper does. Both reach the OpenAPI document.
 - **A withdrawal's notification is never seen.** Followers are written a `state_changed` notification that is never listed, counted or sent live. See [Activity, notifications and live events](../architecture/activity.md).
 - **A banned person's step leaves the timeline.** A ladder step whose actor is later banned drops out of the feed, and so out of the finding's timeline, while the vote that caused it still counts.
 - **A browser with no `EventSource` is told the feed is checked every minute.** Nothing checks it.
@@ -155,4 +159,5 @@ When all of these are true, this plan closes:
 
 - [`v1-england.md`](v1-england.md): WS7, the interface work this plan follows.
 - [`architecture/README.md`](../architecture/README.md): the area docs.
+- [`decisions-to-write.md`](decisions-to-write.md): the reasons the build contract held that no decision record holds yet.
 - [libgeos/geos#1604](https://github.com/libgeos/geos/issues/1604): the earlier upstream report, fixed by pull request 1607. The project's guards against it stay.

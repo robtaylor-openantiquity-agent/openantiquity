@@ -51,7 +51,7 @@ As soon as you save, the tool lists heritage records near the spot and asks whet
 
 ## The confidence ladder
 
-Confidence is a ladder of named steps. Each step has a rule anyone can read. The exact thresholds are in `docs/ARCHITECTURE.md`.
+Confidence is a ladder of named steps. Each step has a rule anyone can read. The exact thresholds are in [Confidence and second looks](architecture/confidence.md).
 
 | Step | Plain meaning |
 |------|---------------|

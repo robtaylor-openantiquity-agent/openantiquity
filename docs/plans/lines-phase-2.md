@@ -227,7 +227,7 @@ Build in this order. Each step is test first, against real PostGIS.
 **Status:** Live since 2026-11-14, from `4aba94d`. `frontend/e2e/keeping.spec.ts` covers the same flows in fixture mode on both projects, and `frontend/e2e/accessibility.spec.ts` reaches the new controls by keyboard.
 
 1. `frontend/e2e-full/suggestions.spec.ts`: a second member suggests an extension, the keeper accepts it, the timeline names the suggester; a hand-over is offered and taken up; a signed-out reader of a protected line sees no suggestion.
-2. Documents: the findings area doc ("Changing a shape", "Constraints", "Implementation status"), `docs/ARCHITECTURE.md` routes and codes, `docs/UI.md`, `CHANGELOG.md` `[Unreleased]`, and the records below. `uv run docs/scripts/doctool.py lint` passes.
+2. Documents: the findings area doc ("Changing a shape", "Constraints", "Implementation status"), the build contract's routes and codes, which [The API](../architecture/api.md) and [Findings](../architecture/findings.md) hold since 2026-11-30, `docs/UI.md`, `CHANGELOG.md` `[Unreleased]`, and the records below. `uv run docs/scripts/doctool.py lint` passes.
 
 **Exit criteria:** `pnpm e2e` passes on the desktop and phone projects, and every present-tense sentence added is true of the merged code.
 

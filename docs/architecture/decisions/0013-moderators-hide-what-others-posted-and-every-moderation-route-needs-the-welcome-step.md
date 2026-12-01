@@ -2,7 +2,7 @@
 
 **Status:** Accepted (2026-11-30).
 
-**Current architecture:** [Moderation, "Hiding"](../moderation.md#hiding).
+**Current architecture:** [Moderation, "Hiding"](../moderation.md#hiding) and [Moderation, "Who moderates"](../moderation.md#who-moderates).
 
 **TL;DR.** In the context of ten tracks built side by side, facing a mentions track that let a moderator delete someone else's mention with no reason and no log entry, we chose one rule for every kind of contribution: only its author deletes it, and a moderator hides it through `/mod` with a logged reason, so that the moderation log can't be skipped, accepting that a hidden mention keeps its row and its address on the finding for as long as it stays hidden.
 

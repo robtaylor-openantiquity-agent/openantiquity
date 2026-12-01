@@ -13,6 +13,7 @@ OpenAntiquity has been live at openantiquity.org since 12 November 2026. This is
 - The code is open. It is published at github.com/robtaylor/openantiquity under the GNU Affero General Public License, version 3, so anyone may read it, change it and run their own copy, and whoever runs a changed copy has to share its source.
 - "Report a problem", on the about page and wherever something fails to load, opens a short form that shows exactly what it will send and lets you open it as a GitHub issue or copy it. It never gives where the map is unless you tick for it, and then only the one-kilometre square and the zoom. A page showing a finding, a draft or an investigation doesn't offer it.
 - The about page links to the source code and the list of known problems, and says which build is running.
+- If you want to work on the code, each part of it now has a page that says what it does today, under `docs/architecture/` in the repository. Start at its `README.md`.
 - It is called OpenAntiquity, at openantiquity.org. While it was being built it was called Field Club, and two early letters to record holders carry that name.
 - You can look at England's LIDAR as slope, sky-view, relief and other views made for spotting earthworks, and light it from any direction you like. You don't need an account to look at anything.
 - Designated sites and other heritage records sit on the same map, each with who published it and under what licence. Where a record office doesn't let us keep its records, the map asks it directly or links to its own site.
@@ -123,6 +124,7 @@ For whoever runs the service, as it moves to Fly.io (Decision 0018):
 
 ### Added
 
+- An area doc for every area of the code under `docs/architecture/`, eighteen in all, each written from the code and checked against it by a second reader. Every decision record now carries a status set from what the code does and a link to the doc that describes it today. Seven are only partly in effect, and `docs/plans/interface-leftovers.md` lists what each lacks.
 - `GET /meta` says whether the development sign-in is on, which age bands the welcome step accepts, the contributor terms, each feature class's starting sensitivity and, per nation, where to report a find.
 - `GET /auth/session` answers with the signed-in person or null. `GET /auth/me` carries a stable `id`, and `PATCH /auth/me` removes the picture a sign-in provider gave.
 - `POST /findings` takes a `client_ref`, so a draft sent twice is saved once.
@@ -168,6 +170,7 @@ For whoever runs the service, as it moves to Fly.io (Decision 0018):
 
 ### Removed
 
+- `docs/ARCHITECTURE.md`, the build contract for the first version. The area docs replace it. Its last version is in the repository's history.
 - `avatar_url` from every person in the API, and from `PATCH /auth/me`.
 - `findings_reassessed` from the moderators' ban and unban answers.
 - `confirm` from `POST /auth/email/verify`, which takes the typed `email` instead.

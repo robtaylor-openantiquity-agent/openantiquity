@@ -2,7 +2,7 @@
 
 **Status:** Superseded by Decision 0008 (2026-11-11), before acceptance: the API took the answer alone and its detail after it (point 8).
 
-**Current architecture:** [ARCHITECTURE.md, "Frontend"](../../../ARCHITECTURE.md#frontend).
+**Current architecture:** [Confidence and second looks, "Second looks"](../../confidence.md#second-looks).
 
 **TL;DR.** In the context of a second look, facing a conflict between UI.md's one-tap rule and an answer that is final once sent, we chose to ask the optional detail between choosing the answer and sending it, to keep what someone thinks a feature is unprompted, accepting a second press for every answer.
 

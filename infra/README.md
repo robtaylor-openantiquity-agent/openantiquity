@@ -124,7 +124,7 @@ fly deploy --no-public-ips --flycast --image-label "$(git rev-parse HEAD)"
 fly scale count 3 --region lhr --app openantiquity
 ```
 
-`fly deploy` reads `fly.toml`, builds the image on Fly's builder (`--remote-only` is the default), pushes it as `registry.fly.io/openantiquity:<commit>`, runs the release command `fieldclub-release` on a machine of its own and then starts the service ([`fly deploy`](https://docs.fly.io/flyctl/deploy/), [`[deploy]`](https://docs.fly.io/reference/configuration)). The schema command creates the extensions, the tables and the extras, and is safe to run again. Until the first release there is no migration history (`docs/ARCHITECTURE.md`, Conventions), so a change to an existing table needs the database rebuilt or Alembic, which starts at the first public release.
+`fly deploy` reads `fly.toml`, builds the image on Fly's builder (`--remote-only` is the default), pushes it as `registry.fly.io/openantiquity:<commit>`, runs the release command `fieldclub-release` on a machine of its own and then starts the service ([`fly deploy`](https://docs.fly.io/flyctl/deploy/), [`[deploy]`](https://docs.fly.io/reference/configuration)). The schema command creates the extensions, the tables and the extras, and is safe to run again. There is no migration history. The schema command only adds: a new column or index on an existing table goes in `extras.sql` as a guarded step, and nothing is dropped, renamed or retyped ([Data model, "Changing the schema"](../docs/architecture/data-model.md#changing-the-schema)).
 
 The release command checks the elevation mirror before it creates the schema (`fieldclub-terrain check`, Decision 0027): every tile of the catalogue is in the bucket, and GDAL reads one on a thread of its own, as a map tile is drawn. It needs the web app's key to read the elevation bucket, so finish step 3 first. A fresh setup has no mirror at this step: for its first deploy add `FIELDCLUB_TERRAIN_CHECK_ALLOW_MISSING = "5877"` to `[env]` in `fly.toml`, and take it out once step 8 has filled the mirror.
 
@@ -175,7 +175,7 @@ uv run infra/fly_jobs.py mirror 2 4
 
 The 5,877 tiles are split into four shares of about 88 GB each, by size. Each command starts one machine that runs its two shares one after the other, each with one SFTP connection, so the two machines hold two connections to Defra's server at once, as the Google job did. A share that stops, because the supply refused the login, showed another host key or failed five tiles in a row, stops its machine, and the machine's last log lines name the share. Run a failed share again by naming it, for example `uv run infra/fly_jobs.py mirror 3`. A tile already in the mirror is skipped, so a rerun fetches only what is still missing. The spike held two connections to Defra's server at once from a Fly machine in London, but no share of the copy has run there: start with one machine and watch its log before starting the second.
 
-The web app adds nothing to the mirror, because it holds neither Defra's login nor a key that writes the elevation bucket (`FIELDCLUB_TERRAIN_API_FETCH=false` in `fly.toml`). A map tile that needs a tile not yet mirrored is answered 503 `elevation_unavailable` for a minute at a time, logged as a warning, until a copy adds it.
+The web app adds nothing to the mirror, because it holds neither Defra's login nor a key that writes the elevation bucket (`FIELDCLUB_TERRAIN_API_FETCH=false` in `fly.toml`). A map tile that needs a tile not yet mirrored is answered 503 `elevation_preparing` on the first request each minute and 503 `elevation_unavailable` on the rest, logged as a warning, until a copy adds it.
 
 Progress is what `fieldclub-terrain info` reports:
 
@@ -461,7 +461,7 @@ Once the site on Fly answers on openantiquity.org, the elevation is in Tigris an
 - [ ] Delete the state bucket `gs://$P-tfstate`, then shut the project down: `gcloud projects delete "$P"`.
 - [ ] In GitHub, remove the repository variables `GCP_PROJECT_ID`, `GCP_WORKLOAD_IDENTITY_PROVIDER`, `GCP_DEPLOYER_SERVICE_ACCOUNT` and `TFVARS`.
 - [ ] Remove `pki.goog` from the `CAA` records in `dns.toml` and apply.
-- [ ] Remove `terraform/`, `bootstrap.sh`, `add-defra-secrets.sh` and its test, and the Terraform step in `ci.yml`, in one commit, and update this file and `docs/ARCHITECTURE.md`.
+- [ ] Remove `terraform/`, `bootstrap.sh`, `add-defra-secrets.sh` and its test, and the Terraform step in `ci.yml`, in one commit, and update this file and `docs/architecture/layout-and-conventions.md`.
 
 ## What can only be checked on the real platform
 

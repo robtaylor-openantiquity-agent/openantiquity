@@ -10,7 +10,7 @@ A deployed OpenAntiquity covering England. People explore 1 m LIDAR in archaeolo
 
 - The research pass of 2026-11-10 is complete. Its evidence is in the spikes under `architecture/decisions/spikes/` and the source catalogue under `sources/`.
 - Decisions 0001 to 0009 are written. Each stays Proposed until its code is built and checked.
-- The build contract in `ARCHITECTURE.md` describes the tables, API and confidence rules to build.
+- The build contract, `docs/ARCHITECTURE.md`, described the tables, API and confidence rules to build. The area docs under `architecture/` replaced it on 2026-11-30.
 
 ## Where things stand (2026-11-12)
 
@@ -18,8 +18,8 @@ A deployed OpenAntiquity covering England. People explore 1 m LIDAR in archaeolo
 - The whole backend is on `main`: terrain, sign-in, findings with the confidence engine, the record index with its connectors, the collaboration and moderation routes, and the scheduled jobs. Its suite stood at 5,793 tests on 2026-11-12. Each track was built in its own worktree, reviewed adversarially, fixed, and rebased onto `main`, and the places where tracks meet were reviewed twice more.
 - The whole interface is on `main`: joining, Explore, marking, a finding's page with its two-step second look, mentions and timeline, help wanted, records, search, layers and the terrain tools, investigations, scan a square, activity, notifications and live updates, profiles, reporting, moderation, the guide and the draft notices. Its suites stood at 1,277 unit tests, 268 browser tests against stand-in answers and 34 against a real backend on 2026-11-12.
 - The development database holds about 1.45 million records from 31 sources, a gazetteer of 273,525 place names, and the nation and county boundaries.
-- Decisions 0010 to 0024 were written during the build, each from a review finding, a seam between tracks or an owner's choice. All are Proposed until WS9 checks them against the code.
-- The security and privacy review of the finished code ran on 2026-11-12, and its fixes are on `main` (WS9).
+- Decisions 0010 to 0024 were written during the build, each from a review finding, a seam between tracks or an owner's choice. WS9 checked every decision against the code on 2026-11-30: 36 are Accepted and seven are Accepted (partial), each with its gap in an area doc.
+- The security and privacy review of the finished code ran on 2026-11-12, and its fixes are on `main` (WS9). The area docs were written from the code on 2026-11-30, one for each area, and replaced the build contract.
 - The project was renamed from Field Club to OpenAntiquity on 2026-11-11, and `openantiquity.org` was registered (Decision 0017). The internal identifier is still `fieldclub`.
 - The Google Cloud project `fieldclub-uk` runs the service and its jobs, held back from the public (`service_public = false`), since 2026-11-11. The tables exist, and the whole-country elevation copy finished at 01:58 UTC on 2026-11-12: 5,877 converted tiles, 126.4 GB. The deployment is moving to Fly.io (WS8), and an image built from `main` no longer runs on Google. On Fly, since 2026-11-12, the web app answers on openantiquity.org with its database, and the elevation and the national overview are in their Tigris bucket. OpenStreetMap sign-in is on.
 - Defra supplied England's 2022 composite DTM in bulk on the day it was asked, ticket DSP3-11967. See `owner-actions.md` and `../sources/lidar-england-bulk-supply.md`. Eleven tiles around Avebury and Stonehenge are in the local mirror folder for development.
@@ -50,7 +50,7 @@ One audited rename from the working name to `fieldclub` across directories, impo
 **Deliverables:**
 
 - No trace of the working name left anywhere in the repo, with both check suites passing.
-- The foundation's models, vocabularies and services match `ARCHITECTURE.md` as it now stands, with tests.
+- The foundation's models, vocabularies and services match the build contract as it then stood, with tests.
 - Every dependency the later workstreams need is installed, so parallel work doesn't contend for the lock file.
 
 **Exit criteria:**
@@ -115,7 +115,7 @@ The core loop. See Decisions 0003, 0005 and 0008.
 
 ### WS5 — Records
 
-**Status:** Shipped 2026-11-11 for the sources that are records. Thirty-one sources hold records, with counts equal to the research's wherever a source is stored whole, and three more fill the gazetteer and the boundaries. Sources that turned out not to be records have no connector and are listed in `ARCHITECTURE.md` under Ingest: access land, the landscape characterisation grid, the woodland opportunity map, Defra's survey indexes and the monument-type thesaurus. Wikidata is stored as a cross-walk and kept off the map (Decision 0011).
+**Status:** Shipped 2026-11-11 for the sources that are records. Thirty-one sources hold records, with counts equal to the research's wherever a source is stored whole, and three more fill the gazetteer and the boundaries. Sources that turned out not to be records have no connector and are listed in [Ingest, the refresh and jobs](../architecture/ingest.md): access land, the landscape characterisation grid, the woodland opportunity map, Defra's survey indexes and the monument-type thesaurus. Wikidata is stored as a cross-walk and kept off the map (Decision 0011).
 
 England's open records, stored, searchable and linked. See Decision 0007 and `sources/records-england.md`.
 
@@ -150,7 +150,7 @@ Investigations, mentions, follow-ups, activity and moderation. See Decision 0009
 
 ### WS7 — Interface
 
-**Status:** Shipped 2026-11-11. Every screen in the deliverables is on `main` with end-to-end tests at both widths, and the three exit journeys run against a real backend in `frontend/e2e-full/`. Wave f3 followed on 2026-11-29 and adopted what the API had gained after the screens were built. The interface takes the sensitivity levels' words, the link vocabulary, the next steps' labels, the licence address and the ladder's numbers from `/meta`. The moderators' member lookup asks the server what may be done to a person. Terrain refusals are read by their code, and help wanted uses the server's counts and filter for each strand. The wave also made one pass over the whole interface for duplicated code. What the interface still holds because no route gives it is listed, as a small backend track, in [the interface and verification handoff](../handoffs/interface-sync-and-verification-handoff.md).
+**Status:** Shipped 2026-11-11. Every screen in the deliverables is on `main` with end-to-end tests at both widths, and the three exit journeys run against a real backend in `frontend/e2e-full/`. Wave f3 followed on 2026-11-29 and adopted what the API had gained after the screens were built. The interface takes the sensitivity levels' words, the link vocabulary, the next steps' labels, the licence address and the ladder's numbers from `/meta`. The moderators' member lookup asks the server what may be done to a person. Terrain refusals are read by their code, and help wanted uses the server's counts and filter for each strand. The wave also made one pass over the whole interface for duplicated code. What the interface still holds because no route gives it is listed, as a small backend track, in [the interface leftovers plan](interface-leftovers.md).
 
 Findings track (`f1/findings`), as of 2026-11-11: built are marking a finding, Explore's list of the findings in view, a finding's page with its second look, evidence, discussion and the finder's controls, the blind second-look queue at `/review`, and help wanted at `/help`. Its full-stack tests take a finding from spotted to corroborated with three accounts (`e2e-full/finding.spec.ts`), and have a second account, starting signed out, answer a finding through the queue and see the reveal (`e2e-full/review.spec.ts`).
 
@@ -207,9 +207,15 @@ Left: the sign-in providers' credentials (`owner-actions.md`, WS3), registered w
 
 ### WS9 — Verification
 
-**Status:** In progress. The security review is done; the documents and the clean-database run are not started.
+**Status:** Shipped 2026-11-30. What the check turned up is in [the interface leftovers plan](interface-leftovers.md).
 
-The security and privacy review ran on 2026-11-12 over the whole of `main`: sign-in and sessions, what each viewer may see, hostile input, the browser, and the platform. Its findings were fixed in one worktree, the fixes were reviewed twice by agents told to break them, and a last pass closed what those found. It produced Decisions 0019 to 0024. Each decision records the limits it accepts. One finding was a fault in GEOS that let a single request end the API process, reported upstream as [libgeos/geos#1604](https://github.com/libgeos/geos/issues/1604) and guarded against here whatever GEOS is installed. The review's hosting findings went to WS8. What is left of this workstream is in [the interface and verification handoff](../handoffs/interface-sync-and-verification-handoff.md).
+The security and privacy review ran on 2026-11-12 over the whole of `main`: sign-in and sessions, what each viewer may see, hostile input, the browser, and the platform. Its findings were fixed in one worktree, the fixes were reviewed twice by agents told to break them, and a last pass closed what those found. It produced Decisions 0019 to 0024. Each decision records the limits it accepts. One finding was a fault in GEOS that let a single request end the API process, reported upstream as [libgeos/geos#1604](https://github.com/libgeos/geos/issues/1604) and guarded against here whatever GEOS is installed. The review's hosting findings went to WS8.
+
+The area docs were written on 2026-11-30: seventeen new ones under [`architecture/`](../architecture/README.md), and `findings.md` extended. Each was written from the code by one author, who took the build contract's sentences as claims to check and not as text. A second reader then checked each doc's tables, numbers and names against the code, and the build contract's lines for anything lost, and the author applied what held. `docs/ARCHITECTURE.md` was removed in the same change, and every comment, area doc and live plan that cited it now cites the area doc that holds the rule. Decision records keep their wording.
+
+Every decision record was checked against the code point by point on the same day. Thirty-six are Accepted. Seven are Accepted (partial): 0001, 0003, 0006, 0007, 0018, 0027 and 0039. Each one's gap is a row under Implementation status in its area doc, and [the interface leftovers plan](interface-leftovers.md) lists them with the other places where the code was found to differ from a decision or from what a page says.
+
+The whole loop ran on a clean database on 2026-11-30. One real source was ingested into a new database, 47 registered battlefields from Historic England. The API served the record, its tile and the refresh report, and three accounts took a finding marked beside the record from Spotted to Seen by others to Corroborated, with both steps in the feed. A server with no elevation supply refused the terrain tile and said why, as [Terrain](../architecture/terrain.md) describes. The browser journeys in `frontend/e2e-full/` make the same loop through the interface on a clean database in CI on every push to `main` and every pull request, and passed on the commit that landed this.
 
 **Deliverables:**
 
@@ -239,6 +245,6 @@ Also deferred, at the owner's word on 2026-11-29, until another nation's elevati
 ## References
 
 - `../architecture/decisions/README.md` for Decisions 0001 to 0009.
-- `../ARCHITECTURE.md` for the build contract, until the area docs replace it.
+- [`../architecture/README.md`](../architecture/README.md) for the area docs, which replaced the build contract on 2026-11-30.
 - `../DESIGN.md` and `../UI.md` for what the product does and how it looks.
 - `owner-actions.md` for the letters and accounts only the owner can provide.

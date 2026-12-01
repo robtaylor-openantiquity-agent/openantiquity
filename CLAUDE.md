@@ -5,7 +5,7 @@ A collaborative map for finding and checking archaeological earthworks in UK LID
 Read these before changing code:
 
 - `docs/architecture/README.md` maps each area to its reference doc and the decisions behind it.
-- `docs/ARCHITECTURE.md` is the build contract for the first version: layout, tables, API, confidence rules. It drains into the area docs as each part is built.
+- `docs/architecture/layout-and-conventions.md` gives the file layout and the conventions every module follows. The tables are in `data-model.md` beside it, the routes in `api.md` and the confidence rules in `confidence.md`.
 - `docs/DESIGN.md` says what the product does and why.
 - `docs/UI.md` fixes the interface rules and design tokens.
 - `docs/sources/` catalogues every external source with its licence and attribution. Start at `docs/sources/README.md`.
@@ -44,7 +44,7 @@ pnpm e2e
 
 - Write the test first. Backend tests run against real PostGIS, never a mock database.
 - Routers stay thin. Logic lives in `services/` and is tested without HTTP where it can be.
-- Keep to the file layout in `docs/ARCHITECTURE.md`. A new top-level module needs a line there.
+- Keep to the file layout in `docs/architecture/layout-and-conventions.md`. A new top-level module needs a line there.
 - Every external dataset needs a `sources` row with licence and attribution before any of its data is stored or shown.
 - Be polite to upstream services. Cache what you fetch, limit concurrency, send the project `User-Agent`, and never loop over a public API without a delay and a cap.
 - Tests must not depend on live third-party services. Record a small fixture and replay it. Live checks carry the `live` pytest marker and are off by default.

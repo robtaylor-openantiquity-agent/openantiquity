@@ -2,7 +2,7 @@
 
 **Status:** Accepted (partial) (2026-11-30). Its ninth point is replaced by Decision 0025.
 
-**Current architecture:** [infra/README.md](../../../infra/README.md).
+**Current architecture:** [Layout and conventions, "Hosting"](../layout-and-conventions.md#hosting) and [infra/README.md](../../../infra/README.md).
 
 **TL;DR.** In the context of a tile-heavy, non-commercial site deployed on Google Cloud but not yet open, facing a charge of $0.12 for every gigabyte sent to visitors, a load balancer needed only to carry a custom domain, and an owner who wanted to stop using Terraform, we chose to host on Fly.io with its Managed Postgres and Tigris object storage, accepting a rewritten deployment, a younger managed database and no billing alert from the platform.
 

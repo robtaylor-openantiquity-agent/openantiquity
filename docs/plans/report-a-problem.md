@@ -31,7 +31,7 @@ What was built:
 
 - `/api/v1/meta` gives `app.commit`, read from Fly's `FLY_IMAGE_REF` (`config.commit_from_image`). Anything but `registry.fly.io/<app>:<40 hex>`, with or without `@sha256:<64 hex>` after it, gives null, as does no variable. The About page shows the first seven characters beside the version.
 - `fieldclub/request_ids.py` gives each request a 16-hex-digit id of its own, sent in `X-Request-ID` on every response, repeated as `error.request_id` in an error body, and written on each log line made while the request is handled, uvicorn's access line and the tile threads included. A client's own `X-Request-ID` is ignored.
-- `frontend/src/api/failures.ts` keeps the last ten failures in memory, by the fields listed in `docs/ARCHITECTURE.md`. The path patterns come from `src/api/paths.ts`, which `pnpm gen:api` writes from the OpenAPI schema.
+- `frontend/src/api/failures.ts` keeps the last ten failures in memory, by the fields listed in [The interface](../architecture/interface.md). The path patterns come from `src/api/paths.ts`, which `pnpm gen:api` writes from the OpenAPI schema.
 - The About page links to the source and to the issue tracker.
 
 The groundwork, useful to anyone debugging whether or not the button exists.
