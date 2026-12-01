@@ -16,7 +16,7 @@ See docs/handoff-discipline.md for the migration table.
 
 **Goal of this thread:** move the deployment from Google Cloud to Fly.io (Decision 0018). On 2026-11-12 steps 1 to 11 of the runbook were carried out. The web app runs on Fly and answers on `openantiquity.org`, with Managed Postgres, the whole elevation mirror and the national overview, and it draws terrain. The hourly machine runs, and its first nightly refresh, on 2026-11-13, loaded every bulk source but two. From 2026-11-21 to 2026-11-24 the nightly refresh failed, because the machine's volume was full. The fix is on the hourly machine since 2026-11-24, and the refresh of 2026-11-25 completed on it: all 13 sources that were due refreshed, and the volume went from 9,437 MB used to 5,237. Since 2026-11-27 the site reports how the refresh is going, and a scheduled workflow raises a GitHub issue when it is behind (Decision 0044). The refresh of 2026-11-29 was the first to be written down, and that morning's check closed the one issue raised, a false alarm. Every source is refreshed weekly since the same morning. The deploy workflow has its token since 2026-11-27 and has deployed the web app three times (step 12). OpenStreetMap and Google sign-in are on, and the owner has signed in the whole way with each.
 
-**Next session should pick up:** the two reads in follow-up 1 that haven't been made, of a night with nothing due and of the weekly sources coming due again. Each takes minutes. Then 2 and 3, which wait on the owner. Do every cloud step in the main session: sub-agents and workflow agents don't touch Fly, Google or Gandi and don't read `.env`.
+**Next session should pick up:** a deploy of `main`, which holds a privacy fix that isn't live yet (the last row of "Done so far"). Then the one read in follow-up 1 that hasn't been made, of the weekly sources coming due again, which takes minutes. Then 2 and 3, which wait on the owner. Do every cloud step in the main session: sub-agents and workflow agents don't touch Fly, Google or Gandi and don't read `.env`.
 
 **Verification command:**
 
@@ -88,6 +88,7 @@ The last pair names the jobs image that exists. `fly_jobs.py` looks for the imag
 | `32f62d6` | The refresh writes down each of its runs, the site reports how it is going, and a scheduled workflow raises an issue when it is behind | Decision 0044, at the owner's asking. The commit the web app ran from 2026-11-27 and the hourly machine from 19:05 UTC on 2026-11-28, both until 2026-11-29. Its release added the table `refresh_runs`. The deploy workflow deployed it |
 | `56dd185` | Wave f3: the interface reads from the API what it kept copies of | The interface and documents only. Released with the next row. `CHANGELOG.md` and WS7 of [`v1-england.md`](../plans/v1-england.md) say what changed |
 | `a3f5eed` | Every source is refreshed weekly | The commit the web app and the hourly machine run since 2026-11-29. The deploy workflow deployed it between 10:41 and 10:44 UTC, and the hourly machine was moved at 10:44. Its release changed nothing in the schema. It was merged only after that night's refresh was seen written down and the scheduled check had closed issue 23 |
+| `5232567` | A position written in an evidence item's organisation is hidden from a reader who sees only the square | On `main` since 2026-12-01 and not yet deployed: the web app and the hourly machine still run `a3f5eed`. It changes what a finding's page sends and nothing in the schema. The commits after it on `main` change documents and comments only |
 
 ## Open follow-ups (priority-ordered)
 
@@ -97,9 +98,10 @@ The refresh check is seen working (Decision 0044, and `infra/README.md`, "What t
 
 Every source is refreshed weekly since the same morning. The owner asked for it on 2026-11-28 ("archeological records probably don't change very often") and chose a week for all of them, with none kept nightly. The refresh fetches each source a week after its last good run, where thirteen were fetched every night: the National Heritage List layers, the conservation areas, Pleiades, XRONOS, RIB and the Roman roads. A file a run kept is still reused for a day and no longer, so a run that failed on what it fetched reads a new file the next night. The job itself stays nightly and is written down each night, which is what the check counts on.
 
-Not yet seen, and worth one look each:
+A night with nothing due was seen on 2026-11-30. The refresh started at 03:41:13 UTC and was written down within a second, the site's report said `current` with all 30 sources current, and the morning's check at 10:28 UTC raised nothing. `select * from refresh_runs order by id desc limit 7` from a started web machine shows the refreshes (`infra/README.md`, "What to watch").
 
-- A night with nothing due. By the report's dates no source is due on 2026-11-30, so that night's refresh should be written down within a minute of starting, and the morning's check should raise nothing. `select * from refresh_runs order by id desc limit 7` from a started web machine shows the refreshes (`infra/README.md`, "What to watch").
+Not yet seen, and worth one look:
+
 - The weekly sources coming due again. A source is due once a week has passed since its last good run ended, and the refresh has started at the same minute each night. So `he-aim-detailed-mapping` is due on the night of 2026-12-03, and the 24 sources refreshed on 2026-11-29 on the night of 2026-12-07, the eighth after. The Roman roads and XRONOS finished within a minute of that refresh starting, and may come due a night earlier.
 
 What this left:
