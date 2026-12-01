@@ -147,6 +147,7 @@ For whoever runs the service, as it moves to Fly.io (Decision 0018):
 
 ### Security
 
+- The organisation named on a piece of evidence goes through the same check as its title and note: a position written in it is hidden from anyone who sees only a protected finding's square. Before, it was sent as typed.
 - Every page and answer is sent with a Content-Security-Policy, and no other site may show OpenAntiquity in a frame.
 - A request body over 1 MB is refused before it is read, except a photo, which may be 15 MB.
 - The API's interactive docs and its schema aren't served in production.

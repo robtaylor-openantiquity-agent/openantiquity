@@ -30,6 +30,7 @@ WRITTEN = {
     "description": "Seen from 51.4286, -1.8542 at dusk",
     "evidence_title": "Estate map, plot at ST 123 456",
     "evidence_note": "Gate at ///filled.count.soap",
+    "evidence_organisation": "Survey unit, base at SE 555 666",
     "comment": "Park at su 10200 69900 and walk",
     "answer_note": "Faint at E 410250 N 169960",
     "mention_title": "Walk to SK 111 222",
@@ -46,6 +47,7 @@ POSITIONS = (
     "51.4286",
     "ST 123 456",
     "filled.count",
+    "555 666",
     "10200 69900",
     "410250",
     "SK 111 222",
@@ -150,6 +152,7 @@ class World:
         add_desk_evidence(
             db, finding, self.helper, EvidenceKind.HISTORIC_MAP,
             title=WRITTEN["evidence_title"], note=WRITTEN["evidence_note"], url=WRITTEN["evidence_url"],
+            organisation=WRITTEN["evidence_organisation"],
         )  # fmt: skip
         comment(db, finding, self.helper, WRITTEN["comment"])
         comment(db, finding, self.helper, WRITTEN["map_comment"])
@@ -227,6 +230,7 @@ def test_the_finding_page_hides_every_field_but_keeps_the_rest_of_the_words(worl
     assert page["description"] == f"Seen from {PLACEHOLDER} at dusk"
     (item,) = page["evidence"]
     assert (item["title"], item["note"]) == (f"Estate map, plot at {PLACEHOLDER}", f"Gate at {PLACEHOLDER}")
+    assert item["organisation"] == f"Survey unit, base at {PLACEHOLDER}"
 
 
 def test_a_member_who_answered_reads_their_own_note_as_written(world: World) -> None:
@@ -240,6 +244,8 @@ def test_those_who_see_the_exact_position_read_the_text_as_written(world: World,
     client = world.clients[viewer]
     page = client.get(f"{API}/findings/{world.finding.public_id}").json()
     assert (page["title"], page["description"]) == (WRITTEN["title"], WRITTEN["description"])
+    (item,) = page["evidence"]
+    assert item["organisation"] == WRITTEN["evidence_organisation"]
     comments = client.get(f"{API}/findings/{world.finding.public_id}/comments").json()["items"]
     assert comments[0]["body"] == WRITTEN["comment"]
     listed = client.get(f"{API}/findings/{world.finding.public_id}/mentions").json()["items"]

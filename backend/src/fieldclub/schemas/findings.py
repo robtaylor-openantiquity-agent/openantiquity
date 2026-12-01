@@ -824,7 +824,7 @@ def _evidence_out(
         media_id=evidence.media_id if exact and shows_media else None,
         view=ViewState.from_stored(data.get("view")) if exact and data.get("view") else None,
         occurred_on=evidence.occurred_on,
-        organisation=evidence.organisation,
+        organisation=sensitivity.visible_text(finding, viewer, evidence.organisation),
         outcome=_maybe(Outcome, evidence.outcome),
         contributor=PublicUser.from_user(item.contributor),
         created_at=evidence.created_at,
