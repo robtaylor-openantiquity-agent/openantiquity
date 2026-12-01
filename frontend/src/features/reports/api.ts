@@ -1,7 +1,7 @@
 /**
  * Reporting something to the moderators: `POST /reports`. A report names its
  * target as the API does, a finding or an investigation by public id, a
- * person by handle, anything else by id (docs/ARCHITECTURE.md, "Moderation").
+ * person by handle, anything else by id (docs/architecture/moderation.md).
  * The answer says only that it was received.
  */
 

@@ -3,7 +3,7 @@
  * approval queue moderators and trusted members share (`GET /mod/media`),
  * and approving or refusing one. Every shape comes from the generated
  * schema. A photo is only ever shown from the address the API gives for it
- * (docs/ARCHITECTURE.md, "Photos").
+ * (docs/architecture/evidence-and-discussion.md, "Photos").
  */
 
 import { API_BASE, apiFetch, apiUpload } from "../../api/client.js";

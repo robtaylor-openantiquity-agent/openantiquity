@@ -1,6 +1,6 @@
 /**
  * Hand-written types for `GET /api/v1/meta`, following the shape in
- * docs/ARCHITECTURE.md, with a parser that checks a document at run time.
+ * docs/architecture/api.md, with a parser that checks a document at run time.
  * Keys keep the API's snake_case. `pnpm gen:api` generates `schema.d.ts` from
  * the backend and then checks, with `scripts/schema-compat.ts`, that what the
  * backend says it serves still fits these types.
@@ -124,7 +124,7 @@ export interface FeatureClass {
   label: string;
   hint: string;
   fish_term: string;
-  /** The level a new finding of this class starts at (docs/ARCHITECTURE.md, "Location sensitivity"). */
+  /** The level a new finding of this class starts at (docs/architecture/sensitivity.md, "The two levels"). */
   sensitivity: "open" | "protected";
 }
 
@@ -398,7 +398,7 @@ export interface Meta {
   /**
    * The confidence engine's thresholds, every one once, and what one
    * person's agreement weighs by role, read from the engine at each request
-   * (docs/ARCHITECTURE.md, "Confidence engine"). Checked by `parseMeta`.
+   * (docs/architecture/confidence.md). Checked by `parseMeta`.
    */
   ladder: Ladder;
 }

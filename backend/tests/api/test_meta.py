@@ -103,7 +103,7 @@ def test_auth_marks_a_provider_enabled_only_while_its_settings_enable_it(client:
         providers.register_provider("apple", lambda settings: True)
         providers.register_provider("google", lambda settings: True)
         providers.register_provider("osm", lambda settings: False)
-        # The shape in docs/ARCHITECTURE.md, "The meta document".
+        # The shape in docs/architecture/api.md, "The meta document".
         listed = client.get("/api/v1/meta").json()["auth"]["providers"]
         assert [(item["id"], item["label"]) for item in listed] == SIGN_IN_ORDER
         assert {item["id"]: item["enabled"] for item in listed} == {

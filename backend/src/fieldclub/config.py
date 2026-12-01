@@ -339,8 +339,9 @@ class Settings(BaseSettings):
     terrain_fetch_concurrency: int = Field(default=2, ge=1, le=8)
     # Whether the API adds missing tiles to the mirror at all. Off where it
     # can't (no supply login and a key that only reads the mirror, as on Fly):
-    # a map tile that needs one is then answered `elevation_unavailable` for a
-    # minute at a time, with a warning and no writes to the mirror's folder.
+    # a map tile that needs one is then answered `elevation_preparing` on the
+    # first request each minute and `elevation_unavailable` on the rest, with
+    # a warning and no writes to the mirror's folder.
     # The commands always fetch.
     terrain_api_fetch: bool = True
     # How many of the catalogue's tiles may be missing from the mirror before

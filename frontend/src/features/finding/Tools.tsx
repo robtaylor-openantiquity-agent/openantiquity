@@ -240,7 +240,7 @@ function RaiseDialog({
 
 /**
  * A moderator lowers a finding's level through the moderation route, with a
- * reason for the moderation log (docs/ARCHITECTURE.md, "Location sensitivity").
+ * reason for the moderation log (docs/architecture/sensitivity.md, "The two levels").
  */
 function LowerDialog({
   meta,

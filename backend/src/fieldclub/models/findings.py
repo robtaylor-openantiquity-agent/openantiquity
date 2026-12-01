@@ -287,7 +287,7 @@ class Observation(Base):
 
 
 class FindingShapeChange(Base):
-    """One change to a finding's shape. Never served whole: no route sends `path_before`."""
+    """One change to a finding's shape. Only the admins' shapes route sends its `path_before`."""
 
     __tablename__ = "finding_shape_changes"
     __table_args__ = (

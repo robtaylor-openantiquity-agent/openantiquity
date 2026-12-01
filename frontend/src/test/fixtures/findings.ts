@@ -16,7 +16,7 @@ import { metaFixture } from "./meta.js";
  * opening view at Avebury, as a signed-out visitor would receive it: open
  * findings exact, and protected ones generalised to the centre of their
  * one-kilometre square with `obscured` set, as Decision 0005
- * and the table in docs/ARCHITECTURE.md lay out. Used by unit tests, the
+ * and the table in docs/architecture/sensitivity.md lay out. Used by unit tests, the
  * end-to-end stubs and the design screenshots.
  */
 

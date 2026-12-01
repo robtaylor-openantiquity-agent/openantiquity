@@ -7,7 +7,7 @@
 
 import type { ActivityKind } from "./api.js";
 
-/** The kinds that are notifications to one person only, never in the feed (docs/ARCHITECTURE.md, "Events"). */
+/** The kinds that are notifications to one person only, never in the feed (docs/architecture/activity.md). */
 export const NOTIFICATION_ONLY = [
   "investigation_invitation",
   "keeping_offered",

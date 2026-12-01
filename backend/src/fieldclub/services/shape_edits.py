@@ -5,7 +5,7 @@ revision the change started from, holds the new shape to the limits in
 `services.shapes` and to the British Isles, places the anchor, holds the
 change to what second looks were given on (`services.looked_at`), writes
 the change row and raises the revision. It doesn't decide who may make the
-change. `services.findings.update_finding` checks that the finder makes it,
+change. `services.findings.update_finding` checks that the keeper makes it,
 and reassesses and records the activity afterwards, so this module needs
 nothing from `services.findings`.
 

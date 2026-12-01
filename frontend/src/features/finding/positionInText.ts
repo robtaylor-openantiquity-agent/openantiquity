@@ -1,7 +1,7 @@
 /**
  * A title or description that says where a finding is more closely than its
  * one-kilometre square. The server refuses one on a finding that isn't open
- * (`position_in_text`, docs/ARCHITECTURE.md "Location sensitivity"), naming
+ * (`position_in_text`, docs/architecture/sensitivity.md "Refused when it is saved"), naming
  * each field in the error's details, so the form can say it beside that
  * field. What counts as a position is the server's to decide: the client
  * only shows the refusal. For people who may not see the exact place, the

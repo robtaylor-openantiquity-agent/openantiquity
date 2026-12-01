@@ -1,4 +1,4 @@
-"""The shape of `GET /meta`, as fixed in docs/ARCHITECTURE.md."""
+"""The shape of `GET /meta`, as described in docs/architecture/api.md."""
 
 from __future__ import annotations
 

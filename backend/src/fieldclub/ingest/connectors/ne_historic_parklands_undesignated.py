@@ -5,7 +5,7 @@ the Ordnance Survey's second edition and Hills Edition historic maps, for parks 
 gardens that are not on Historic England's register. Each polygon is one part of a
 park, so a park in two pieces is two features, told apart by `Part_N`.
 
-A record is a park, not a part (see "A record is a thing" in ARCHITECTURE.md), so
+A record is a park, not a part (see "A record is a thing" in docs/architecture/ingest.md), so
 `fetch()` joins the parts of a park into one MultiPolygon, as the York connector does.
 The parts of one park share a name and a Historic Environment Record (HER). Two
 things keep parts of the same name and HER apart as separate parks: a gap of more

@@ -1,6 +1,6 @@
 """One function decides what location a viewer may see (Decision 0005).
 
-The viewer table in docs/ARCHITECTURE.md, "Location sensitivity":
+The viewer table in docs/architecture/sensitivity.md, "Who sees what":
 
 | Viewer               | open  | protected   |
 | Signed out           | exact | 1 km square |

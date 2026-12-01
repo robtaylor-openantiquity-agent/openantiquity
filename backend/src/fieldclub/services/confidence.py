@@ -1,6 +1,6 @@
 """The confidence engine: one pure function from a finding's contributions to its assessment.
 
-The rules are the "Confidence engine" section of `docs/ARCHITECTURE.md`, and
+The rules are described in `docs/architecture/confidence.md`, and
 the reasons for them are Decisions 0003 and 0008. This module reads nothing
 from the database and imports nothing from FastAPI or SQLAlchemy.
 

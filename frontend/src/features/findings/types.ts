@@ -16,7 +16,7 @@ import type { components } from "../../api/schema.js";
 
 type Schemas = components["schemas"];
 
-/** How closely a finding's position is guarded. See docs/ARCHITECTURE.md, "Location sensitivity". */
+/** How closely a finding's position is guarded. See docs/architecture/sensitivity.md. */
 export type Sensitivity = Schemas["Sensitivity"];
 export type FindingSummary = Schemas["FindingSummary"];
 export type FindingDetail = Schemas["FindingDetail"];

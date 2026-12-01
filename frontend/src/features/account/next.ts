@@ -2,7 +2,7 @@
  * Where to go after sign-in: a path on this site, and nothing else.
  *
  * `safeNext(raw)` returns `raw` when it is a relative path on this site and
- * `/` otherwise, by the rules in docs/ARCHITECTURE.md "Accounts", which the
+ * `/` otherwise, by the rules in docs/architecture/accounts.md "Where a sign-in lands", which the
  * backend's `fieldclub.auth.redirects.safe_next` also follows. The path must
  * be printable ASCII starting with exactly one slash, and still start that
  * way, with no backslash, no `.` or `..` segment and no control or invisible

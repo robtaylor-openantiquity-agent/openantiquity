@@ -1197,7 +1197,8 @@ class ActivityKind(StrEnum):
     INVESTIGATION_PUBLISHED = "investigation_published"
     # A notification only, never an `activity` row: someone was invited to an investigation.
     INVESTIGATION_INVITATION = "investigation_invitation"
-    # The finder added to an end of the finding's line. Listed only to those who see it exactly.
+    # An end of the finding's line was added to, by its keeper or by a suggestion the keeper
+    # accepted. Listed only to those who see it exactly.
     SHAPE_EXTENDED = "shape_extended"
     # Someone took on the keeping of a marking: who may change it. It names them and no shape.
     KEEPER_CHANGED = "keeper_changed"

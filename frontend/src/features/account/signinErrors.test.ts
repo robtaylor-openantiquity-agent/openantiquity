@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { SIGNIN_ERROR_MESSAGES, signinErrorMessage } from "./signinErrors.js";
 
 /**
- * Every code a provider sign-in can come back with: the ones docs/ARCHITECTURE.md
+ * Every code a provider sign-in can come back with: the ones docs/architecture/accounts.md
  * lists, and the others the backend's start and callback routes can raise
  * (`fieldclub.auth.failures`, `BannedError`, and `ConfigError` from a start).
  */

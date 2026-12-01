@@ -5,7 +5,7 @@
  * cost, so it is open only while the page is visible and the browser is
  * online, and closed as soon as either stops. Each event is a hint to ask the
  * API again, never something to show: it carries ids and a kind and nothing
- * more (docs/ARCHITECTURE.md, "Events").
+ * more (docs/architecture/activity.md).
  *
  * How the stream ends, and what happens next:
  *

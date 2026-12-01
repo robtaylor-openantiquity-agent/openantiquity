@@ -2,7 +2,7 @@
 
     uv run --project ../backend python e2e-full/support/records.py fieldclub_e2e_123
 
-Two sources of different kinds, three records near Avebury that share the
+Three sources of different kinds, three records near Avebury that share the
 word "barrow", and one place, so the record search, a record's page and the
 search box can be tried against the real API. It is safe to run again: rows
 that are there already are left as they are. Only databases whose names

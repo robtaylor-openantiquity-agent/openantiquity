@@ -138,7 +138,7 @@ def test_a_void_inside_the_data_wider_than_the_reach_draws_sea_level(tmp_path: P
     """A known artefact, kept visible: inland gaps such as the North York Moors' are drawn at 0 m.
 
     Neither source can tell them from the sea. If this starts failing, the
-    render docstring, ARCHITECTURE.md and the WS2 plan entry describe it too.
+    render docstring, docs/architecture/terrain.md and the WS2 plan entry describe it too.
     """
     x, y = tile_at(*AVEBURY, 15)
     window = Window.tile(15, x, y)

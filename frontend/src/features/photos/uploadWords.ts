@@ -1,7 +1,7 @@
 /**
  * What to tell someone whose photo didn't upload, by the server's code, and
  * whether trying the same file again could work. The codes are the ones
- * `POST /media` refuses with (docs/ARCHITECTURE.md, "Photos").
+ * `POST /media` refuses with (docs/architecture/evidence-and-discussion.md, "Photos").
  */
 
 import { ApiError } from "../../api/client.js";

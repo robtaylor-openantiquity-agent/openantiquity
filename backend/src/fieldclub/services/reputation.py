@@ -1,6 +1,6 @@
 """Reputation: itemised points for findings that climb and for help that turned out right.
 
-The rules are the "Reputation" paragraph of `docs/ARCHITECTURE.md`. Points
+The rules are the "Reputation" section of `docs/architecture/confidence.md`. Points
 are written to `reputation_events`, one row per award, so a person can see
 where each point came from. There are no penalties.
 

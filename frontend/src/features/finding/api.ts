@@ -1,6 +1,6 @@
 /**
  * The requests a finding's page makes. Each is one endpoint from the API
- * table in docs/ARCHITECTURE.md, typed from the generated schema.
+ * table in docs/architecture/api.md, typed from the generated schema.
  */
 
 import { API_BASE, ApiError, apiFetch } from "../../api/client.js";

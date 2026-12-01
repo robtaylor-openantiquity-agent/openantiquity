@@ -2,7 +2,7 @@
  * Which card comes next. The server orders the queue (findings one answer
  * from moving up first, nearby ones before far ones) and pages it by an
  * offset, so a card can move between pages as people answer
- * (docs/ARCHITECTURE.md, "Second looks"). The browser only steps past the
+ * (docs/architecture/confidence.md, "Second looks"). The browser only steps past the
  * cards this person has already answered, skipped or kept as a draft, and
  * starts from the top again once before saying the queue is empty.
  */

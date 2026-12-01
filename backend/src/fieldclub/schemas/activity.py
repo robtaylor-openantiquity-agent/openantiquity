@@ -71,8 +71,8 @@ class ActivityDetails(ApiModel):
     state_to: FindingState | None = None
     state_reason: StateReason | None = None
     # The item added, for `evidence_added` and `followup_logged`. For
-    # `tier_changed`, the item whose adding, removal, vote or verification
-    # caused the step, or null: a step a second look caused names none. The
+    # `tier_changed`, the item whose adding, removal or verification caused
+    # the step, or null: a step a vote or a second look caused names none. The
     # item may since have been hidden or removed, so it may not be on the
     # finding's page.
     evidence_id: int | None = None

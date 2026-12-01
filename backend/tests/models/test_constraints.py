@@ -92,7 +92,7 @@ def make_record(source: Source, external_id: str = "A1", **columns: Any) -> Reco
 # The contract
 # --------------------------------------------------------------------------
 
-# The columns docs/ARCHITECTURE.md lists for the people and records tables,
+# The columns docs/architecture/data-model.md lists for the people and records tables,
 # plus the `id` and `created_at` every table has. A column added to a model, or
 # dropped from one, has to be changed in the contract too.
 CONTRACT_COLUMNS: dict[type, set[str]] = {

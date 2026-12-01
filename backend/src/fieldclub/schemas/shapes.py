@@ -75,7 +75,7 @@ def check_shape(
     seen in GEOS 3.13.1 and 3.14.1), so every list must be the right depth and
     hold enough positions: a line two, a ring four, ending where it starts.
     Keep the check whatever GEOS is installed: a shape must never be able to
-    end the process.
+    end the process. GEOS fixed the fault in pull request 1607, after 3.14.1.
     Counting stops as soon as there are too many positions or parts, so a
     huge shape costs no more than the counting up to the limit. Each
     type has a fixed depth, so nothing recurses.

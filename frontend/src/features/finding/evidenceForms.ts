@@ -169,7 +169,7 @@ export function needsVisitReminder(kindId: string): boolean {
 
 export type FormValues = Partial<Record<FieldId, string>>;
 
-/** The largest photo `POST /media` takes, and the kinds of image it reads (docs/ARCHITECTURE.md, "Photos"). */
+/** The largest photo `POST /media` takes, and the kinds of image it reads (docs/architecture/evidence-and-discussion.md, "Photos"). */
 export const PHOTO_MAX_BYTES = 15 * 1024 * 1024;
 export const PHOTO_TYPES = ["image/jpeg", "image/png", "image/webp"] as const;
 

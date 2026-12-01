@@ -1,6 +1,6 @@
 /**
  * The requests investigations make. Each is one endpoint from the API table
- * in docs/ARCHITECTURE.md, typed from the generated schema. Query keys live
+ * in docs/architecture/api.md, typed from the generated schema. Query keys live
  * in `keys.ts` and nowhere else.
  */
 

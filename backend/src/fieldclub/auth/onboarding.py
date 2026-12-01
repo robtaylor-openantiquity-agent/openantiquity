@@ -6,8 +6,9 @@ with `onboarding_required`. The account routes (`/auth/me`, logout, the
 welcome step itself) stay open, so they can finish it, change their mind or
 delete the account.
 
-Contributors must be `FIELDCLUB_MIN_AGE` or over. The welcome sheet offers the
-bands whose youngest age is at least that. An account in the 16 to 17 band
+Contributors must be `FIELDCLUB_MIN_AGE` or over. `GET /meta` lists the bands
+whose youngest age is at least that, and the welcome step refuses any other.
+The interface's welcome sheet has a fixed list of its own. An account in the 16 to 17 band
 keeps neither the name nor the picture its sign-in provider gave, and is shown
 to other people by handle only (`User.shows_handle_only`).
 """

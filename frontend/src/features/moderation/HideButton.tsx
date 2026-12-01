@@ -8,7 +8,7 @@ import { setHidden, type TargetKind } from "./api.js";
 import { KIND_WORDS } from "./describe.js";
 import { ReasonDialog } from "./ReasonDialog.js";
 
-/** What hiding each kind of thing does, from the next request on (docs/ARCHITECTURE.md, "Moderation"). */
+/** What hiding each kind of thing does, from the next request on (docs/architecture/moderation.md, "Hiding"). */
 export const HIDING: Record<Exclude<TargetKind, "user">, string> = {
   finding: "Only its finder and moderators will find it. It isn't deleted, and it can be shown again.",
   comment:

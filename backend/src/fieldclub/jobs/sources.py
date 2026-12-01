@@ -6,8 +6,9 @@ time, when its last successful full run finished longer ago than its
 `max_age` or there has been none. That is a week
 (`services.refresh.DEFAULT_MAX_AGE`) unless the class sets a longer one, as
 the gazetteers and boundaries do. The refresh runs nightly, so a week comes
-to every eighth night: on the seventh, the last run finished a little under
-a week before. A source
+to the seventh or the eighth night: on the seventh, the last run finished
+about a week before, and whether it was a full week turns on the minute each
+run started. A source
 is skipped when its `sources` row has been disabled, or when no row exists
 yet and its connector declares it disabled, as the Wikidata cross-walk does
 (Decision 0011).

@@ -8,7 +8,7 @@ Every way of signing in ends here. For a provider:
    An unverified address never links, and Facebook's never counts as
    verified (`EMAIL_TRUSTED_FROM`).
 3. Otherwise a new account is made with a generated handle and the
-   provider's name and picture. It has no age band or accepted terms, so the
+   provider's name. No picture is read. It has no age band or accepted terms, so the
    welcome step still applies. The address goes on the account only when it is
    verified and nobody else has it, so that nobody can claim an address they
    haven't proved and later receive its sign-in links.

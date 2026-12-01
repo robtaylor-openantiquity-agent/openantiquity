@@ -629,8 +629,8 @@ class EvidenceOut(ApiModel):
     created_at: datetime
     verified_by: PublicUser | None
     # The weighted sum of the votes the engine counts, and how many people cast
-    # them each way: neither the contributor's nor the finder's votes count,
-    # nor those of a banned account.
+    # them each way: neither the contributor's nor the finder's votes count.
+    # A banned account's vote still does (Decision 0019).
     vote_total: float
     endorsements: int
     disputes: int

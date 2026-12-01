@@ -9,7 +9,8 @@ import { create } from "zustand";
  * `isMapLive` from `MapPane` before touching it.
  *
  * Features add listeners and DOM of their own and take them away again.
- * They don't change the map's style: that belongs to `MapPane`.
+ * Some add sources and layers of their own to the style. The views and
+ * overlays the style is built from belong to `MapPane`.
  */
 interface MainMapState {
   map: MapLibreMap | null;

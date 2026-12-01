@@ -130,7 +130,7 @@ export function signedOut(client: QueryClient): void {
 
 /**
  * What tells one account from another, for as long as it exists: the
- * person's own id, which never changes (docs/ARCHITECTURE.md, "Accounts").
+ * person's own id, which never changes (docs/architecture/accounts.md).
  * Prefixed, so it can never be taken for the creation time that drafts were
  * once keyed to (`formerAccountIdentity`).
  */

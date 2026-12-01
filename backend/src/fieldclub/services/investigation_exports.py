@@ -5,7 +5,8 @@ carries the generalised position of a protected finding unless the person
 downloading is its finder or trusted (Decision 0005, rule 8). A
 finding the viewer may not see because it is hidden, and a withdrawn
 finding, are left out of the GeoJSON and the spreadsheet. The report keeps a
-line saying an item is no longer available, with nothing of it. Everything
+line saying an item is no longer available, under the item's own title with
+positions removed, and nothing of the finding. Everything
 else people wrote and drew goes through the investigation's `PositionGuard`
 for that download rule (`services.investigations.position_guard`): when a
 finding it holds is carried at its square, the title, summary, notes and

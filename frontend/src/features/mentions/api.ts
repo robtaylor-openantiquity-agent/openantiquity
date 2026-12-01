@@ -1,5 +1,5 @@
 /**
- * The mention routes from the API table in docs/ARCHITECTURE.md, typed from
+ * The mention routes from the API table in docs/architecture/api.md, typed from
  * the generated schema.
  */
 

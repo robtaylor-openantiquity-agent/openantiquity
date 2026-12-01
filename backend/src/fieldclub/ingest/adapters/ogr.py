@@ -8,6 +8,8 @@ stored. Loaded the other way round, both work. So rasterio is imported here
 before pyogrio, and everything else takes the vector reader from this module.
 ruff's banned-api rule refuses a direct `import pyogrio` anywhere else, and
 `tests/ingest/adapters/test_ogr.py` runs the combination in a fresh process.
+The fault isn't reported upstream yet: it needs reducing to a few lines that
+use none of this project's code first (`docs/plans/interface-leftovers.md`, WS3).
 """
 
 import rasterio  # noqa: F401  # loads rasterio's GDAL first; see the module docstring

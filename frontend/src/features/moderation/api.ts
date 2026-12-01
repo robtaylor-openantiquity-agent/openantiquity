@@ -3,7 +3,7 @@
  * showing again, a finding's level, the members who could be made trusted,
  * one person as a moderator sees them, roles, bans and the log. Every shape comes from the generated schema, and
  * every route needs a moderator through the welcome step
- * (docs/ARCHITECTURE.md, "Moderation"). The photo queue is in `photos/api.ts`.
+ * (docs/architecture/moderation.md). The photo queue is in `photos/api.ts`.
  */
 
 import { apiFetch } from "../../api/client.js";
