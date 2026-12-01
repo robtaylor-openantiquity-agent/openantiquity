@@ -41,7 +41,7 @@ The shell asks for `/meta` first (`useMeta`, [API](api.md)). While it loads, `Bo
 
 The phone layout applies under 720 px wide (`PHONE_MAX_WIDTH` and `PHONE_QUERY` in `ui/tokens.ts`, read by `useIsPhone`). A window 480 px high or less (`SHORT_MAX_HEIGHT`) gets a compact rail that scrolls. The sizes the shell needs in script mirror the CSS tokens in `LAYOUT`: a 56 px rail, a 400 px panel, a 56 px tab bar and a 28 px status bar. `tokens.test.ts` fails when `tokens.ts` and `tokens.css` disagree.
 
-On a phone the panel is a bottom sheet with three stops, `peek`, `half` and `full` (`ui/Sheet.tsx`). A sheet opens at `half`, except Explore and marking, which open at `peek`. The shell keeps the stop with the panel it belongs to, so a different panel starts at its own stop. The floating controls ride above the sheet. A full sheet hides the floating buttons and makes them, the map's notices and the drafts bar `inert`. A sheet that leaves less than 232 px of map (`MIN_STAGE_ROOM`) hides the raking-light control, the primary action and the status bar and makes them `inert`, so the keyboard can't reach what is hidden. The shell tells map tools how much of each edge is covered (`useMapCover`), so "the middle of the map" means the middle of what shows.
+On a phone the panel is a bottom sheet with three stops, `peek`, `half` and `full` (`ui/Sheet.tsx`). A sheet opens at `half`, except Explore and marking, which open at `peek`. The shell keeps the stop with the panel it belongs to, so a different panel starts at its own stop. The floating controls ride above the sheet. A full sheet hides the floating buttons and makes them, the map's notices and the drafts bar `inert`. A full sheet, or one that leaves less than 232 px of map (`MIN_STAGE_ROOM`), also hides the raking-light control, the primary action and the status bar and makes them `inert`, so the keyboard can't reach what is hidden. The shell tells map tools how much of each edge is covered (`useMapCover`), so "the middle of the map" means the middle of what shows.
 
 ### Panels and focus
 
@@ -115,7 +115,7 @@ People are shown by their name and initials on a colour of their own (`ui/Avatar
 
 ### Query keys
 
-Every request for server data goes through TanStack Query, with the client in [API](api.md). Each feature keeps its query keys in one object, `<feature>Keys`, in its `keys.ts`, or in its `api.ts` for records, search and the account. Most objects have an `all` key that every other key in it starts with, so invalidating `<feature>Keys.all` refreshes them all. `findingPageKeys` and `mentionKeys.forFinding` sit under `findingKeys.detail(id)`, and `searchKeys` and `accountKeys` have no `all`. The map keeps two keys of its own in `src/map/`: `["geo", "point", …]` and `TILE_CHECK_KEY`, `["meta", "tiles"]`.
+Every request for server data goes through TanStack Query, with the client in [API](api.md). Each feature keeps its query keys in one object, `<feature>Keys`, in its `keys.ts`, or in its `api.ts` for records, search and the account. Most objects have an `all` key that every other key in it starts with, so invalidating `<feature>Keys.all` refreshes them all. `findingPageKeys`, `mentionKeys`, `searchKeys` and `accountKeys` have no `all`. A finding page's own keys and `mentionKeys.forFinding` sit under `findingKeys.detail(id)`, and `scanKeys.ownFindings` sits under `findingKeys.all`. The map keeps two keys of its own in `src/map/`: `["geo", "point", …]` and `TILE_CHECK_KEY`, `["meta", "tiles"]`.
 
 | Object | Head | File |
 |---|---|---|
@@ -302,7 +302,7 @@ Unit tests sit beside the code: `features/shell/Shell.test.tsx`, `panelFocus.tes
 | Part | Gap | Tracking |
 |---|---|---|
 | Dates | A record's page and investigations format dates in local time, a finding's page in UTC. A date-only value from a source, such as Turning the Plough's survey date, is stored as midnight UTC and shows the day before west of Greenwich | [Interface leftovers](../plans/interface-leftovers.md) |
-| The notices | Their words are drafts, not yet settled with legal advice | [Interface leftovers](../plans/interface-leftovers.md) |
+| The notices | Their words are drafts, not yet settled with legal advice | [Owner actions](../plans/owner-actions.md), WS16 |
 | The guide's views | `ea_hillshade` and `nls_hillshade` have no entry in `VIEW_NOTES`, so their cards show `/meta`'s description and no picture | [Interface leftovers](../plans/interface-leftovers.md) |
 | The repository's address | No route or `/meta` field gives it, so the interface holds its own copy in `SOURCE_URL` | [Interface leftovers](../plans/interface-leftovers.md) |
 

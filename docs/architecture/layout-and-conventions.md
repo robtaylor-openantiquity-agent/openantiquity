@@ -18,7 +18,7 @@ The product is called OpenAntiquity wherever a person outside can see it, and th
 | Download names, such as `openantiquity-photo-<id>.<ext>`, and an export's id column `openantiquity_id` (`services/exports.py`) | The local database, its user and its Compose project, and the event channel `fieldclub_events` (`services/activity.py`) |
 | The site's address, `https://openantiquity.org` (`FIELDCLUB_PUBLIC_URL` in `fly.toml`) | The image's user and its folders, such as `/tmp/fieldclub/var` (`infra/Dockerfile`), and the Google Cloud project `fieldclub-uk` |
 
-On Fly the cloud resources carry the public name. The organisation is `openantiquity`, the two apps are `openantiquity` and `openantiquity-jobs` (`fly.toml`, `infra/fly/jobs.toml`), the buckets are `openantiquity-cache`, `openantiquity-photos` and `openantiquity-elevation`, and the database cluster is `openantiquity` ([Decision 0018](decisions/0018-hosting-moves-to-fly-io-with-managed-postgres-and-tigris.md)). The internal name `fieldclub` holds for the package, the settings prefix, the commands, the CSS prefix, the browser's storage keys, the database and its channels.
+On Fly the cloud resources carry the public name. The organisation is `openantiquity`, the two apps are `openantiquity` and `openantiquity-jobs` (`fly.toml`, `infra/fly/jobs.toml`), the buckets are `openantiquity-cache`, `openantiquity-photos` and `openantiquity-elevation`, and the database cluster is `openantiquity` ([Decision 0018](decisions/0018-hosting-moves-to-fly-io-with-managed-postgres-and-tigris.md)). The internal name `fieldclub` holds for the package, the settings prefix, the commands, the CSS prefix, the browser's storage keys, the local database and the event channel.
 
 Both names are reserved as handles and as display names (`RESERVED` and `RESERVED_DISPLAY_NAMES` in `auth/handles.py`). The site's other names, `www.openantiquity.org` and the `.com` and `.co.uk` names with and without `www.`, are answered 308 to the same path on the site's address (`FIELDCLUB_REDIRECT_HOSTS` in `fly.toml`, `redirects.py`). The contact address sent with the `User-Agent` and shown on the about page is `fieldclub@shape.build` (`FIELDCLUB_CONTACT` in `fly.toml`).
 
@@ -72,7 +72,7 @@ The top-level modules of `backend/src/fieldclub/`:
 |---|---|
 | `__init__.py` | `APP_NAME` and `__version__`, read from the installed package |
 | `config.py` | `Settings`, read from `FIELDCLUB_*` variables, and the Defra SFTP credentials (`DefraSftpSettings`) |
-| `db.py` | The engine, `SessionLocal`, the `get_db` dependency, `Base`, and `create_schema()`, which `python -m fieldclub.db` runs |
+| `db.py` | The engine, `SessionLocal`, the `get_db` dependency, `Base`, and `create_schema()`, which `python -m fieldclub.db` runs. [Data model](data-model.md) describes each |
 | `errors.py` | The `AppError` hierarchy shared by more than one module, and the JSON error handlers |
 | `main.py` | `create_app()`, with routers found in `fieldclub.api` and the middleware, and the `fieldclub-api` and `fieldclub-openapi` commands |
 | `release.py` | `fieldclub-release`, what a deploy runs first: the mirror check, then the schema |
@@ -328,7 +328,7 @@ Terrain ([Terrain](terrain.md)):
 | `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, `AWS_ENDPOINT_URL_S3`, `AWS_REGION` | `storage.py`, `terrain/blobs.py` | The S3 store's credentials and endpoint. `AWS_REGION` is `auto` when unset |
 | `DEFRA_SFTP_HOST`, `DEFRA_SFTP_USER`, `DEFRA_SFTP_PASSWORD`, `DEFRA_SFTP_PORT`, `DEFRA_SFTP_KNOWN_HOSTS` | `config.DefraSftpSettings` | Defra's bulk supply login, its port (22) and the pinned host key (`var/defra_known_hosts`). Read from the environment, then from `.env` in the working directory, then from `.env` at the repository root. When `FIELDCLUB_ENV_FILE` is set, from that file alone, or from no file when it's empty |
 
-The frontend's dev server reads `FIELDCLUB_API_URL`, the API it proxies to, `http://localhost:8000` when unset (`vite.config.ts`). `VITE_USE_FIXTURES=1`, set by `pnpm dev:fixtures` or in `frontend/.env.local`, serves the fixtures in `src/test/fixtures/` with no backend (`main.tsx`, `features/drafts/fixtureSaver.ts`). The Playwright configurations read their own ports and folders, which [Testing](testing.md) lists.
+The frontend's dev server reads `FIELDCLUB_API_URL`, the API it proxies to, `http://localhost:8000` when unset (`vite.config.ts`). `VITE_USE_FIXTURES=1`, set by `pnpm dev:fixtures` or in `frontend/.env.local`, serves the `/meta` fixture from `src/test/fixtures/meta.ts` so the dev server runs with no backend (`api/useMeta.ts`), and loads a stand-in kind of draft the end-to-end tests use (`features/drafts/fixtureSaver.ts`). The Playwright configurations read their own ports and folders, which [Testing](testing.md) lists.
 
 ### What the settings refuse
 
@@ -352,7 +352,7 @@ Settings refuse to load a bad combination, so a process with one never starts. `
 | Anything kept in S3 without `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY` and `AWS_ENDPOINT_URL_S3` | Always |
 | `smtp` mail without `FIELDCLUB_SMTP_HOST` and `FIELDCLUB_MAIL_FROM` | Always |
 
-A value outside its field's range or pattern fails pydantic's validation instead. That covers a `FIELDCLUB_REPORT_EMAIL` that isn't one plain address, and the patterns on `FIELDCLUB_REDIRECT_HOSTS`, `FIELDCLUB_TERMS_URL`, `FIELDCLUB_MICROSOFT_TENANT` and `FIELDCLUB_FACEBOOK_GRAPH_VERSION`. `database_address` raises `ConfigError` for a database URL that isn't PostgreSQL on psycopg.
+A value outside its field's range or pattern fails pydantic's validation instead. That covers a `FIELDCLUB_REPORT_EMAIL` that isn't one plain address, and the patterns on `FIELDCLUB_REDIRECT_HOSTS`, `FIELDCLUB_TERMS_URL`, `FIELDCLUB_MICROSOFT_TENANT`, `FIELDCLUB_FACEBOOK_GRAPH_VERSION` and `FIELDCLUB_CLIENT_IP_HEADER`. `database_address` raises `ConfigError` for a database URL that isn't PostgreSQL on psycopg.
 
 `create_app()` also calls `Settings.require_signing_key()`, so the API won't serve in production without a key, while a job that signs nothing starts without one.
 
@@ -464,7 +464,7 @@ The settings are tested in `backend/tests/test_config.py`, the errors in `test_e
 
 | Part | Gap | Tracking |
 |---|---|---|
-| Removing Terraform ([Decision 0018](decisions/0018-hosting-moves-to-fly-io-with-managed-postgres-and-tigris.md), point 6) | `infra/terraform/`, `bootstrap.sh` and `add-defra-secrets.sh` are still in the repository, CI still checks the Terraform, and `config.py` still checks for Cloud Run | [Plan: v1 England](../plans/v1-england.md), WS8 |
+| Removing Terraform ([Decision 0018](decisions/0018-hosting-moves-to-fly-io-with-managed-postgres-and-tigris.md), point 6) | `infra/terraform/`, `bootstrap.sh` and `add-defra-secrets.sh` are still in the repository, CI still checks the Terraform, and `config.py` still checks for Cloud Run | [Plan: v1 England](../plans/v1-england.md), WS8. The checklist is in [`infra/README.md`](../../infra/README.md), "Taking the Google project down" |
 | Taking down the Google Cloud project (Decision 0018, point 10) | The project `fieldclub-uk` still runs the service and its jobs, held back from the public | [Plan: v1 England](../plans/v1-england.md), WS8; the steps are in [`infra/README.md`](../../infra/README.md), "Taking the Google project down" |
 | A contact mailbox on the site's own domain | `FIELDCLUB_CONTACT` is still `fieldclub@shape.build` | [Owner actions](../plans/owner-actions.md) |
 | The copyright holder | The copyright line names the contributors until an operating entity is chosen | [Owner actions](../plans/owner-actions.md), WS14 |

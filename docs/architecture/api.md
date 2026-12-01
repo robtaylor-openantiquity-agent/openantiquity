@@ -20,12 +20,12 @@ When the frontend has been built, `mount_frontend` serves `frontend/dist`. Files
 
 - **Paths.** Every route but the tiles and `/healthz` is under `/api/v1`. Bodies are JSON, apart from a photo upload.
 - **Request bodies.** Every request body model is a `schemas.common.RequestModel`. An unknown field is 422 `validation_error`, strings are stripped of surrounding white space, and a string the database can't store, or free-form JSON nested more than 32 deep, is refused (`schemas/text.py`, `MAX_JSON_DEPTH`).
-- **Geometry.** A geometry a client sends, a finding's `outline` or an investigation's area, has at most 2,000 positions and 200 parts (`schemas/shapes.py`, `GEOMETRY_MAX_POINTS` and `GEOMETRY_MAX_PARTS`), or the request is 422 `geometry_too_complex`. `check_shape` checks every list is the right depth and holds enough positions before shapely sees it, and `schemas.common.from_geojson` then refuses an empty shape, one that crosses itself, and coordinates outside longitude and latitude with 422 `validation_error`. A finding's `path` has its own limits ([Findings](findings.md#limits)).
+- **Geometry.** A geometry a client sends, a finding's `outline` or an investigation's area, has at most 2,000 positions and 200 parts (`schemas/shapes.py`, `GEOMETRY_MAX_POINTS` and `GEOMETRY_MAX_PARTS`), or the request is 422 `geometry_too_complex`. `check_shape` checks the structure before shapely sees it: every list is the right depth and none is empty, a line has two positions or more, a ring has four or more and ends where it starts, and a position is two or three finite numbers. Counting stops at the limit, so a huge shape costs no more than that. `schemas.common.from_geojson` then refuses an empty shape, one that crosses itself, and coordinates outside longitude and latitude with 422 `validation_error`. A finding's `path` has its own limits ([Findings](findings.md#limits)).
 - **Size.** A body is at most 1 MB (`security.BODY_MAX_BYTES`). `BodyLimitMiddleware` refuses a longer one with 413 `request_too_large` before anything reads it, whether it states its length or is sent chunked. Only `POST /media` is exempt, and it holds its body to `media.MAX_UPLOAD_BYTES` as it reads.
 - **The client header.** Every POST, PUT, PATCH and DELETE must carry `X-OpenAntiquity-Client: web`, or `auth.csrf.ClientHeaderMiddleware` answers 403 `client_header_required`. The exempt paths are the exact callback paths of the providers that post back cross-site (`auth.oauth.FORM_POST_CALLBACK_PATHS`), today `POST /auth/oauth/apple/callback`, and only for POST. The session cookie itself is [Accounts](accounts.md)'s.
 - **Writes.** Every write is rate-limited. One that stores a contribution takes `Contributor` (`auth/deps.py`, re-exported by `api/deps.py`), which needs a signed-in account that has finished the welcome step and otherwise answers 403 `onboarding_required`, or 403 `below_minimum_age` for an account whose band the minimum age no longer admits ([Decision 0002](decisions/0002-accounts-required-to-save.md), [Decision 0009](decisions/0009-contributors-are-16-or-over-and-there-is-no-private-messaging.md)). Everything under `/mod` needs the welcome step too, reads included ([Decision 0013](decisions/0013-moderators-hide-what-others-posted-and-every-moderation-route-needs-the-welcome-step.md)).
 - **Responses.** Every route has a response model, or for a body that isn't JSON its media types, or a 204, or is a redirect, so the generated client covers it. The two terrain tile routes and `/healthz` are left out of the OpenAPI schema, and every other route is in it.
-- **A finding.** Every route that names a finding finds it through `services.findings.get_finding`: a hidden finding is found only by its finder and moderators, and anyone else gets 404 `finding_not_found`. Lists leave hidden findings out, and withdrawn ones unless `state=withdrawn` is asked for. A route about one finding answers for a withdrawn one too, suggested records included. What each reader is then sent of it is [Findings](findings.md)' and [Sensitivity](sensitivity.md)'s.
+- **A finding.** Every route that names a finding finds it through `services.findings.get_finding`: a hidden finding is found only by its finder and moderators, and anyone else gets 404 `finding_not_found`. Lists leave hidden findings out, and withdrawn ones unless `state=withdrawn` is asked for. A route about one finding finds a withdrawn one too, so its reads answer for it, suggested records included. Most writes then refuse it with 409 `finding_withdrawn` (`findings.check_open`). What each reader is then sent of it is [Findings](findings.md)' and [Sensitivity](sensitivity.md)'s.
 - **`actions`.** A finding's page carries `actions`, one `{allowed, reason}` for each thing the viewer might do there, worked out by running the checks the route itself runs (`services/actions.py`). The interface offers only what `actions` allows. The flags and their reasons are described in [Evidence and discussion](evidence-and-discussion.md).
 
 ### The caller's address
@@ -101,9 +101,9 @@ A `bbox` is `west,south,east,north` in degrees: four finite numbers with west < 
 
 Limits are token buckets kept in the process (`ratelimit.py`). Each named limiter gives each caller `capacity` requests over `per_seconds`, refilling steadily, and routes that share a name share a budget. Each instance keeps its own count, so the limits are a brake on abuse and not exact quotas.
 
-- `rate_limit(name, capacity, per_seconds)` keys a signed-in caller by account and anyone else by a hash of their address. An IPv6 address counts by its /64, and an IPv4 address written as IPv6 as the IPv4 address. A budget a stranger could spend from many addresses can count IPv6 callers by their /48 instead (`IPV6_SITE_PREFIX`), as one budget of `POST /auth/email/start` does. With `contributor=True` the caller is checked first, so a refused 401 or 403 spends nothing.
+- `rate_limit(name, capacity, per_seconds)` keys a signed-in caller by account and anyone else by a hash of their address. An IPv6 address counts by its /64, and an IPv4 address written as IPv6 as the IPv4 address. With `contributor=True` the caller is checked first, so a refused 401 or 403 spends nothing.
 - `rate_limit_by_address` keys by address alone and never looks up a session, so a publicly cacheable answer never carries a refreshed session cookie. The tiles and `GET /squares/coverage` use it.
-- `enforce` and `enforce_key` spend a token from inside a route, for a limit that depends on what is asked.
+- `enforce` and `enforce_key` spend a token from inside a route, for a limit that depends on what is asked. A key built with `caller_key(..., ipv6_prefix=IPV6_SITE_PREFIX)` counts an IPv6 caller by its /48, as the per-mailbox budget of `POST /auth/email/start` does ([Accounts](accounts.md)).
 - A limiter holds at most 50,000 keys. When it is full, buckets that have refilled go first, then the one used longest ago.
 - `FIELDCLUB_RATELIMIT_ENABLED=false` switches every limit off.
 
@@ -123,7 +123,7 @@ Only answers that are the same for everyone are publicly cacheable:
 | `GET /context/live-sources` | `public, max-age=86400` |
 | `GET /context/links` | `public, max-age=3600` |
 | A terrain tile asked for with the token of the build it was drawn from, or a record tile with the current token while no ingest run is going | `public, max-age=31536000, immutable` |
-| Any other tile | `public, max-age=3600`, and for a record tile `stale-while-revalidate=86400` as well |
+| Any other tile, except the terrain tiles in the next row | `public, max-age=3600`, and for a record tile `stale-while-revalidate=86400` as well |
 | A terrain tile drawn as not cacheable (`RenderedTile.cacheable`, [Terrain](terrain.md)) | `no-cache` |
 
 `tests/test_routes.py` marks each public route with `public` and fails when a route's policy and its row disagree, or when a public answer differs between a signed-in member and a signed-out visitor.
@@ -477,11 +477,11 @@ The limits on a finding's line or shape and the curve's name, from `services.sha
 
 - `app.name`, `app.contribution_licence` and `app.contribution_licence_url` as text, and `app.contact`, `app.commit` and `app.report_email` each text or null, so each must be present;
 - `auth.providers`, each with `id`, `label` and `enabled`, and `auth.age_bands`, a list of text when present;
-- every `vocab` list, each `sensitivity_levels` item's words and `exact_for`, each evidence kind's `follow_up`, each link term's `id` and `label`, each next step's `id`, words, `met_by` and `evidence_kinds`, and each record category's `colour` as something MapLibre reads (`isColour`);
+- every `vocab` list, each `sensitivity_levels` item's words and `exact_for`, each evidence kind's `follow_up`, each link term's `id` and `label`, each next step's `id`, words, `met_by` and `evidence_kinds`, and each record category's `id`, and its `colour` as something MapLibre reads (`isColour`);
 - `sources` a list, and `notices.field_visit_16_17` and `notices.find_reporting`;
 - every number in `shapes` and its `curve`, and every number in each part of `ladder` (`LADDER_FIELDS`);
 - `terrain.fine_minzoom` and `terrain.overview.built`;
-- the layer catalogue: views with unique ids, a known group and type, tiles, tile size, a zoom range that runs forwards and bounds of four numbers, at most one raking view; `dem` with tiles, tile size, zooms and a `terrarium` or `mapbox` encoding; overlays with unique ids, at most one of each type and what each type needs; and `initial_view`.
+- the layer catalogue: views with unique ids, a title, a known group and type, tiles, tile size, a zoom range that runs forwards and bounds of four numbers, at most one raking view; `dem` with tiles, tile size, zooms and a `terrarium` or `mapbox` encoding; overlays with unique ids, a title, at most one of each type and what each type needs; and `initial_view`.
 
 It checks nothing else. In particular it doesn't check `app.version`, `auth.dev_login`, `auth.terms`, the layers' terms, `notices.field_visit` and `notices.sensitivity`, `terrain.catalogue_tiles`, `terrain.overview.built_at` and `tiles`, the items of the other vocabularies, or the `sources` items. `terrain.mirrored_tiles` and `terrain.overview.covers_mirror` aren't in the interface's `Meta` type.
 
@@ -497,7 +497,7 @@ It checks nothing else. In particular it doesn't check `app.version`, `auth.dev_
 - **The client header can't be skipped.** Only an exact path in `FORM_POST_CALLBACK_PATHS`, for POST, is exempt. A pattern can't be.
 - **Rate limits are per process.** With several machines each keeps its own buckets.
 - **No inline script.** The app shell must not hold an inline `<script>`, and editing its inline `<style>` changes the hash the policy allows, worked out from the built `index.html`.
-- **The caller's address is believed from the header** named by `FIELDCLUB_CLIENT_IP_HEADER`, so the service must be reached only through the proxy that sets it ([The caller's address](#the-callers-address)).
+- **The service stays bound to `0.0.0.0`.** The address it listens on is `FIELDCLUB_HOST`, set to `0.0.0.0` in `infra/Dockerfile`, and the header named by `FIELDCLUB_CLIENT_IP_HEADER` is believed from any sender ([The caller's address](#the-callers-address)). Only requests through Fly's proxy reach that address, so don't change the bind address. The reasoning waits for a decision record ([Decisions to write](../plans/decisions-to-write.md)).
 
 ## Implementation status
 
@@ -522,7 +522,7 @@ It checks nothing else. In particular it doesn't check `app.version`, `auth.dev_
 
 | Part | Gap | Tracking |
 |---|---|---|
-| Why outbound HTTP has more than one client | Decision 0001, point 3, says one shared client. `safe_fetch` keeps a guarded client of its own for addresses others chose, and the GB1900 gazetteer connector builds one for its certificate. Both are deliberate, and no decision record holds why | [Interface leftovers](../plans/interface-leftovers.md), decisions still to be written |
+| Why outbound HTTP has more than one client | Decision 0001, point 3, says one shared client. `safe_fetch` keeps a guarded client of its own for addresses others chose, and the GB1900 gazetteer connector builds one for its certificate. Both are deliberate, and no decision record holds why | [Decisions to write](../plans/decisions-to-write.md), WS2 |
 | The protected level's words | `vocab.sensitivity_levels[].who_sees` for `protected` is three sentences, with the rule about downloads inside it, not a field of its own | [Interface leftovers](../plans/interface-leftovers.md) |
 | The disputed share | `ladder.disputed.ratio_low` and `ladder.ruled_out.ratio` are 0.33, not an exact fraction | [Interface leftovers](../plans/interface-leftovers.md) |
 | Moderators' and admins' weight | No field of `/meta` says that moderators and admins weigh as trusted. `ladder.weights` has `member`, `trusted` and `expert` alone | [Interface leftovers](../plans/interface-leftovers.md) |

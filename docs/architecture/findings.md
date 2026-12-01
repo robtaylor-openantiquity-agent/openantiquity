@@ -77,7 +77,7 @@ Editing doesn't look at the finding's state, so the keeper can still edit and re
 
 ### Withdrawing a finding
 
-`POST /findings/{public_id}/withdraw` is the finder's alone: anyone else, the keeper included, is 403 `not_finder`, and a finding already withdrawn is 409 `finding_withdrawn` (`findings.check_may_withdraw`). The finding is reassessed with the state `withdrawn`, which records `state_changed`. No route undoes it. A withdrawn finding keeps its page. `GET /findings`, the export and a person's findings leave it out unless `state=withdrawn` is asked for, and an investigation keeps it as an item marked withdrawn ([Investigations](investigations.md)). Answers, evidence, votes, verification, mentions, suggestions, new investigation items and taking the keeping on are each refused with 409 `finding_withdrawn` (`findings.check_open`). Comments are still taken. In the interface, "Withdraw" on the finding's page asks first (`features/finding/Tools.tsx`).
+`POST /findings/{public_id}/withdraw` is the finder's alone: anyone else, the keeper included, is 403 `not_finder`, and a finding already withdrawn is 409 `finding_withdrawn` (`findings.check_may_withdraw`). The finding is reassessed with the state `withdrawn`, which records `state_changed`. No route undoes it. A withdrawn finding keeps its page. `GET /findings` and the export leave it out unless `state=withdrawn` is asked for, a person's findings always leave it out, and an investigation keeps it as an item marked withdrawn ([Investigations](investigations.md)). Answers, evidence, votes, verification, mentions, suggestions, new investigation items and taking the keeping on are each refused with 409 `finding_withdrawn` (`findings.check_open`). Comments are still taken. In the interface, "Withdraw" on the finding's page asks first (`features/finding/Tools.tsx`).
 
 ## Listing findings
 
@@ -355,7 +355,7 @@ The overlay asks for the findings in view at every zoom, sends the map's zoom wi
 | Part | Gap | Tracking |
 |---|---|---|
 | Followers told of an accepted suggestion | Decision 0039 says an accepted change tells the finding's followers. Only one that extends the line does, as `shape_extended` | [Interface leftovers](../plans/interface-leftovers.md) |
-| The withdraw dialog's words | The dialog and its toast say a withdrawn finding stays on the map (`features/finding/Tools.tsx`). It leaves the map and every list and keeps only its page | [Interface leftovers](../plans/interface-leftovers.md) |
+| The withdraw dialog's words | The dialog and its toast say a withdrawn finding stays on the map (`features/finding/Tools.tsx`). It leaves the map and every list but an investigation's, and keeps its page | [Interface leftovers](../plans/interface-leftovers.md) |
 | Route docstrings | `PATCH /findings/{public_id}` says "The finder corrects their finding", though the keeper edits, and `POST /findings/{public_id}/withdraw` says the finding "stays visible" (`api/findings.py`). Both reach the OpenAPI document | [Interface leftovers](../plans/interface-leftovers.md) |
 | Undoing a saved change | `path_before` is kept but nothing offers it | Not planned. [Plan: lines and shapes, phase 2](../plans/lines-phase-2.md) leaves it out |
 

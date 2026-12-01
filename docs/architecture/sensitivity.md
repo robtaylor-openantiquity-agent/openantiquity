@@ -234,7 +234,7 @@ The rules are tested in `backend/tests/services/test_sensitivity.py` (the viewer
 - A view saved in an investigation that holds no protected finding and draws nothing within 1.5 km of one isn't guarded, and an open line drawn to point at someone else's protected finding says where it is (Decision 0030, point 3). Investigation areas drawn along a protected line show a signed-out reader roughly where it runs, to within about 2 km (Decision 0030, point 4).
 - Every investigation read, list page and feed page runs one more spatial query, on findings near what was drawn.
 - A Core `INSERT` with no level stores `open`, whatever the class: the column's `server_default` is `open`, and only the ORM's `before_insert` listener sets the class default.
-- A geometry a client sends, an outline or an investigation's area, has at most 2,000 positions and 200 parts (`GEOMETRY_MAX_POINTS`, `GEOMETRY_MAX_PARTS` in `schemas/shapes.py`), or it is refused with 422 `geometry_too_complex`. They are counted after the request's JSON is parsed, and the 1 MB limit on a request body (`security.BODY_MAX_BYTES`) bounds what is parsed. Its structure is checked before shapely sees it: every part non-empty, a line of two positions or more, a ring of four or more that closes, and a position of two or three finite numbers. GEOS can crash the process on a polygon with an empty hole.
+- A geometry a client sends, an outline or an investigation's area, is held to limits on its positions and parts, and its structure is checked before shapely sees it, because GEOS can crash the process on a polygon with an empty hole. The limits and the check are in [The API](api.md).
 
 ## Implementation status
 

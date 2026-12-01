@@ -193,7 +193,7 @@ Text columns with no check: `notifications.kind`, `sources.category`, `places.ki
 
 The keepalives find a connection the database dropped while Fly had the machine suspended, however idle it is. Every process logs `Connected to the database at <address>` once, at the engine's first connection, and `fieldclub-api` also logs `The database is <address>` as it starts (`main.run`). Both mask the password (`db.describe`).
 
-Sessions come from `SessionLocal`, which keeps objects loaded after a commit (`expire_on_commit=False`). Inside a request the `get_db` dependency gives one session and rolls it back when the request fails. Services flush and never commit, and the router, command or job that owns the unit of work commits. `get_engine()` gives the current engine, and `configure_engine(url)` points `SessionLocal` at another database, which the tests use.
+Sessions come from `SessionLocal`, which keeps objects loaded after a commit (`expire_on_commit=False`). Inside a request the `get_db` dependency gives one session and rolls it back when the request fails. Services flush and don't commit: the router, command or job that owns the unit of work commits. The two backfills are the exception, in `services/shapes.py` and `services/looked_at.py`, which commit each batch. `get_engine()` gives the current engine, and `configure_engine(url)` points `SessionLocal` at another database, which the tests use.
 
 ## Creating the schema
 

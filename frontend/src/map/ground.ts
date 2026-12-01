@@ -1,9 +1,9 @@
 /**
  * Distances along the ground, for readouts, limits and choosing between
- * shapes. A sphere of the mean Earth radius, as the server measures a
- * path's length, so the drawing tool's length matches the server's
- * (`docs/architecture/curve-vectors.json`). Nothing here knows about React
- * or the map library.
+ * shapes, on a sphere of the mean Earth radius. The server measures a
+ * path's length on the WGS84 ellipsoid, so the drawing tool's length can
+ * differ from the server's by a few parts in a thousand. Nothing here
+ * knows about React or the map library.
  */
 
 /** The mean radius of the Earth, in metres. */

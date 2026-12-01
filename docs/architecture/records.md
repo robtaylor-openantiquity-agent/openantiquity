@@ -160,7 +160,7 @@ The records overlay draws both layers of the record tiles, with style layers bui
 
 - **Point records** are small squares in their category's colour, smaller than a finding's marker. Below zoom 15 (`SQUARES_ALL_FROM_ZOOM`) they're thinned so that no two touch, and from 15 every one is drawn.
 - **Records with an outline** are drawn from zoom 15 (`OUTLINE_MINZOOM`) as a hairline outline over the faintest fill, so the earthwork inside stays in sight.
-- **Counts** are drawn as [Map](map.md) describes.
+- **Counts** are squares numbered with their count when the map has glyphs, never overlapping, the bigger count drawn where two would touch. A count of one has no number, and from 1,000 a count is written in thousands, such as `1.2k`. Which source and switch draw them is in [Map](map.md#record-counts).
 - **Records placed only to a square**, with `precision_m` of 1000 or more, get no square of their own. When the main map comes to rest, those in its loaded tiles are drawn in both panes as their dashed square from a GeoJSON source (`impreciseSquares` in `features/records/shape.ts`, the same square a record's page draws).
 - **Live records** are hollow squares from another GeoJSON source, and the open record is ringed in the accent colour.
 
@@ -258,8 +258,8 @@ The backend's tests are in `backend/tests/records/`: the service and routes, til
 | Dates on a record's page | Written in the browser's own time zone, so a date can differ by a day between readers | [Plan: interface leftovers](../plans/interface-leftovers.md) |
 | The zoom of single records | No route serves `FEATURES_FROM_ZOOM`, so the interface holds `RECORD_FEATURES_FROM_ZOOM` as a copy | [Plan: interface leftovers](../plans/interface-leftovers.md) |
 | A new live-source host | Must be added to `data/live_sources.json` and shown before the interface can ask it, because the Content-Security-Policy is built from it | [Plan: interface leftovers](../plans/interface-leftovers.md) |
-| Withheld live sources | The Archaeology Data Service catalogue, the nine Know Your Place services and the Exmoor and Aberdeenshire HERs are in the catalogue with `shown: false`, so not offered | [Plan: interface leftovers](../plans/interface-leftovers.md) |
-| Deep links by record id | Heritage Gateway, the Portable Antiquities Scheme, trove.scot's places and the other id templates are in `deep_links.json`, and no route fills them in | [Plan: interface leftovers](../plans/interface-leftovers.md) |
+| Withheld live sources, against [Decision 0007](decisions/0007-the-record-index-stores-only-what-licences-allow.md) | The Archaeology Data Service catalogue, the nine Know Your Place services and the Exmoor and Aberdeenshire HERs are in the catalogue with `shown: false`, so not offered | [Plan: interface leftovers](../plans/interface-leftovers.md) |
+| Deep links by record id, against Decision 0007 | Heritage Gateway, the Portable Antiquities Scheme, trove.scot's places and the other id templates are in `deep_links.json`, and no route fills them in | [Plan: interface leftovers](../plans/interface-leftovers.md) |
 | A GB1900 record's address in a download | A GeoJSON feature carries the stored `url`, empty for GB1900, where the JSON answers carry the old-map viewer's address | [Plan: interface leftovers](../plans/interface-leftovers.md) |
 | The interface's other copies of backend numbers | The longest query, 200 characters (`MAX_QUERY_CHARS`), the precision from which a record is a square, 1,000 m (`SQUARE_PRECISION_M`), and a live source's default lowest zoom, 13 (`DEFAULT_LIVE_MIN_ZOOM`), are held in the interface with no route serving them | [Plan: interface leftovers](../plans/interface-leftovers.md) |
 

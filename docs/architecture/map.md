@@ -87,7 +87,7 @@ The hash, from `encodePermalink`:
 Three helpers serve features that draw over the map:
 
 - `useMapFrame` (`map/useMapFrame.ts`) is a number that changes at most once an animation frame whenever the map is drawn somewhere new. A component placed over the map with `map.project` reads it, with `lngLatAtClient` and `screenPoint`.
-- `map/ground.ts` measures distances along the ground on a sphere of `EARTH_RADIUS_M` (6,371,008.8 m), the radius the server measures a path with.
+- `map/ground.ts` measures distances along the ground on a sphere of `EARTH_RADIUS_M` (6,371,008.8 m). The server measures a path on the WGS84 ellipsoid (`services/shapes.py`), so the two can differ by a few parts in a thousand.
 - `compassPoint` (`map/compass.ts`) names the nearest of eight compass points, for "Light from the north-west".
 
 ## The style from the catalogue

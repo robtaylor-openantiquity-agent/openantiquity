@@ -109,7 +109,7 @@ A paged read can't pass for a whole one. `Tally` counts the distinct features a 
 
 | Error | Code | Raised by |
 |---|---|---|
-| `IngestError` | `ingest_error` | The base of the rest, and a bad `--bbox` |
+| `IngestError` | `ingest_error` | The base of every error in `ingest/errors.py`, and a bad `--bbox` (`runner.check_bbox`) |
 | `InvalidRecordError` | `ingest_invalid_record` | The runner and loaders, for a record or row that breaks the rules |
 | `EmptyIngestError` | `ingest_empty` | A full run that yields nothing |
 | `ShrinkTooLargeError` | `ingest_shrink_too_large` | A full run that would remove too much |
