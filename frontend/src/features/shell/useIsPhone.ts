@@ -1,5 +1,6 @@
-import { useEffect, useState } from "react";
+import { useEffect, useLayoutEffect, useState } from "react";
 import { PHONE_QUERY, SHORT_QUERY } from "../../ui/tokens.js";
+import { appViewport } from "../../ui/viewport.js";
 
 function matches(query: string): boolean {
   return typeof window !== "undefined" && typeof window.matchMedia === "function"
@@ -36,11 +37,16 @@ export function useIsShort(): boolean {
   return useMediaQuery(SHORT_QUERY);
 }
 
-/** The height of the window, kept current as it resizes. */
+/**
+ * The height of the window the app is drawn in (`appViewport`), kept current
+ * as it resizes. It is read again once the shell is on screen, because the
+ * strip across the top of a preview appears with the shell.
+ */
 export function useWindowHeight(): number {
-  const [height, setHeight] = useState(() => (typeof window === "undefined" ? 0 : window.innerHeight));
-  useEffect(() => {
-    const onResize = (): void => setHeight(window.innerHeight);
+  const [height, setHeight] = useState(() => (typeof window === "undefined" ? 0 : appViewport().height));
+  useLayoutEffect(() => {
+    const onResize = (): void => setHeight(appViewport().height);
+    onResize();
     window.addEventListener("resize", onResize);
     return () => window.removeEventListener("resize", onResize);
   }, []);

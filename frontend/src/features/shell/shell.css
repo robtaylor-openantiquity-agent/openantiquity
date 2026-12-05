@@ -149,6 +149,7 @@
     480px,
     calc(
       100dvh -
+      var(--preview-height, 0px) -
       env(safe-area-inset-top, 0px) -
       var(--stage-bottom, 0px) -
       var(--drafts-top) -

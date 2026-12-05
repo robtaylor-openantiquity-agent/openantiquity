@@ -26,6 +26,7 @@ import { ProfileChart } from "./ProfileChart.js";
 import { useProfileCross, useProfileHover } from "./store.js";
 import { useProfileLine, useProfileQuery } from "./useProfile.js";
 import "./profile.css";
+import { appViewport } from "../../../ui/viewport.js";
 
 /** How long until a put-off profile is asked for again, in words. */
 function waitText(ms: number): string {
@@ -102,7 +103,7 @@ export function ProfilePanel() {
   useEffect(() => {
     if (framed.current || points.length === 0 || viewBounds === null) return;
     framed.current = true;
-    const size = { width: window.innerWidth, height: window.innerHeight };
+    const size = appViewport();
     const { cover } = useMapCover.getState();
     const [west, south, east, north] = uncoveredBounds(viewBounds, size, cover);
     if (points.every(([lng, lat]) => lng >= west && lng <= east && lat >= south && lat <= north)) return;

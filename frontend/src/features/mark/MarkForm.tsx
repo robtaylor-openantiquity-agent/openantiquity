@@ -21,6 +21,7 @@ import { scrollBehaviour } from "../../ui/motion.js";
 import { sheetHeights } from "../../ui/Sheet.js";
 import { toast } from "../../ui/toastStore.js";
 import { LAYOUT } from "../../ui/tokens.js";
+import { appViewport } from "../../ui/viewport.js";
 import { useSession } from "../account/session.js";
 import { DraftBadge } from "../drafts/DraftBadge.js";
 import type { KindDraft } from "../drafts/savers.js";
@@ -129,7 +130,7 @@ export function useMarkInView(points: readonly LngLat[], drawing: boolean): void
   useEffect(() => {
     if (isPhone) setStop(placed && !drawing ? "half" : "peek");
     if (!placed || !map || (isPhone && drawing)) return;
-    keepInView(map, latest.current, uncoveredBox({ isPhone, sheetHeight }, window.innerWidth, window.innerHeight));
+    keepInView(map, latest.current, uncoveredBox({ isPhone, sheetHeight }, appViewport().width, appViewport().height));
   }, [placed, drawing, isPhone, map]);
 }
 

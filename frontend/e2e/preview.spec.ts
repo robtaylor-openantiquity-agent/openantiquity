@@ -1,6 +1,6 @@
 import type { Locator, Page } from "@playwright/test";
 import { SOURCE_URL } from "../src/features/problem/repository.js";
-import { openMap, panelTitled } from "./support/app.js";
+import { openMap, panelTitled, sheetTo } from "./support/app.js";
 import { expect, test } from "./support/fixtures.js";
 import { withMetaApp } from "./support/meta.js";
 
@@ -48,6 +48,35 @@ test("a preview says across the top of every page that it is a test copy", async
   const heading = await box(about.getByRole("heading", { name: "About OpenAntiquity", level: 2 }));
   expect(heading.top).toBeGreaterThanOrEqual(stripBox.bottom);
 });
+
+for (const preview of [true, false]) {
+  test(`on a phone, a full sheet leaves the search field in sight ${preview ? "on a preview" : "on the live site"}`, async ({
+    page,
+  }) => {
+    test.skip((page.viewportSize()?.width ?? 0) >= 720, "phone layout only");
+    if (preview) await withMetaApp(page, { preview_pull_request: 12 });
+    await openMap(page, "/about");
+    await expect(panelTitled(page, "About OpenAntiquity")).toBeVisible();
+    await sheetTo(page, "full");
+    await expect(page.locator(".fc-shell")).toHaveAttribute("data-sheet", "full");
+    // Let the sheet finish moving.
+    let before = Number.NaN;
+    await expect
+      .poll(async () => {
+        const now = (await box(page.locator(".fc-sheet"))).top;
+        const still = now === before;
+        before = now;
+        return still;
+      })
+      .toBe(true);
+    const sheet = await box(page.locator(".fc-sheet"));
+    const search = await box(page.getByRole("combobox", { name: /Search for a place/ }));
+    expect(search.bottom).toBeLessThanOrEqual(sheet.top);
+    // The sheet reaches down to the tab bar, with no gap and no overlap.
+    const tabs = await box(page.getByRole("navigation", { name: "Modes" }));
+    expect(Math.round(sheet.bottom)).toBe(Math.round(tabs.top));
+  });
+}
 
 test("the live site has no banner", async ({ page }) => {
   await openMap(page);

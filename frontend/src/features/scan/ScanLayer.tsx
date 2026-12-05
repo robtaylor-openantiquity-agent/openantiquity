@@ -15,6 +15,7 @@ import { useScanStore } from "./scanStore.js";
 import { cameraBox, frameSquare, keepMiddle, samePlace, visibleShare } from "./square.js";
 // Registers the saver for square drafts at start-up, so drafts left from before a sign-in are saved.
 import "./squareDrafts.js";
+import { appViewport } from "../../ui/viewport.js";
 import { useScanSquareOnMap } from "./useScanOnMap.js";
 
 /** Room left at the foot of the map for the primary action, "Mark a finding", so it doesn't sit on the square. */
@@ -27,7 +28,8 @@ export function showSquare(square: Square): void {
   const { cover } = useMapCover.getState();
   const top = cover.top + (listAllDrafts().length > 0 ? DRAFTS_BAR_ROOM : 0);
   const room = { ...cover, top, bottom: cover.bottom + PRIMARY_ACTION_ROOM };
-  const framing = frameSquare(square.bbox, window.innerWidth, window.innerHeight, room);
+  const size = appViewport();
+  const framing = frameSquare(square.bbox, size.width, size.height, room);
   useMapStore.getState().requestCamera({ ...framing, bearing: 0, pitch: 0 });
 }
 
@@ -93,7 +95,7 @@ function useReframeAfterMarking(stage: Stage, square: Square | null): void {
     return whenStageSettled(() => {
       const { camera } = useMapStore.getState();
       if (camera.bearing !== 0) return;
-      const size = { width: window.innerWidth, height: window.innerHeight };
+      const size = appViewport();
       const view = uncoveredBounds(cameraBox(camera, size.width, size.height), size, useMapCover.getState().cover);
       if (visibleShare(square.bbox, view) < FRAME_AGAIN_BELOW) showSquare(square);
     });

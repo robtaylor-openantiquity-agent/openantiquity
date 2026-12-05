@@ -34,6 +34,7 @@ import { focusPanelTitle, TakeOverNotice } from "./TakeOverNotice.js";
 import { useLeaveOnEscape } from "./useLeaveOnEscape.js";
 import { openSavedFinding } from "./useSaveMark.js";
 import "./mark.css";
+import { appViewport } from "../../ui/viewport.js";
 
 export { MARK_PATH };
 
@@ -137,7 +138,7 @@ export function MarkPanel({ meta }: { meta: Meta }) {
   const { isPhone, sheetHeight } = usePanelEnvironment();
   // Whether a marking is out of the part of the map on show, as things stand when it is asked.
   const elsewhere = (places: readonly LngLat[]): boolean =>
-    !markInSight(map, places, uncoveredBox({ isPhone, sheetHeight }, window.innerWidth, window.innerHeight));
+    !markInSight(map, places, uncoveredBox({ isPhone, sheetHeight }, appViewport().width, appViewport().height));
   const elsewhereNow = useRef(elsewhere);
   elsewhereNow.current = elsewhere;
   const { state: arrivedWith } = useLocation();

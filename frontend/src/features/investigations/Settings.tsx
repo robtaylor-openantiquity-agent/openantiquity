@@ -7,6 +7,7 @@ import { uncoveredBounds, useMapCover } from "../../map/visibleArea.js";
 import { Button } from "../../ui/Button.js";
 import { Dialog } from "../../ui/Dialog.js";
 import { toast } from "../../ui/toastStore.js";
+import { appViewport } from "../../ui/viewport.js";
 import { toastFailure } from "../finding/feedback.js";
 import { framingFor } from "../layers/profile/line.js";
 import {
@@ -48,13 +49,14 @@ export function showArea(detail: InvestigationDetail): void {
   const shape = areaShape(detail.area);
   if (!shape) return;
   const [west, south, east, north] = boundsOf(shape);
+  const size = appViewport();
   const framing = framingFor(
     [
       [west, south],
       [east, north],
     ],
-    window.innerWidth,
-    window.innerHeight,
+    size.width,
+    size.height,
     useMapCover.getState().cover,
   );
   if (framing) useMapStore.getState().requestCamera({ ...framing, bearing: 0, pitch: 0 });
@@ -65,7 +67,7 @@ function useTakeView(notebook: Notebook): (() => void) | null {
   const bounds = useViewAreaStore((state) => state.bounds);
   if (!bounds) return null;
   return () => {
-    const size = { width: window.innerWidth, height: window.innerHeight };
+    const size = appViewport();
     const area = polygonOf(uncoveredBounds(bounds, size, useMapCover.getState().cover));
     void notebook.update({ area }, "The area couldn't be saved.").then((saved) => {
       if (saved) toast("Its area is what the map shows now.", { kind: "success" });
