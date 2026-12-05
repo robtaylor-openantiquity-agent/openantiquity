@@ -15,6 +15,13 @@
 # app and one for openantiquity-previews-db, and none that reaches the live
 # site. A pull request from a fork never runs the job, so it reads no secret.
 #
+# Who can reach the tokens: the script and its settings run from the pull
+# request's own checkout, with all eleven tokens in their environment. The
+# script's guards stop mistakes, not a hostile branch. Anyone who can push a
+# branch to this repository can use the database app's token to read the
+# template, a copy of the whole live database. Decision 0045 accepts that
+# while the owner is the only person who can push.
+#
 # Runs for one pull request queue behind each other. Different pull requests
 # run at once: two that pick the same free slot can't both have it, because
 # Fly refuses a second database machine of the same name, and the script
@@ -26,11 +33,6 @@ on:
   pull_request:
     types: [opened, reopened, synchronize, closed]
 
-permissions:
-  contents: read
-  # The comment with the preview's address.
-  pull-requests: write
-
 concurrency:
   group: preview-${{ github.event.pull_request.number }}
   cancel-in-progress: false
@@ -41,6 +43,10 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     if: github.event.pull_request.head.repo.full_name == github.repository
+    permissions:
+      contents: read
+      # The comment with the preview's address.
+      pull-requests: write
     environment:
       name: preview
       url: ${{ steps.deploy.outputs.url }}
@@ -76,7 +82,8 @@ jobs:
         id: decide
         if: github.event.action != 'closed'
         run: |
-          changed="$(git diff --name-only "$BASE_SHA...$HEAD_SHA")"
+          # --no-renames: a file moved from backend/ into docs/ is a change outside the documents.
+          changed="$(git diff --name-only --no-renames "$BASE_SHA...$HEAD_SHA")"
           code="$(printf '%s\n' "$changed" | grep -v -E '^(docs/|\.github/)|\.md$' || true)"
           if printf '%s\n' "$changed" | grep -qx '.github/workflows/preview.yml'; then
             code="this workflow"
