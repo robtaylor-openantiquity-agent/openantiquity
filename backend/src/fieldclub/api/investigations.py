@@ -13,6 +13,7 @@ from fastapi import APIRouter, Depends, Path, Response, status
 from shapely.geometry.base import BaseGeometry
 
 from fieldclub.api.deps import (
+    AppSettings,
     BBoxQuery,
     Contributor,
     CurrentUser,
@@ -360,19 +361,23 @@ def export_investigation(
     public_id: str,
     db: Db,
     viewer: OptionalUser,
+    settings: AppSettings,
     format: Literal["geojson", "csv", "html"] = "geojson",
 ) -> Response:
     """The investigation as GeoJSON, as a spreadsheet with HER field names, or as a printable report.
 
     Protected findings carry their 1 km square unless you are their
-    finder or trusted. Every record carries its source's licence.
+    finder or trusted. Every record carries its source's licence. On a
+    preview of a pull request the printable report opens with a notice that
+    it is a test copy.
     """
     access = investigations.load(db, public_id, viewer)
     export = investigation_exports.gather(db, access.investigation, viewer)
     name = f"openantiquity-investigation-{access.investigation.public_id}"
     if format == "html":
         response = Response(
-            content=investigation_exports.to_html(export), media_type="text/html; charset=utf-8"
+            content=investigation_exports.to_html(export, preview=settings.preview),
+            media_type="text/html; charset=utf-8",
         )
         response.headers["Content-Security-Policy"] = f"{investigation_exports.REPORT_CSP}; sandbox"
         response.headers["Content-Disposition"] = f'inline; filename="{name}.html"'

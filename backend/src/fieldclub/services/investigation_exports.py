@@ -460,8 +460,28 @@ def _licences_html(export: InvestigationExport) -> str:
     )
 
 
-def to_html(export: InvestigationExport) -> str:
-    """The investigation as one printable, self-contained HTML page."""
+# The notice at the top of the report on a preview of a pull request, styled by a block of its own so that the
+# live site's report stays byte for byte as it was.
+_PREVIEW_STYLE = (
+    ".preview { margin: 0 0 1.5rem; padding: 0.5rem 0.8rem; border: 2px solid #b4541f; "
+    "background: #fbe9dd; font-weight: bold; }"
+)
+
+
+def _preview_notice(preview: int) -> str:
+    """The banner's words, as docs/UI.md fixes them, for a page that outlives the visit."""
+    return (
+        f'<p class="preview" role="note">This is a test copy of pull request {preview}. '
+        "Anything you make here is thrown away.</p>"
+    )
+
+
+def to_html(export: InvestigationExport, *, preview: int | None = None) -> str:
+    """The investigation as one printable, self-contained HTML page.
+
+    `preview` is the pull request a preview of the site is of (`FIELDCLUB_PREVIEW`). Given, the page
+    opens with a notice that it is a test copy. Not given, nothing is added.
+    """
     investigation = export.investigation
     others = [member for member in export.members if not member.user.has_id(investigation.owner_id)]
     people = PublicUser.from_user(export.owner).display_name
@@ -488,7 +508,9 @@ def to_html(export: InvestigationExport) -> str:
         '<meta name="viewport" content="width=device-width, initial-scale=1">'
         '<meta name="referrer" content="no-referrer">'
         f"<title>{_e(export.title)} - OpenAntiquity</title>"
-        f"<style>{_STYLE}</style></head><body>"
+        f"<style>{_STYLE}</style>"
+        f"{'' if preview is None else f'<style>{_PREVIEW_STYLE}</style>'}</head><body>"
+        f"{'' if preview is None else _preview_notice(preview)}"
         '<header><p class="kicker">OpenAntiquity investigation</p>'
         f"<h1>{_e(export.title)}</h1>{summary}"
         f'<p class="meta">By {_e(people)}. {_e(visibility)}. '

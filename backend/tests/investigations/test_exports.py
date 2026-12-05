@@ -3,19 +3,22 @@
 from __future__ import annotations
 
 import csv
+import hashlib
 import html
 import io
+from collections.abc import Callable
 from datetime import UTC, datetime
 from html.parser import HTMLParser
 
 import pytest
+from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from sqlalchemy.orm import Session
 
 from fieldclub.models import Investigation, User
 from fieldclub.services import exports, investigation_exports
 from fieldclub.vocab import FindingState, InvestigationItemKind, Visibility
-from tests.helpers import ClientAs, MakeFinding, MakeUser, add_record, add_source
+from tests.helpers import ClientAs, ClientFor, MakeFinding, MakeUser, add_record, add_source
 from tests.investigations.support import PROFILE, REFERENCE, VIEW, add, make, url
 
 KIND = InvestigationItemKind
@@ -321,3 +324,55 @@ def test_markup_in_an_item_note_cannot_show_a_hidden_position(
     assert "SU 1234 5678" not in page
     assert "[position hidden] here, and *also* SU 123**456**." in page
     assert "<strong>456</strong>" not in page
+
+
+# --------------------------------------------------------------------------
+# The report on a preview of a pull request
+# --------------------------------------------------------------------------
+
+EXPORTED_AT = datetime(2026, 12, 5, 9, 30, tzinfo=UTC)
+# The sha256 of the report below, as this branch found it before previews existed. The live site's report
+# must stay byte for byte what it was.
+LIVE_REPORT_SHA256 = "7c3fcaa7cf1e81d2872874928409e5ae90505330ae306356435c1f46fb5796d2"
+PREVIEW_NOTICE = "This is a test copy of pull request 12. Anything you make here is thrown away."
+
+
+@pytest.fixture
+def plain_report(db: Session, make_user: MakeUser) -> investigation_exports.InvestigationExport:
+    owner = make_user(handle="Owner", display_name="Ann Owner")
+    investigation = make(db, owner, Visibility.PUBLIC, summary="Round the henge", notes="Start at the bank.")
+    return investigation_exports.gather(db, investigation, owner, now=EXPORTED_AT)
+
+
+def _pinned(page: str, export: investigation_exports.InvestigationExport) -> str:
+    """The page with its one random part, the investigation's id, made fixed."""
+    return page.replace(export.investigation.public_id, "PUBLICID")
+
+
+def test_the_live_site_s_report_is_unchanged_byte_for_byte(
+    plain_report: investigation_exports.InvestigationExport,
+) -> None:
+    page = _pinned(investigation_exports.to_html(plain_report), plain_report)
+    assert hashlib.sha256(page.encode()).hexdigest() == LIVE_REPORT_SHA256, page
+
+
+def test_a_preview_s_report_says_at_its_top_that_it_is_a_test_copy(
+    plain_report: investigation_exports.InvestigationExport,
+) -> None:
+    page = investigation_exports.to_html(plain_report, preview=12)
+    body = page.split("<body>", 1)[1]
+    assert body.startswith('<p class="preview" role="note">'), body[:200]
+    assert PREVIEW_NOTICE in html.unescape(body.split("</p>", 1)[0])
+    live = investigation_exports.to_html(plain_report)
+    assert PREVIEW_NOTICE not in live
+    assert 'class="preview"' not in live
+
+
+def test_the_report_is_given_the_preview_s_notice_through_the_api(
+    db: Session, make_user: MakeUser, client_for: ClientFor, app: FastAPI, env: Callable[..., None]
+) -> None:
+    owner = make_user()
+    investigation = make(db, owner, Visibility.PUBLIC)
+    env(PREVIEW="12")
+    page = client_for(app).get(url(investigation, "/export"), params={"format": "html"}).text
+    assert PREVIEW_NOTICE in html.unescape(page)
