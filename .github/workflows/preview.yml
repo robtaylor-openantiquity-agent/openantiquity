@@ -1,0 +1,202 @@
+# A preview of each pull request from a branch of this repository, at one of
+# ten fixed addresses, https://openantiquity-preview-NN.fly.dev (Decision 0045;
+# infra/README.md, "Previews"). infra/fly_previews.py does the work:
+#
+#   opened, reopened, synchronize   claim a slot, deploy the head commit there,
+#                                   and wake it
+#   closed                          release the slot: its machines, its
+#                                   database and its volume go, the app stays
+#
+# A pull request that changes only documents gets no preview, and gives up
+# the one it had. One comment on the pull request gives the address, and is
+# edited after. When all ten are taken the comment says so and the run passes.
+#
+# The `preview` environment holds eleven deploy tokens, one for each preview
+# app and one for openantiquity-previews-db, and none that reaches the live
+# site. A pull request from a fork never runs the job, so it reads no secret.
+#
+# Runs for one pull request queue behind each other. Different pull requests
+# run at once: two that pick the same free slot can't both have it, because
+# Fly refuses a second database machine of the same name, and the script
+# moves the one refused to the next slot. One group for every pull request
+# would lose events, since GitHub cancels a waiting run when another joins.
+name: Preview
+
+on:
+  pull_request:
+    types: [opened, reopened, synchronize, closed]
+
+permissions:
+  contents: read
+  # The comment with the preview's address.
+  pull-requests: write
+
+concurrency:
+  group: preview-${{ github.event.pull_request.number }}
+  cancel-in-progress: false
+
+jobs:
+  preview:
+    name: Preview the pull request
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    if: github.event.pull_request.head.repo.full_name == github.repository
+    environment:
+      name: preview
+      url: ${{ steps.deploy.outputs.url }}
+    env:
+      PR: ${{ github.event.pull_request.number }}
+      HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+      BASE_SHA: ${{ github.event.pull_request.base.sha }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # The pull request's own commit, not the merge GitHub would test.
+          ref: ${{ github.event.pull_request.head.sha }}
+          # The whole history while open, to compare with the base.
+          fetch-depth: ${{ github.event.action == 'closed' && 1 || 0 }}
+          persist-credentials: false
+
+      - uses: superfly/flyctl-actions/setup-flyctl@ed8efb33836e8b2096c7fd3ba1c8afe303ebbff1 # 1.6
+        with:
+          version: "0.5.8"
+
+      # The script runs `fly`; the action may install only `flyctl`.
+      - name: Make flyctl answer to fly
+        run: |
+          if ! command -v fly >/dev/null; then
+            mkdir -p "$RUNNER_TEMP/bin"
+            ln -sf "$(command -v flyctl)" "$RUNNER_TEMP/bin/fly"
+            echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
+          fi
+
+      # A preview is wanted when anything outside docs/, *.md and .github/
+      # changed against the base, or this workflow did.
+      - name: Decide whether the pull request wants a preview
+        id: decide
+        if: github.event.action != 'closed'
+        run: |
+          changed="$(git diff --name-only "$BASE_SHA...$HEAD_SHA")"
+          code="$(printf '%s\n' "$changed" | grep -v -E '^(docs/|\.github/)|\.md$' || true)"
+          if printf '%s\n' "$changed" | grep -qx '.github/workflows/preview.yml'; then
+            code="this workflow"
+          fi
+          if [ -n "$code" ]; then
+            echo "wanted=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "Only documents changed, so there is no preview."
+            echo "wanted=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Release the preview
+        id: release
+        if: github.event.action == 'closed' || steps.decide.outputs.wanted == 'false'
+        env:
+          FLY_TOKEN_PREVIEWS_DB: ${{ secrets.FLY_TOKEN_PREVIEWS_DB }}
+          FLY_TOKEN_PREVIEW_01: ${{ secrets.FLY_TOKEN_PREVIEW_01 }}
+          FLY_TOKEN_PREVIEW_02: ${{ secrets.FLY_TOKEN_PREVIEW_02 }}
+          FLY_TOKEN_PREVIEW_03: ${{ secrets.FLY_TOKEN_PREVIEW_03 }}
+          FLY_TOKEN_PREVIEW_04: ${{ secrets.FLY_TOKEN_PREVIEW_04 }}
+          FLY_TOKEN_PREVIEW_05: ${{ secrets.FLY_TOKEN_PREVIEW_05 }}
+          FLY_TOKEN_PREVIEW_06: ${{ secrets.FLY_TOKEN_PREVIEW_06 }}
+          FLY_TOKEN_PREVIEW_07: ${{ secrets.FLY_TOKEN_PREVIEW_07 }}
+          FLY_TOKEN_PREVIEW_08: ${{ secrets.FLY_TOKEN_PREVIEW_08 }}
+          FLY_TOKEN_PREVIEW_09: ${{ secrets.FLY_TOKEN_PREVIEW_09 }}
+          FLY_TOKEN_PREVIEW_10: ${{ secrets.FLY_TOKEN_PREVIEW_10 }}
+        run: python3 infra/fly_previews.py release --pr "$PR"
+
+      # claim exits 3 when all ten slots are taken: the run still passes, and
+      # the comment says so.
+      - name: Claim a slot and deploy
+        id: deploy
+        if: steps.decide.outputs.wanted == 'true'
+        env:
+          FLY_TOKEN_PREVIEWS_DB: ${{ secrets.FLY_TOKEN_PREVIEWS_DB }}
+          FLY_TOKEN_PREVIEW_01: ${{ secrets.FLY_TOKEN_PREVIEW_01 }}
+          FLY_TOKEN_PREVIEW_02: ${{ secrets.FLY_TOKEN_PREVIEW_02 }}
+          FLY_TOKEN_PREVIEW_03: ${{ secrets.FLY_TOKEN_PREVIEW_03 }}
+          FLY_TOKEN_PREVIEW_04: ${{ secrets.FLY_TOKEN_PREVIEW_04 }}
+          FLY_TOKEN_PREVIEW_05: ${{ secrets.FLY_TOKEN_PREVIEW_05 }}
+          FLY_TOKEN_PREVIEW_06: ${{ secrets.FLY_TOKEN_PREVIEW_06 }}
+          FLY_TOKEN_PREVIEW_07: ${{ secrets.FLY_TOKEN_PREVIEW_07 }}
+          FLY_TOKEN_PREVIEW_08: ${{ secrets.FLY_TOKEN_PREVIEW_08 }}
+          FLY_TOKEN_PREVIEW_09: ${{ secrets.FLY_TOKEN_PREVIEW_09 }}
+          FLY_TOKEN_PREVIEW_10: ${{ secrets.FLY_TOKEN_PREVIEW_10 }}
+        run: |
+          if [ -z "$FLY_TOKEN_PREVIEWS_DB" ]; then
+            echo "::error::FLY_TOKEN_PREVIEWS_DB is not set in the preview environment"
+            exit 1
+          fi
+          status=0
+          slot="$(python3 infra/fly_previews.py claim --pr "$PR")" || status=$?
+          if [ "$status" -eq 3 ]; then
+            echo "full=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          if [ "$status" -ne 0 ]; then
+            exit "$status"
+          fi
+          if ! printf '%s' "$slot" | grep -qxE '[0-9]{2}'; then
+            echo "::error::claim printed '$slot', not a slot"
+            exit 1
+          fi
+          url="https://openantiquity-preview-${slot}.fly.dev"
+          echo "url=$url" >> "$GITHUB_OUTPUT"
+          python3 infra/fly_previews.py deploy --pr "$PR" --commit "$HEAD_SHA"
+          echo "deployed=true" >> "$GITHUB_OUTPUT"
+
+      # A deploy leaves the machine stopped. Asking here means the first
+      # visitor doesn't wait for it to start, and a preview that doesn't
+      # answer fails the run.
+      - name: Wake the preview
+        id: wake
+        if: steps.deploy.outputs.deployed == 'true'
+        env:
+          URL: ${{ steps.deploy.outputs.url }}
+        run: curl --fail --silent --show-error --max-time 60 --retry 2 --retry-delay 5 "$URL/healthz"
+
+      # One comment, found by the marker on its first line, made once and
+      # edited after. A pull request with no comment yet gets one only when
+      # there is something to say about its preview.
+      - name: Write the comment
+        if: ${{ !cancelled() }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ACTION: ${{ github.event.action }}
+          WANTED: ${{ steps.decide.outputs.wanted }}
+          FULL: ${{ steps.deploy.outputs.full }}
+          URL: ${{ steps.deploy.outputs.url }}
+          WOKEN: ${{ steps.wake.outcome }}
+          RELEASED: ${{ steps.release.outcome }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          marker='<!-- openantiquity-preview -->'
+          short="${HEAD_SHA:0:7}"
+          create=true
+          if [ "$RELEASED" = failure ]; then
+            text="Removing the preview failed, so its slot is still held. The run says why: ${RUN_URL}"
+          elif [ "$ACTION" = closed ]; then
+            create=false
+            text="This pull request is closed, and has no preview now."
+          elif [ "$WANTED" = false ]; then
+            create=false
+            text="This pull request changes only documents, so it has no preview."
+          elif [ "$FULL" = true ]; then
+            text="All ten previews are taken, so this pull request has none. The next push after another pull request closes gives it one."
+          elif [ "$WOKEN" = success ]; then
+            text="Preview of ${short}: ${URL}
+
+          It has the data of the live site's last nightly copy before the preview was first made. What is made on it is thrown away when this pull request closes."
+          else
+            text="The preview of ${short} failed. The run says why: ${RUN_URL}"
+          fi
+          body="${marker}
+          ${text}"
+          ids="$(gh api --paginate "repos/${GITHUB_REPOSITORY}/issues/${PR}/comments" \
+            --jq ".[] | select(.user.login == \"github-actions[bot]\" and (.body | startswith(\"${marker}\"))) | .id")"
+          id="${ids%%$'\n'*}"
+          if [ -n "$id" ]; then
+            gh api --method PATCH "repos/${GITHUB_REPOSITORY}/issues/comments/${id}" -f body="$body" > /dev/null
+          elif [ "$create" = true ]; then
+            gh api --method POST "repos/${GITHUB_REPOSITORY}/issues/${PR}/comments" -f body="$body" > /dev/null
+          fi
