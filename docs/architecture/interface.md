@@ -30,7 +30,6 @@ The shell asks for `/meta` first (`useMeta`, [API](api.md)). While it loads, `Bo
 `ReadyShell` always draws, whatever the route:
 
 - on a preview of a pull request, when `/meta` gives `app.preview_pull_request`, `PreviewBanner` first: a strip fixed across the top of the window, a region named "Test copy". The shell carries `data-preview` and starts below the strip, `--preview-height` down, which is 28 px, or 40 px on a phone where the words take two lines. The live site draws no strip and the shell fills the window;
-
 - a visually hidden `h1` with `/meta`'s `app.name`, and `NotificationAnnouncer`;
 - the mode rail on a desktop (`ModeRail.tsx`) or the tab bar on a phone (`TabBar.tsx`);
 - in `<main>`: `MapView` and the map layers of Explore, marking, second looks and scanning (`ExploreLayer`, `MarkLayer`, `ReviewLayer`, `ScanLayer`);
@@ -44,6 +43,8 @@ The shell asks for `/meta` first (`useMeta`, [API](api.md)). While it loads, `Bo
 The phone layout applies under 720 px wide (`PHONE_MAX_WIDTH` and `PHONE_QUERY` in `ui/tokens.ts`, read by `useIsPhone`). A window 480 px high or less (`SHORT_MAX_HEIGHT`) gets a compact rail that scrolls. The sizes the shell needs in script mirror the CSS tokens in `LAYOUT`: a 56 px rail, a 400 px panel, a 56 px tab bar and a 28 px status bar. `tokens.test.ts` fails when `tokens.ts` and `tokens.css` disagree.
 
 On a phone the panel is a bottom sheet with three stops, `peek`, `half` and `full` (`ui/Sheet.tsx`). A sheet opens at `half`, except Explore and marking, which open at `peek`. The shell keeps the stop with the panel it belongs to, so a different panel starts at its own stop. The floating controls ride above the sheet. A full sheet hides the floating buttons and makes them, the map's notices and the drafts bar `inert`. A full sheet, or one that leaves less than 232 px of map (`MIN_STAGE_ROOM`), also hides the raking-light control, the primary action and the status bar and makes them `inert`, so the keyboard can't reach what is hidden. The shell tells map tools how much of each edge is covered (`useMapCover`), so "the middle of the map" means the middle of what shows.
+
+The sheet's stops, the room left for the stage and every framing of the map take the window's size from `appViewport` (`ui/viewport.ts`), which is the browser's window less a preview's strip, and never read `window.innerHeight` themselves. `useWindowHeight` reads it again once the shell is on screen. The chooser and the hover hint are placed against the browser's window, so they keep to `window.innerWidth` and `window.innerHeight`. The shell's `--top-inset` is what its top edge clears: the notch, `env(safe-area-inset-top)`, on the live site, and nothing on a preview, where the strip above takes the notch. The stage, the drawing tool's cross and the lists capped by `100dvh` read it.
 
 ### Panels and focus
 
