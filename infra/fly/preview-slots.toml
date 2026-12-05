@@ -46,5 +46,7 @@ leftover_databases = ["incoming", "site_old"]
 stop_timeout = "120s"
 stop_signal = "SIGINT"
 # How long, in seconds, `claim` waits for a new database to accept
-# connections. The trial's fork took 103 s to replay its log.
+# connections. On 2026-12-05 a whole claim took 44 s from a stopped
+# template, whose fork starts with no recovery to do. A fork of a template
+# running mid-load took 103 s to replay its log in the trial.
 ready_wait_s = 300
