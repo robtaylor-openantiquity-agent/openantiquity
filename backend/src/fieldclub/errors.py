@@ -273,7 +273,12 @@ def install_error_handlers(app: FastAPI) -> None:
             logger.error("Unhandled error", exc_info=exc)
             body = AppError().to_body()
         headers = {request_ids.HEADER: request_id} if request_id else None
-        return JSONResponse(body, status_code=500, headers=headers)
+        response = JSONResponse(body, status_code=500, headers=headers)
+        # Built outside the security headers' middleware, so they are added here (`security.ResponseHeaders`).
+        response_headers = getattr(request.app.state, "response_headers", None)
+        if response_headers is not None:
+            response_headers.apply(response.headers, request.url.path)
+        return response
 
     app.add_exception_handler(AppError, app_error)
     app.add_exception_handler(RequestValidationError, validation_error)

@@ -132,7 +132,9 @@ Only answers that are the same for everyone are publicly cacheable:
 
 `security.SecurityHeadersMiddleware` adds to every response that hasn't set its own: `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`, `Referrer-Policy: strict-origin-when-cross-origin`, `Cross-Origin-Opener-Policy: same-origin`, `Permissions-Policy: camera=(), microphone=(), payment=(), usb=(), geolocation=(self)`, and, when `FIELDCLUB_PUBLIC_URL` is https, `Strict-Transport-Security: max-age=31536000; includeSubDomains`. The app can't tell https from the request itself, since the proxy speaks plain http to it.
 
-A preview of a pull request, one with `FIELDCLUB_PREVIEW` set, also sends `X-Robots-Tag: noindex` on every response, errors and responses that set their own headers included (`security.NOINDEX`). The live site sends no `X-Robots-Tag`.
+The headers and the policy below are one `security.ResponseHeaders`, built in `create_app` and kept on `app.state.response_headers`. Starlette builds the 500 for an unhandled exception outside every middleware, so `errors.unexpected_error` adds them to that answer itself.
+
+A preview of a pull request, one with `FIELDCLUB_PREVIEW` set, also sends `X-Robots-Tag: noindex` on every response, including errors, an unhandled exception's 500 and responses that set their own headers (`security.NOINDEX`). The live site sends no `X-Robots-Tag`.
 
 Every response also carries a `Content-Security-Policy`, from `security.content_security_policy`:
 

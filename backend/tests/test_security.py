@@ -12,7 +12,7 @@ from fastapi.testclient import TestClient
 from sqlalchemy.orm import Session
 
 from fieldclub import ratelimit, security
-from fieldclub.config import Environment, get_settings
+from fieldclub.config import Environment, Settings, get_settings
 from fieldclub.main import create_app
 from fieldclub.services import context
 from tests.helpers import BASE_URL, WEB, ClientAs, ClientFor, MakeUser
@@ -144,6 +144,36 @@ def test_a_preview_tells_search_engines_not_to_index_any_answer(preview: TestCli
 def test_a_preview_s_error_answer_is_not_indexed_either(preview: TestClient) -> None:
     response = preview.post("/api/v1/findings", json={})
     assert response.status_code == 401
+    assert response.headers["x-robots-tag"] == security.NOINDEX
+
+
+def _crashing(settings: Settings) -> TestClient:
+    """The app on `settings`, with a route that raises an exception nothing handles."""
+    app = create_app(settings)
+
+    @app.get("/api/v1/test/crash")
+    def crash() -> None:
+        raise RuntimeError("secret internal detail")
+
+    return TestClient(app, base_url=BASE_URL, headers=WEB, raise_server_exceptions=False)
+
+
+def test_an_unhandled_error_s_500_carries_the_headers_and_the_policy(db: Session) -> None:
+    https = get_settings().model_copy(update={"public_url": "https://openantiquity.org"})
+    with _crashing(https) as client:
+        response = client.get("/api/v1/test/crash")
+    assert response.status_code == 500
+    for name, value in security.SECURITY_HEADERS.items():
+        assert response.headers[name] == value
+    assert "frame-ancestors 'none'" in response.headers["content-security-policy"]
+    assert response.headers["strict-transport-security"] == security.HSTS
+    assert "x-robots-tag" not in response.headers
+
+
+def test_a_preview_s_unhandled_error_is_not_indexed_either(db: Session) -> None:
+    with _crashing(get_settings().model_copy(update={"preview": 12})) as client:
+        response = client.get("/api/v1/test/crash")
+    assert response.status_code == 500
     assert response.headers["x-robots-tag"] == security.NOINDEX
 
 

@@ -42,6 +42,7 @@ import base64
 import hashlib
 import re
 from collections.abc import Iterable
+from dataclasses import dataclass
 from functools import cache
 from pathlib import Path
 from urllib.parse import urlsplit
@@ -166,42 +167,49 @@ def content_security_policy(index: Path | None, https: bool) -> str:
     return f"{policy}; upgrade-insecure-requests" if https else policy
 
 
+@dataclass(frozen=True)
+class ResponseHeaders:
+    """The headers every answer carries, and how to put them on one.
+
+    `SecurityHeadersMiddleware` puts them on every answer that passes through
+    it. An unhandled exception's 500 is built by Starlette outside every
+    middleware, so `errors.unexpected_error` puts them on that one itself,
+    from `app.state.response_headers`.
+    """
+
+    policy: str
+    https: bool
+    noindex: bool = False
+    # Paths sent without the policy: only the development docs pages.
+    exempt: frozenset[str] = frozenset()
+
+    def apply(self, headers: MutableHeaders, path: str) -> None:
+        """Add each header the answer hasn't set itself. `X-Robots-Tag` is always set on a preview."""
+        if path not in self.exempt:
+            headers.setdefault("Content-Security-Policy", self.policy)
+        for name, value in SECURITY_HEADERS.items():
+            headers.setdefault(name, value)
+        if self.https:
+            headers.setdefault("Strict-Transport-Security", HSTS)
+        if self.noindex:
+            headers["X-Robots-Tag"] = NOINDEX
+
+
 class SecurityHeadersMiddleware:
     """Add the security headers and the policy to every response that hasn't set its own."""
 
-    def __init__(
-        self,
-        app: ASGIApp,
-        *,
-        policy: str,
-        https: bool,
-        noindex: bool = False,
-        exempt: frozenset[str] = frozenset(),
-    ) -> None:
+    def __init__(self, app: ASGIApp, *, headers: ResponseHeaders) -> None:
         self.app = app
-        self.policy = policy
-        self.https = https
-        self.noindex = noindex
-        # Paths sent without the policy: only the development docs pages.
-        self.exempt = exempt
+        self.headers = headers
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
         if scope["type"] != "http":
             await self.app(scope, receive, send)
             return
-        with_policy = scope["path"] not in self.exempt
 
         async def send_with_headers(message: Message) -> None:
             if message["type"] == "http.response.start":
-                headers = MutableHeaders(scope=message)
-                if with_policy:
-                    headers.setdefault("Content-Security-Policy", self.policy)
-                for name, value in SECURITY_HEADERS.items():
-                    headers.setdefault(name, value)
-                if self.https:
-                    headers.setdefault("Strict-Transport-Security", HSTS)
-                if self.noindex:
-                    headers["X-Robots-Tag"] = NOINDEX
+                self.headers.apply(MutableHeaders(scope=message), scope["path"])
             await send(message)
 
         await self.app(scope, receive, send_with_headers)
