@@ -20,18 +20,22 @@ run it from a checkout of main. Settings come from infra/fly/snapshot.toml;
 the copy app's secrets reach the machine without being named.
 
 `schedule` keeps one machine named `copy` that Fly starts daily
-(`--schedule daily`, which gives no choice of hour). It refuses while `copy`
-runs, because updating a machine stops it. After an update it starts the
-machine once, as infra/fly_jobs.py does for the jobs' hourly machine, so that
-runs a copy straight away. `run` refuses while any machine of the copy app
-runs: two copies at once would each drop the other's work. Every copy runs
-under `timeout`.
+(`--schedule daily`, which gives no choice of hour). An update brings its
+image, settings, script and command, with the time limit, up to date. After
+an update it starts the machine once, as infra/fly_jobs.py does for the jobs'
+hourly machine, so that runs a copy straight away. `schedule` and `run` both
+refuse while any machine of the copy app is running: updating a machine stops
+it, and two copies at once would meet on the template. Every copy runs under
+`timeout`.
 
 `age` reads the stamp the copy leaves on the database `site`, through
-`fly ssh console` into the template machine. With `--max-hours N` it exits 1
-when the copy is older than that, or has no stamp it can read. It exits 2 when
-it can't ask. It runs `fly` with `FLY_TOKEN_PREVIEWS_DB` as `FLY_API_TOKEN`
-when that is set, and with the caller's own login otherwise.
+`fly ssh console` into the template machine. The template sleeps, so `age`
+starts it when it is stopped, waits for Postgres, reads the stamp, and stops
+it again unless a copy is at work on it. It exits 0 when the copy is fresh,
+1 when it is older than `--max-hours` or has no stamp it can read, and 2 for
+anything else: Fly couldn't be asked, the template didn't answer or stop, or
+the script failed. It runs `fly` with `FLY_TOKEN_PREVIEWS_DB` as
+`FLY_API_TOKEN` when that is set, and with the caller's own login otherwise.
 
 `--dry-run` prints the fly commands instead of running them, and asks Fly
 nothing. Nothing here reads, prints or passes on a command line a secret.
@@ -46,10 +50,11 @@ import re
 import shlex
 import subprocess
 import sys
+import time
 import tomllib
 from collections.abc import Sequence
 from dataclasses import dataclass
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
@@ -65,14 +70,12 @@ IDLE_STATES = frozenset({"created", "stopped", "suspended"})
 # What `timeout` is given after its limit, for the copy to drop what it restored.
 KILL_AFTER = "2m"
 # What snapshot.sh writes with COMMENT ON DATABASE: the dump's time in UTC.
-STAMP = re.compile(r"\bdumped (\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ)")
+STAMP = re.compile(r"^dumped (\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ)$")
+# A stamp further ahead of this clock than this is no stamp.
+CLOCK_SLACK = timedelta(hours=1)
 TOKEN_VARIABLE = "FLY_TOKEN_PREVIEWS_DB"
-# The comment on the database psql is connected to. The SQL has no quotes,
-# because `fly ssh console -C` splits its command itself.
-STAMP_SQL = (
-    "SELECT description FROM pg_shdescription s JOIN pg_database d "
-    "ON d.oid = s.objoid AND s.classoid = d.tableoid WHERE d.datname = current_database()"
-)
+# Seconds between one readiness check and the next.
+READY_PAUSE_S = 3
 # Exit statuses of `age`.
 FRESH, STALE, UNKNOWN = 0, 1, 2
 
@@ -93,6 +96,7 @@ class Settings:
     template_app: str
     template_machine: str
     template_database: str
+    lock_key: int
 
     @classmethod
     def read(cls, path: Path = SETTINGS) -> Settings:
@@ -111,6 +115,7 @@ class Settings:
             template_app=data["template"]["app"],
             template_machine=data["template"]["machine"],
             template_database=data["template"]["database"],
+            lock_key=int(data["template"]["lock_key"]),
         )
 
     def command(self) -> list[str]:
@@ -132,8 +137,9 @@ def schedule_commands(settings: Settings, existing: str | None) -> list[list[str
         flags += ["--schedule", "daily", "--restart", "no", *settings.machine_flags()]
         return [["fly", "machine", "run", *flags, settings.image, "--", *settings.command()]]
     flags = ["--app", settings.app, "--image", settings.image, "--schedule", "daily", "--restart", "no"]
-    # The command, with its time limit, stays as the machine was made.
-    flags += [*settings.machine_flags(), "--skip-start", "--yes"]
+    # The command, which fly splits as a shell would, so a new time limit takes effect.
+    flags += [*settings.machine_flags(), "--command", shlex.join(settings.command())]
+    flags += ["--skip-start", "--yes"]
     # The jobs' hourly machine wasn't started by its schedule for two hours
     # after such an update, on 2026-11-12 (infra/fly_jobs.py), so this one is
     # started once as well. That runs a copy.
@@ -148,33 +154,6 @@ def run_command(settings: Settings) -> list[str]:
     flags = ["--app", settings.app, "--region", settings.region, "--name", BY_HAND_NAME]
     flags += ["--rm", "--restart", "no", *settings.machine_flags()]
     return ["fly", "machine", "run", *flags, settings.image, "--", *settings.command()]
-
-
-def ssh_command(settings: Settings, machine: str) -> list[str]:
-    """Read the stamp on the template's database, as `postgres` over the machine's own socket."""
-    query = f'psql -X -At -d {settings.template_database} -c "{STAMP_SQL}"'
-    return [
-        "fly",
-        "ssh",
-        "console",
-        "--app",
-        settings.template_app,
-        "--machine",
-        machine,
-        "--user",
-        "postgres",
-        "--quiet",
-        "-C",
-        query,
-    ]
-
-
-def fly_env(token: str | None) -> dict[str, str] | None:
-    """The environment for `fly`: the caller's own, or with the previews' token as the only one."""
-    if token is None:
-        return None
-    env = {name: value for name, value in os.environ.items() if name != "FLY_ACCESS_TOKEN"}
-    return env | {"FLY_API_TOKEN": token}
 
 
 def _field(entry: dict[str, Any], name: str) -> Any:
@@ -205,77 +184,129 @@ def named(machines: list[dict[str, Any]], name: str, app: str) -> dict[str, Any]
     return found[0] if found else None
 
 
-def find_scheduled(settings: Settings) -> str | None:
-    """The id of the machine named `copy`, or None when there is none. Refuses while it runs."""
-    try:
-        entry = named(list_machines(settings.app), SCHEDULED_NAME, settings.app)
-    except AskError as exc:
-        raise SystemExit(str(exc)) from exc
-    if entry is None:
-        return None
-    state = _field(entry, "state")
-    if state not in IDLE_STATES:
-        # Updating a started machine stops it, which would cut a copy short.
-        raise SystemExit(
-            f"The machine {SCHEDULED_NAME} is {state or 'in a state fly did not report'}. Run this again "
-            f"once `fly machine list --app {settings.app}` shows it stopped."
-        )
-    return str(_field(entry, "id"))
-
-
-def check_none_running(settings: Settings) -> None:
-    """Refuse while any machine of the copy app runs: two copies at once would undo each other."""
+def idle_machines(settings: Settings) -> list[dict[str, Any]]:
+    """The copy app's machines. Refuses while any is running: two copies must never meet."""
     try:
         machines = list_machines(settings.app)
     except AskError as exc:
         raise SystemExit(str(exc)) from exc
-    running = [str(_field(entry, "name")) for entry in machines if _field(entry, "state") not in IDLE_STATES]
+    running = [
+        f"{_field(entry, 'name')} is {_field(entry, 'state') or 'in a state fly did not report'}"
+        for entry in machines
+        if _field(entry, "state") not in IDLE_STATES
+    ]
     if running:
         raise SystemExit(
-            f"{', '.join(running)} in {settings.app} is running or in a state fly did not report. "
-            f"Run this again once `fly machine list --app {settings.app}` shows nothing running."
+            f"In {settings.app}, {', '.join(running)}. Run this again once "
+            f"`fly machine list --app {settings.app}` shows nothing running."
         )
+    return machines
 
 
-def stamp_of(said: str) -> datetime | None:
-    """The time of the dump in what psql printed, or None when there is no stamp to read."""
-    found = STAMP.search(said)
+def find_scheduled(settings: Settings) -> str | None:
+    """The id of the machine named `copy`, or None when there is none."""
+    try:
+        entry = named(idle_machines(settings), SCHEDULED_NAME, settings.app)
+    except AskError as exc:
+        raise SystemExit(str(exc)) from exc
+    return None if entry is None else str(_field(entry, "id"))
+
+
+def fly_env(token: str | None) -> dict[str, str] | None:
+    """The environment for `fly`: the caller's own, or with the previews' token as the only one."""
+    if token is None:
+        return None
+    env = {name: value for name, value in os.environ.items() if name != "FLY_ACCESS_TOKEN"}
+    return env | {"FLY_API_TOKEN": token}
+
+
+def ssh_command(settings: Settings, machine: str, remote: str) -> list[str]:
+    """Run `remote` in the template machine as `postgres`. fly splits it as a shell would."""
+    return [
+        "fly",
+        "ssh",
+        "console",
+        "--app",
+        settings.template_app,
+        "--machine",
+        machine,
+        "--user",
+        "postgres",
+        "--quiet",
+        "-C",
+        remote,
+    ]
+
+
+def query(settings: Settings) -> str:
+    """psql over the machine's own socket: the stamp on `site`, whether `incoming` is there, and the lock."""
+    sql = (
+        "SELECT datname || '=' || coalesce(shobj_description(oid, 'pg_database'), '') FROM pg_database "
+        f"WHERE datname IN ('{settings.template_database}', 'incoming') "
+        "UNION ALL SELECT 'copying=' || count(*) FROM pg_locks "
+        f"WHERE locktype = 'advisory' AND objid = {settings.lock_key}"
+    )
+    return f'psql -X -At -d postgres -c "{sql}"'
+
+
+def fly(command: list[str], env: dict[str, str] | None) -> subprocess.CompletedProcess[str]:
+    return subprocess.run(command, capture_output=True, text=True, env=env, check=False)
+
+
+@dataclass(frozen=True)
+class Report:
+    """What the template said: the comment on `site`, if it has one, and whether a copy is at work."""
+
+    comment: str | None
+    copying: bool
+
+    @classmethod
+    def parse(cls, said: str, database: str) -> Report:
+        found: dict[str, str] = {}
+        for line in said.splitlines():
+            key, sign, value = line.strip().partition("=")
+            if sign:
+                found[key] = value
+        if "copying" not in found:
+            raise AskError(f"The template's answer wasn't the one asked for: {said.strip()[:200]!r}")
+        busy = "incoming" in found or found["copying"] not in ("", "0")
+        return cls(comment=found.get(database), copying=busy)
+
+
+def stamp_of(comment: str | None, now: datetime) -> datetime | None:
+    """The time of the dump, or None when there is no stamp to read or it lies ahead of this clock."""
+    found = STAMP.match((comment or "").strip())
     if found is None:
         return None
     try:
-        return datetime.strptime(found.group(1), "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=UTC)
+        stamp = datetime.strptime(found.group(1), "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=UTC)
     except ValueError:
         return None
+    return None if stamp > now + CLOCK_SLACK else stamp
 
 
-def age(settings: Settings, max_hours: float | None, token: str | None) -> int:
-    """Say when the template was copied and how long ago, and give FRESH or STALE.
+def wait_ready(settings: Settings, machine: str, env: dict[str, str] | None, within_s: float) -> None:
+    deadline = time.monotonic() + within_s
+    while fly(ssh_command(settings, machine, "pg_isready -q"), env).returncode != 0:
+        left = deadline - time.monotonic()
+        if left <= 0:
+            raise AskError(
+                f"Postgres on {settings.template_machine} didn't answer within {within_s:g} seconds."
+            )
+        time.sleep(min(READY_PAUSE_S, left))
 
-    Raises AskError when Fly can't be asked."""
-    env = fly_env(token)
-    template = named(
-        list_machines(settings.template_app, env), settings.template_machine, settings.template_app
-    )
-    if template is None:
-        raise AskError(f"{settings.template_app} has no machine named {settings.template_machine}.")
-    asked = subprocess.run(
-        ssh_command(settings, str(_field(template, "id"))),
-        capture_output=True,
-        text=True,
-        env=env,
-        check=False,
-    )
-    if asked.returncode != 0:
-        raise AskError(f"fly ssh console into {settings.template_machine} failed: {asked.stderr.strip()}")
-    stamp = stamp_of(asked.stdout)
+
+def judge(settings: Settings, report: Report, max_hours: float | None) -> int:
+    """Say when the template was copied and how long ago, and give FRESH or STALE."""
+    now = datetime.now(UTC)
+    stamp = stamp_of(report.comment, now)
     if stamp is None:
-        said = asked.stdout.strip()[:200] or "nothing"
         print(
             f"The database {settings.template_database} on the template has no stamp that can be read, "
-            f"so its age isn't known. Asked for its comment, it gave {said!r}."
+            f"so its age isn't known. Its comment is {report.comment!r}."
         )
         return STALE
-    hours = (datetime.now(UTC) - stamp).total_seconds() / 3600
+    hours = max((now - stamp).total_seconds() / 3600, 0)
     print(
         f"The template was copied from the live database at {stamp:%Y-%m-%d %H:%M} UTC, "
         f"{hours:.1f} hours ago."
@@ -284,6 +315,41 @@ def age(settings: Settings, max_hours: float | None, token: str | None) -> int:
         print(f"That is older than {max_hours:g} hours.")
         return STALE
     return FRESH
+
+
+def age(settings: Settings, max_hours: float | None, token: str | None, ready_within_s: float) -> int:
+    """Wake the template if it sleeps, judge its stamp, and put it back to sleep unless a copy is at work.
+
+    Raises AskError when Fly can't be asked, or the template doesn't answer or stop."""
+    env = fly_env(token)
+    app = settings.template_app
+    template = named(list_machines(app, env), settings.template_machine, app)
+    if template is None:
+        raise AskError(f"{app} has no machine named {settings.template_machine}.")
+    machine = str(_field(template, "id"))
+    started_here = _field(template, "state") in IDLE_STATES
+    if started_here:
+        begun = fly(["fly", "machine", "start", machine, "--app", app], env)
+        if begun.returncode != 0:
+            raise AskError(f"fly could not start {settings.template_machine}: {begun.stderr.strip()}")
+    report: Report | None = None
+    try:
+        wait_ready(settings, machine, env, ready_within_s)
+        asked = fly(ssh_command(settings, machine, query(settings)), env)
+        if asked.returncode != 0:
+            raise AskError(f"psql in {settings.template_machine} failed: {asked.stderr.strip()}")
+        report = Report.parse(asked.stdout, settings.template_database)
+        return judge(settings, report, max_hours)
+    finally:
+        # A copy at work has woken the template and stops it itself. When the
+        # template couldn't be read, it is stopped only if it was asleep before.
+        if (report is not None and not report.copying) or (report is None and started_here):
+            ended = fly(["fly", "machine", "stop", machine, "--app", app], env)
+            if ended.returncode != 0:
+                raise AskError(
+                    f"fly could not stop {settings.template_machine}, which is left running: "
+                    f"{ended.stderr.strip()}"
+                )
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -299,31 +365,50 @@ def build_parser() -> argparse.ArgumentParser:
     jobs.add_parser("run", help="copy now, on a machine removed when it exits")
     asked = jobs.add_parser("age", help="when the template was copied")
     asked.add_argument("--max-hours", type=float, help="exit 1 when the copy is older than this")
+    asked.add_argument(
+        "--ready-within", type=float, default=120, help="seconds to wait for the template's Postgres"
+    )
     return parser
+
+
+def age_main(args: argparse.Namespace) -> int:
+    """`age`: exits 1 only for a stale or unstamped template, and 2 for anything that went wrong."""
+    try:
+        settings = Settings.read()
+        if args.dry_run:
+            machine = f"<id of {settings.template_machine}>"
+            app = ["--app", settings.template_app]
+            for command in (
+                ["fly", "machine", "list", *app, "--json"],
+                ["fly", "machine", "start", machine, *app],
+                ssh_command(settings, machine, "pg_isready -q"),
+                ssh_command(settings, machine, query(settings)),
+                ["fly", "machine", "stop", machine, *app],
+            ):
+                print(shlex.join(command))
+            return 0
+        token = os.environ.get(TOKEN_VARIABLE) or None
+        return age(settings, args.max_hours, token, args.ready_within)
+    except AskError as exc:
+        print(exc, file=sys.stderr)
+    except Exception as exc:
+        # Whatever it is, it isn't a stale template.
+        print(f"The age check failed: {type(exc).__name__}: {exc}", file=sys.stderr)
+    return UNKNOWN
 
 
 def main(argv: Sequence[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
-    settings = Settings.read()
     if args.job == "age":
-        token = os.environ.get(TOKEN_VARIABLE) or None
-        if args.dry_run:
-            listing = ["fly", "machine", "list", "--app", settings.template_app, "--json"]
-            for command in (listing, ssh_command(settings, f"<id of {settings.template_machine}>")):
-                print(shlex.join(command))
-            return 0
-        try:
-            return age(settings, args.max_hours, token)
-        except AskError as exc:
-            print(exc, file=sys.stderr)
-            return UNKNOWN
+        return age_main(args)
+    settings = Settings.read()
     print(f"App: {settings.app}. Image: {settings.image}")
     if args.job == "schedule":
         existing = None if args.dry_run else find_scheduled(settings)
         commands = schedule_commands(settings, existing)
     else:
         if not args.dry_run:
-            check_none_running(settings)
+            idle_machines(settings)
         commands = [run_command(settings)]
     if args.dry_run:
         for command in commands:

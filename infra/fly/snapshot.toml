@@ -18,15 +18,27 @@ image = "postgis/postgis:17-3.6@sha256:5d4c5c5d10b415bec52b0b9cea1ae93ace3a451ff
 size = "performance-1x"
 rootfs_gb = 12
 # The longest a copy may run, as `timeout` takes it. A copy stopped here drops
-# what it had restored and leaves the template as it was.
-time_limit = "3h"
+# what it had restored and leaves the template as it was. A whole copy took
+# nineteen minutes on 2026-12-05.
+time_limit = "90m"
 
-# The machine that holds the template, whose database `site` is the copy.
+# The machine that holds the template, whose database `site` is the copy. It
+# is `performance-1x` with 2 GB and a 20 GB volume, and it sleeps: its
+# restart policy is `on-failure`, so it stays stopped after a clean stop, and
+# its service on port 5432 has `autostart` on and `autostop` off, so a
+# connection to the app's private address starts it. Its stop timeout is two
+# minutes. infra/README.md, "The nightly copy", has the command that makes it.
 [template]
 app = "openantiquity-previews-db"
 machine = "template"
 database = "site"
+# The advisory lock a copy holds on the template while it works
+# (LOCK_KEY in snapshot.sh). `age` leaves the template running while it is held.
+lock_key = 4507001
 
-# Every non-secret setting, given to the copy machine as --env.
+# Every non-secret setting, given to the copy machine as --env. A connection
+# to TEMPLATE_WAKE goes through Fly's proxy and starts the template; the work
+# goes to TEMPLATE_HOST, the machine itself, which answers only while it runs.
 [env]
+TEMPLATE_WAKE = "openantiquity-previews-db.flycast"
 TEMPLATE_HOST = "template.process.openantiquity-previews-db.internal"

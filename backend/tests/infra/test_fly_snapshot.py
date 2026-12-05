@@ -39,7 +39,14 @@ if args[:2] == ["machine", "list"] and os.environ.get("FAKE_FLY_FAIL") != "list"
     print(os.environ.get("FAKE_FLY_MACHINES_" + app.replace("-", "_"), "[]"))
     sys.exit(0)
 if args[:2] == ["ssh", "console"]:
-    print(os.environ.get("FAKE_FLY_SSH", ""))
+    remote = args[args.index("-C") + 1]
+    if remote.startswith("pg_isready"):
+        if os.environ.get("FAKE_FLY_NEVER_READY"):
+            print("Error: ssh shell: Process exited with status 2", file=sys.stderr)
+            sys.exit(1)
+        sys.exit(0)
+    if os.environ.get("FAKE_FLY_FAIL") != "console":
+        print(os.environ.get("FAKE_FLY_SSH", ""))
 if args[1:2] == [os.environ.get("FAKE_FLY_FAIL")]:
     print("Error: it failed", file=sys.stderr)
     sys.exit(1)
@@ -95,10 +102,20 @@ def command_of(call: list[str]) -> list[str]:
     return call[separator + 1 :]
 
 
+COMMAND = ["timeout", "--kill-after=2m", "90m", "bash", "/snapshot/snapshot.sh"]
+
+
 def test_the_settings_pin_the_postgis_image_by_its_digest() -> None:
     assert SETTINGS["image"] == IMAGE
     assert SETTINGS["app"] == APP
     assert SETTINGS["template"]["app"] == TEMPLATE_APP
+
+
+def test_age_looks_for_the_lock_the_copy_takes() -> None:
+    script = COPY_SCRIPT.read_text()
+    key = re.search(r"^LOCK_KEY=(\d+)$", script, re.MULTILINE)
+    assert key is not None
+    assert SETTINGS["template"]["lock_key"] == int(key.group(1))
 
 
 def test_schedule_makes_the_daily_copy_machine_when_there_is_none(fly: dict[str, Path]) -> None:
@@ -116,16 +133,14 @@ def test_schedule_makes_the_daily_copy_machine_when_there_is_none(fly: dict[str,
     assert flag(call, "--vm-size") == ["performance-1x"]
     assert flag(call, "--rootfs-size") == ["12"]
     assert flag(call, "--file-local") == [f"/snapshot/snapshot.sh={COPY_SCRIPT}"]
-    assert f"TEMPLATE_HOST=template.process.{TEMPLATE_APP}.internal" in flag(call, "--env")
-    assert command_of(call) == ["timeout", "--kill-after=2m", "3h", "bash", "/snapshot/snapshot.sh"]
+    env = flag(call, "--env")
+    assert f"TEMPLATE_HOST=template.process.{TEMPLATE_APP}.internal" in env
+    assert f"TEMPLATE_WAKE={TEMPLATE_APP}.flycast" in env
+    assert command_of(call) == COMMAND
 
 
 def test_schedule_updates_the_machine_there_is_and_starts_it_once(fly: dict[str, Path]) -> None:
-    listing = machines(
-        APP,
-        {"id": "e784079b449483", "name": "copy", "state": "stopped"},
-        {"id": "148ed193b95e89", "name": "other", "state": "started"},
-    )
+    listing = machines(APP, {"id": "e784079b449483", "name": "copy", "state": "stopped"})
 
     result = run(fly, "schedule", **listing)
 
@@ -140,6 +155,8 @@ def test_schedule_updates_the_machine_there_is_and_starts_it_once(fly: dict[str,
     assert flag(update, "--image") == [IMAGE]
     assert flag(update, "--schedule") == ["daily"]
     assert flag(update, "--file-local") == [f"/snapshot/snapshot.sh={COPY_SCRIPT}"]
+    # A new time limit takes effect.
+    assert flag(update, "--command") == [" ".join(COMMAND)]
     assert {"--skip-start", "--yes"} <= set(update)
     assert flag(made[2], "--app") == [APP]
 
@@ -153,14 +170,24 @@ def test_schedule_doesnt_start_the_machine_when_its_update_failed(fly: dict[str,
     assert [call[:2] for call in calls(fly)] == [["machine", "list"], ["machine", "update"]]
 
 
-@pytest.mark.parametrize("state", ["started", "starting", None])
-def test_schedule_leaves_a_running_copy_alone(fly: dict[str, Path], state: str | None) -> None:
-    # Updating a started machine stops it, which would cut a copy short.
-    entry: dict[str, Any] = {"id": "e784079b449483", "name": "copy"}
+@pytest.mark.parametrize(
+    ("name", "state"),
+    [
+        ("copy", "started"),
+        ("copy", "starting"),
+        ("copy", None),
+        ("copy-by-hand", "started"),
+        ("x", "started"),
+    ],
+)
+def test_schedule_refuses_while_any_copy_runs(fly: dict[str, Path], name: str, state: str | None) -> None:
+    # Updating a started machine stops it, and a copy by hand would meet the scheduled one.
+    entry: dict[str, Any] = {"id": "148ed193b95e89", "name": name}
     if state is not None:
         entry["state"] = state
+    others = [] if name == "copy" else [{"id": "e784079b449483", "name": "copy", "state": "stopped"}]
 
-    result = run(fly, "schedule", **machines(APP, entry))
+    result = run(fly, "schedule", **machines(APP, entry, *others))
 
     assert result.returncode != 0
     assert "Run this again once" in result.stderr
@@ -169,7 +196,9 @@ def test_schedule_leaves_a_running_copy_alone(fly: dict[str, Path], state: str |
 
 def test_schedule_refuses_to_guess_between_two_copy_machines(fly: dict[str, Path]) -> None:
     listing = machines(
-        APP, {"ID": "e784079b449483", "Name": "copy"}, {"ID": "148ed193b95e89", "Name": "copy"}
+        APP,
+        {"ID": "e784079b449483", "Name": "copy", "State": "stopped"},
+        {"ID": "148ed193b95e89", "Name": "copy", "State": "stopped"},
     )
 
     result = run(fly, "schedule", **listing)
@@ -188,11 +217,10 @@ def test_run_starts_a_copy_now_that_is_removed_when_it_exits(fly: dict[str, Path
     assert flag(call, "--restart") == ["no"]
     assert flag(call, "--schedule") == []
     assert flag(call, "--file-local") == [f"/snapshot/snapshot.sh={COPY_SCRIPT}"]
-    assert command_of(call) == ["timeout", "--kill-after=2m", "3h", "bash", "/snapshot/snapshot.sh"]
+    assert command_of(call) == COMMAND
 
 
 def test_run_refuses_while_another_copy_runs(fly: dict[str, Path]) -> None:
-    # Two copies at once would each drop the other's `incoming`.
     result = run(fly, "run", **machines(APP, {"id": "e784079b449483", "name": "copy", "state": "started"}))
 
     assert result.returncode != 0
@@ -209,28 +237,67 @@ def test_dry_run_prints_the_commands_and_asks_fly_nothing(fly: dict[str, Path], 
     assert TOKEN not in result.stdout + result.stderr
 
 
-def stamped(hours_ago: float) -> str:
+def stamped(hours_ago: float, *, incoming: bool = False, copying: int = 0) -> str:
+    """What the template says when asked for its stamp, its `incoming` and the copy's lock."""
     when = datetime.now(UTC) - timedelta(hours=hours_ago)
-    return "dumped " + when.strftime("%Y-%m-%dT%H:%M:%SZ")
+    lines = ["site=dumped " + when.strftime("%Y-%m-%dT%H:%M:%SZ")]
+    if incoming:
+        lines.append("incoming=")
+    return "\n".join([*lines, f"copying={copying}"])
 
 
-TEMPLATE = machines(TEMPLATE_APP, {"id": "d8d9e17a2c1e48", "name": "template", "state": "started"})
+TEMPLATE_ID = "d8d9e17a2c1e48"
+# The template's machine sleeps between uses.
+TEMPLATE = machines(TEMPLATE_APP, {"id": TEMPLATE_ID, "name": "template", "state": "stopped"})
 
 
-def test_age_reads_the_stamp_on_site_through_the_template_machine(fly: dict[str, Path]) -> None:
+def steps(fly: dict[str, Path]) -> list[list[str]]:
+    """What `age` did, by kind: a list, a start, a readiness check, a query, a stop."""
+    named = []
+    for call in calls(fly):
+        if call[:2] == ["ssh", "console"]:
+            named.append(["ssh", flag(call, "-C")[0].split()[0]])
+        else:
+            named.append(call[:2])
+    return named
+
+
+def test_age_wakes_the_template_reads_the_stamp_and_puts_it_back_to_sleep(fly: dict[str, Path]) -> None:
     result = run(fly, "age", FAKE_FLY_SSH=stamped(5), **TEMPLATE)
 
-    assert result.returncode == 0, result.stderr
-    ssh = calls(fly)[-1]
-    assert ssh[:2] == ["ssh", "console"]
-    assert flag(ssh, "--app") == [TEMPLATE_APP]
-    assert flag(ssh, "--machine") == ["d8d9e17a2c1e48"]
-    query = flag(ssh, "-C")[0]
-    assert "psql" in query
-    assert "-d site" in query
-    # Quoting through `fly ssh console -C` is fragile, so the SQL has no single quotes.
-    assert "'" not in query
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert steps(fly) == [
+        ["machine", "list"],
+        ["machine", "start"],
+        ["ssh", "pg_isready"],
+        ["ssh", "psql"],
+        ["machine", "stop"],
+    ]
+    for call in calls(fly)[1:]:
+        assert flag(call, "--app") == [TEMPLATE_APP]
+    assert calls(fly)[1][2] == TEMPLATE_ID
+    assert calls(fly)[-1][2] == TEMPLATE_ID
+    ssh = calls(fly)[3]
+    assert flag(ssh, "--machine") == [TEMPLATE_ID]
+    assert "-d postgres" in flag(ssh, "-C")[0]
     assert re.search(r"\b5(\.0)? hours\b", result.stdout)
+
+
+def test_age_doesn_t_start_a_template_that_is_already_running(fly: dict[str, Path]) -> None:
+    running = machines(TEMPLATE_APP, {"id": TEMPLATE_ID, "name": "template", "state": "started"})
+
+    result = run(fly, "age", FAKE_FLY_SSH=stamped(5), **running)
+
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert ["machine", "start"] not in steps(fly)
+
+
+@pytest.mark.parametrize("said", [stamped(5, incoming=True), stamped(5, copying=1)], ids=["incoming", "lock"])
+def test_age_leaves_the_template_running_while_a_copy_is_at_work(fly: dict[str, Path], said: str) -> None:
+    result = run(fly, "age", FAKE_FLY_SSH=said, **TEMPLATE)
+
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert ["machine", "stop"] not in steps(fly)
 
 
 def test_age_passes_when_the_copy_is_younger_than_the_limit(fly: dict[str, Path]) -> None:
@@ -246,18 +313,45 @@ def test_age_fails_when_the_copy_is_older_than_the_limit(fly: dict[str, Path]) -
     assert "older than 48 hours" in result.stdout
 
 
-@pytest.mark.parametrize("said", ["", "dumped yesterday", "dumped 2026-13-45T99:00:00Z"])
+@pytest.mark.parametrize(
+    "said",
+    [
+        "copying=0",
+        "site=\ncopying=0",
+        "site=dumped yesterday\ncopying=0",
+        "site=dumped 2026-13-45T99:00:00Z\ncopying=0",
+        stamped(-2),
+    ],
+    ids=["no site", "no stamp", "not a time", "not a date", "in the future"],
+)
 def test_age_fails_when_the_stamp_is_missing_or_unreadable(fly: dict[str, Path], said: str) -> None:
     result = run(fly, "age", "--max-hours", "48", FAKE_FLY_SSH=said, **TEMPLATE)
 
     assert result.returncode == 1
     assert "stamp" in result.stdout
+    assert ["machine", "stop"] in steps(fly)
+
+
+def test_a_stamp_a_little_ahead_of_this_clock_is_fresh(fly: dict[str, Path]) -> None:
+    result = run(fly, "age", "--max-hours", "48", FAKE_FLY_SSH=stamped(-0.25), **TEMPLATE)
+
+    assert result.returncode == 0, result.stdout + result.stderr
 
 
 def test_age_fails_apart_when_fly_cant_be_asked(fly: dict[str, Path]) -> None:
     result = run(fly, "age", "--max-hours", "48", FAKE_FLY_FAIL="console", **TEMPLATE)
 
     assert result.returncode == 2
+    # It started the template, so it stops it again.
+    assert steps(fly)[-1] == ["machine", "stop"]
+
+
+def test_age_fails_apart_when_the_template_never_answers(fly: dict[str, Path]) -> None:
+    result = run(fly, "age", "--max-hours", "48", "--ready-within", "1", FAKE_FLY_NEVER_READY="1", **TEMPLATE)
+
+    assert result.returncode == 2
+    assert ["ssh", "psql"] not in steps(fly)
+    assert steps(fly)[-1] == ["machine", "stop"]
 
 
 def test_age_fails_apart_when_there_is_no_template_machine(fly: dict[str, Path]) -> None:
@@ -267,11 +361,29 @@ def test_age_fails_apart_when_there_is_no_template_machine(fly: dict[str, Path])
     assert [call[:2] for call in calls(fly)] == [["machine", "list"]]
 
 
+def test_age_fails_apart_when_the_template_won_t_stop(fly: dict[str, Path]) -> None:
+    result = run(fly, "age", "--max-hours", "48", FAKE_FLY_SSH=stamped(5), FAKE_FLY_FAIL="stop", **TEMPLATE)
+
+    assert result.returncode == 2
+    assert "stop" in result.stderr
+
+
+def test_a_crash_isn_t_read_as_a_stale_template(fly: dict[str, Path], tmp_path: Path) -> None:
+    # No `fly` on the path at all.
+    empty = tmp_path / "empty"
+    empty.mkdir()
+
+    result = run(fly, "age", "--max-hours", "48", PATH=str(empty))
+
+    assert result.returncode == 2
+
+
 def test_age_gives_fly_the_previews_token_and_never_shows_it(fly: dict[str, Path]) -> None:
     result = run(fly, "age", FAKE_FLY_SSH=stamped(1), FLY_TOKEN_PREVIEWS_DB=TOKEN, **TEMPLATE)
 
     assert result.returncode == 0, result.stderr
-    assert [entry["token"] for entry in logged(fly)] == [TOKEN, TOKEN]
+    assert len(logged(fly)) == 5
+    assert {entry["token"] for entry in logged(fly)} == {TOKEN}
     assert not [call for call in calls(fly) if any(TOKEN in arg for arg in call)]
     assert TOKEN not in result.stdout + result.stderr
 
@@ -280,7 +392,7 @@ def test_age_uses_the_caller_s_own_login_without_the_token(fly: dict[str, Path])
     result = run(fly, "age", FAKE_FLY_SSH=stamped(1), **TEMPLATE)
 
     assert result.returncode == 0, result.stderr
-    assert [entry["token"] for entry in logged(fly)] == [None, None]
+    assert {entry["token"] for entry in logged(fly)} == {None}
 
 
 @pytest.mark.parametrize("job", ["schedule", "run"])
