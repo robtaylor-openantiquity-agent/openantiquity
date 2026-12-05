@@ -1,0 +1,32 @@
+# The nightly copy of the live database into the previews' template, read by
+# infra/fly_snapshot.py. This is not a fly.toml: never pass it to `fly deploy`.
+# The copy is a machine that Fly starts once a day and that runs snapshot.sh
+# beside this file (infra/README.md, "The nightly copy"; Decision 0045).
+
+# The app that makes the copy. Its secrets are DATABASE_URL, the live
+# cluster's pooled address as a read-only login, and TEMPLATE_PGPASSWORD, the
+# template's `postgres` password. GitHub holds no token for it.
+app = "openantiquity-snapshot"
+region = "lhr"
+# PostgreSQL 17 and PostGIS 3.6, the live database's versions, pinned by the
+# digest Fly's mirror gave on 2026-12-05. The template runs the same image.
+image = "postgis/postgis:17-3.6@sha256:5d4c5c5d10b415bec52b0b9cea1ae93ace3a451ff10ab8f8974988e336274452"
+
+# The machine that runs the copy. The dump is written to its root file system:
+# 2.4 GB of a 7.8 GB database on 2026-12-05, dumped in 2 minutes 55 seconds.
+[machine]
+size = "performance-1x"
+rootfs_gb = 12
+# The longest a copy may run, as `timeout` takes it. A copy stopped here drops
+# what it had restored and leaves the template as it was.
+time_limit = "3h"
+
+# The machine that holds the template, whose database `site` is the copy.
+[template]
+app = "openantiquity-previews-db"
+machine = "template"
+database = "site"
+
+# Every non-secret setting, given to the copy machine as --env.
+[env]
+TEMPLATE_HOST = "template.process.openantiquity-previews-db.internal"
