@@ -26,7 +26,7 @@ A pull request from a branch of the repository gets a preview of the whole site 
 ## Where things stand (2026-12-05)
 
 - WS1 The rest of the trial: three questions open. They need the steps of WS5 that touch production.
-- WS2 The template and the nightly copy: not started.
+- WS2 The template and the nightly copy: built and tested against stand-ins, on no machine yet. The template exists on Fly.
 - WS3 The previews script and the workflow: built and tested against a stand-in for `fly`. Its exit criteria wait for the template (WS2) and the set-up (WS5).
 - WS4 A preview says that it is one: built on the branch `preview-says-so`, waiting for review. `FIELDCLUB_PREVIEW` is the setting.
 - WS5 Set-up: not started. Nothing for previews exists on Fly: the trial's two apps were removed the day they were made.
@@ -60,7 +60,7 @@ Each answer goes in the spike's Findings as it is found. Decision 0045 is still 
 
 ### WS2 — The template and the nightly copy
 
-**Status:** Not started.
+**Status:** Built, not yet run on Fly. `infra/fly/snapshot.sh` makes the copy, `infra/fly_snapshot.py` keeps its daily machine and reads the template's age, and `template-check.yml` raises an issue when the template is more than two days old. The runbook is `infra/README.md`, "The nightly copy". Next: `fly_snapshot.py schedule` in the main session, then the exit criteria.
 
 **Deliverables:**
 

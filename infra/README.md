@@ -517,6 +517,61 @@ fly volumes destroy <id> --app openantiquity-previews-db --yes
 
 Never destroy the machine or volume named `template`, and never destroy an app.
 
+### The nightly copy
+
+Every preview's database is a fork of the template's volume, and the template holds the live database as the database `site`, copied again each day. The template is the machine `template` in `openantiquity-previews-db`, reached by other machines at `template.process.openantiquity-previews-db.internal` as `postgres`. Its Postgres runs with `wal_level=minimal`.
+
+| Path | What it is |
+|---|---|
+| `fly/snapshot.sh` | The copy. Runs on a machine of `openantiquity-snapshot` in the pinned PostGIS image, which has no Python |
+| `fly/snapshot.toml` | The copy app, the image's digest, the machine's size and time limit, and the template's names. Read by `fly_snapshot.py`. It is not a `fly.toml` |
+| `fly_snapshot.py` | Keeps the daily machine, runs a copy by hand, and reads the template's age |
+| `../.github/workflows/template-check.yml` | Every morning at 07:47 UTC: keeps one issue open, labelled `template-stale`, while the template is more than two days old. Holds `FLY_TOKEN_PREVIEWS_DB` in the `preview` environment |
+
+**What runs.** The machine `copy` in `openantiquity-snapshot` is started by Fly once a day, at an hour Fly chooses. It runs `snapshot.sh` under `timeout` with a limit of three hours. The app's two secrets are `DATABASE_URL`, the live cluster's pooled address as a read-only login, and `TEMPLATE_PGPASSWORD`, the template's `postgres` password. GitHub holds no token for this app. The script:
+
+1. refuses a `DATABASE_URL` whose host doesn't start `pgbouncer.`, and dumps from the same address with `direct.` in its place;
+2. counts the rows of every table in `public` on the live database;
+3. dumps the live database to the machine's own 12 GB disk, `-Fd -j 2 -Z zstd:3`, leaving out Fly's extensions `pg_stat_monitor` and `pgaudit`. A dump piped straight into a restore was cut off by the live server after eight minutes;
+4. counts the live tables again;
+5. drops any `incoming` or `site_old` an earlier run left, makes `incoming` and restores into it with `pg_restore -j 2`;
+6. checks that every live table is in `incoming` and that each count lies between the two live counts;
+7. runs `VACUUM (ANALYZE)` on `incoming` and stamps it with `COMMENT ON DATABASE incoming IS 'dumped <time in UTC>'`;
+8. renames `site` to `site_old` and `incoming` to `site` in one transaction, then drops `site_old` and runs `CHECKPOINT`.
+
+A failed dump leaves the template untouched. Any failure after step 5, the time limit among them, drops `incoming` and leaves `site` as it was. A fork taken at any moment gets a whole copy, the last good one or the new one. Each step prints one line with the time in UTC, and the last line of a failed run starts `failed:` and says what failed. What the Postgres tools say passes through a filter that drops any line holding an address. On 2026-12-05 a dump on a `performance-1x` machine took 2 minutes 55 seconds and made 2.4 GB.
+
+**Making or updating the machine.** From a clean checkout of main, since `fly machine run --file-local` sends `snapshot.sh` as it is in the checkout:
+
+```sh
+uv run infra/fly_snapshot.py --dry-run schedule   # what it would run
+uv run infra/fly_snapshot.py schedule
+```
+
+`schedule` makes `copy` when there is none. Otherwise it updates it to the image, settings and script here and starts it once, as `fly_jobs.py schedule` does for `due`, so a copy runs at once. It refuses while `copy` is running. The machine's command, with its time limit, stays as it was made: to change the limit, destroy `copy` and run `schedule` again.
+
+**A copy by hand.** `uv run infra/fly_snapshot.py run` starts a machine `copy-by-hand` that runs the copy now and is removed when it exits. It refuses while any machine of the app is running, because two copies at once would each drop the other's `incoming`. Fly may still start `copy` on its schedule during a copy by hand, so run one at a quiet hour. Follow it with `fly logs --app openantiquity-snapshot`.
+
+**The template's age.** `uv run infra/fly_snapshot.py age` reads the stamp through `fly ssh console` into `template`, as the user `postgres`, and prints when the copy was dumped and how many hours ago. With `--max-hours 48` it exits 1 when the copy is older or has no stamp it can read, and 2 when it can't ask Fly. It runs with your own login, or with `FLY_TOKEN_PREVIEWS_DB` as the token when that is set.
+
+**When the issue is raised.**
+
+1. Run `uv run infra/fly_snapshot.py age` to see the age, and `fly machine list --app openantiquity-snapshot` to see `copy` and when it last ran.
+2. Read the last run's `failed:` line with `fly logs --app openantiquity-snapshot`. A failed dump means the live cluster refused or cut the read. A failed restore or a count out of range means the copy wasn't swapped in, and `site` is the copy before.
+3. Fix the cause, then `uv run infra/fly_snapshot.py run`.
+4. Once `age` shows a fresh copy, run the "Template check" workflow from its page under Actions, or wait for the next morning. It closes the issue.
+
+**Making the template again from nothing.** Make the app, its password, its volume and its machine with the spike's commands, naming the machine `template`, giving it a 20 GB volume and starting Postgres with `-c wal_level=minimal -c max_wal_senders=0`. The two apps share one password, made once and never shown:
+
+```sh
+password="$(openssl rand -hex 24)"
+printf %s "$password" | fly secrets set POSTGRES_PASSWORD=- --app openantiquity-previews-db --stage
+printf %s "$password" | fly secrets set TEMPLATE_PGPASSWORD=- --app openantiquity-snapshot --stage
+unset password
+```
+
+Then run a copy by hand. The first copy finds no `site` and only renames `incoming`. The volume holds `site` and `incoming` side by side during a copy, 7.8 GB each on 2026-12-05, so grow it before the live database passes about 9 GB.
+
 ## Google Cloud until the cut-over
 
 The Google deployment in `terraform/` stays as it is, held back from the public (`service_public = false`), until the site on Fly has passed its checks (Decision 0018, point 10). Its full runbook is `git show 28488dd:infra/README.md`. Its Terraform, `bootstrap.sh` and `add-defra-secrets.sh` are kept unchanged until the project is taken down, and CI still checks the Terraform.
