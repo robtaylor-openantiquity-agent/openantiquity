@@ -1026,7 +1026,9 @@ export interface paths {
          * @description The investigation as GeoJSON, as a spreadsheet with HER field names, or as a printable report.
          *
          *     Protected findings carry their 1 km square unless you are their
-         *     finder or trusted. Every record carries its source's licence.
+         *     finder or trusted. Every record carries its source's licence. On a
+         *     preview of a pull request the printable report opens with a notice that
+         *     it is a test copy.
          */
         get: operations["investigations_export_investigation"];
         put?: never;
