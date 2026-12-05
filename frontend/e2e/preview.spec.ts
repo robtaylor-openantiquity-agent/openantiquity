@@ -78,6 +78,33 @@ for (const preview of [true, false]) {
   });
 }
 
+test("on a preview, a full sheet stops the same gap below the strip after the window narrows into the phone layout", async ({
+  page,
+}) => {
+  test.skip((page.viewportSize()?.width ?? 0) >= 720, "run once, from the phone project");
+  await page.setViewportSize({ width: 900, height: 844 });
+  await withMetaApp(page, { preview_pull_request: 12 });
+  await openMap(page, "/about");
+  await expect(page.locator(".fc-shell")).toHaveAttribute("data-layout", "desktop");
+  await page.setViewportSize({ width: 390, height: 844 });
+  await expect(page.locator(".fc-shell")).toHaveAttribute("data-layout", "phone");
+  await sheetTo(page, "full");
+  await expect(page.locator(".fc-shell")).toHaveAttribute("data-sheet", "full");
+  let before = Number.NaN;
+  await expect
+    .poll(async () => {
+      const now = (await box(page.locator(".fc-sheet"))).top;
+      const still = now === before;
+      before = now;
+      return still;
+    })
+    .toBe(true);
+  const strip = await box(banner(page));
+  const sheet = await box(page.locator(".fc-sheet"));
+  // SHEET_TOP_GAP in Shell.tsx: the room a full sheet leaves above it, here below the strip.
+  expect(sheet.top - strip.bottom).toBe(68);
+});
+
 /** A phone with a notch 44 px deep, as Chromium can be told to have one. */
 async function withNotch(page: Page): Promise<void> {
   const session = await page.context().newCDPSession(page);

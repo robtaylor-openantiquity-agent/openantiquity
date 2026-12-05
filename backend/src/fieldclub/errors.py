@@ -277,7 +277,7 @@ def install_error_handlers(app: FastAPI) -> None:
         # Built outside the security headers' middleware, so they are added here (`security.ResponseHeaders`).
         response_headers = getattr(request.app.state, "response_headers", None)
         if response_headers is not None:
-            response_headers.apply(response.headers, request.url.path)
+            response_headers.apply(response.headers, request.scope["path"])
         return response
 
     app.add_exception_handler(AppError, app_error)

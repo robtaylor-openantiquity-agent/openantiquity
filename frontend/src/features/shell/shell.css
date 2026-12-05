@@ -578,15 +578,14 @@ a.fc-button {
 
 /* A preview of a pull request: a strip across the top of the window, above
    everything, with the rest of the shell below it (docs/UI.md, "Layout").
-   Two lines on a phone. */
+   Two lines on a phone. The phone's height goes by the media query that
+   `PHONE_QUERY` names, not by the shell's data-layout, so the strip already
+   has its new height when the window's resize event reads it (`appViewport`),
+   before React has drawn the new layout. */
 .fc-shell[data-preview] {
   --preview-height: calc(28px + env(safe-area-inset-top, 0px));
   --top-inset: 0px;
   top: var(--preview-height);
-}
-
-.fc-shell[data-preview][data-layout="phone"] {
-  --preview-height: calc(40px + env(safe-area-inset-top, 0px));
 }
 
 .fc-preview {
@@ -609,12 +608,18 @@ a.fc-button {
   text-align: center;
 }
 
-.fc-shell[data-layout="phone"] .fc-preview {
-  font-size: 12px;
-}
-
 .fc-preview p {
   margin: 0;
+}
+
+@media (max-width: 719.98px) {
+  .fc-shell[data-preview] {
+    --preview-height: calc(40px + env(safe-area-inset-top, 0px));
+  }
+
+  .fc-preview {
+    font-size: 12px;
+  }
 }
 
 .fc-preview a {

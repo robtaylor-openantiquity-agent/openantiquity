@@ -5,8 +5,8 @@
  * the map, the sheet or the stage asks here rather than reading
  * `window.innerHeight`, so the strip is taken off in one place.
  *
- * What is placed against the browser's window itself, such as the chooser
- * and the hover hint, keeps to `window.innerWidth` and `window.innerHeight`.
+ * The chooser is placed against the browser's window itself, so it keeps to
+ * `window.innerWidth` and `window.innerHeight`.
  */
 export function appViewport(): { width: number; height: number } {
   const banner = document.querySelector<HTMLElement>(".fc-preview");
