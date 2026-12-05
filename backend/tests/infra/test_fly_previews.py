@@ -804,4 +804,4 @@ def test_no_command_reaches_an_app_outside_the_eleven_or_acts_on_an_app_itself(c
     fly = script.Fly(script.Settings.read(), dry_run=True)
 
     with pytest.raises(SystemExit):
-        fly._app_of(command)  # pyright: ignore[reportPrivateUsage]
+        fly._app_of(command)
