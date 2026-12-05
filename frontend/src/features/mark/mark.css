@@ -224,7 +224,7 @@
 /* Where "Add a point at the cross" puts a point: the middle of the uncovered map, as .fc-stage frames it. */
 .fc-reticle-frame {
   position: absolute;
-  top: env(safe-area-inset-top, 0px);
+  top: var(--top-inset, 0px);
   left: var(--inset-left);
   right: var(--inset-right);
   bottom: var(--stage-bottom);

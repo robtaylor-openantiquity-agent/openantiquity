@@ -32,7 +32,7 @@
   max-height: calc(
     100dvh -
     var(--preview-height, 0px) -
-    env(safe-area-inset-top, 0px) -
+    var(--top-inset, 0px) -
     var(--stage-bottom, 0px) -
     var(--gap) *
     2 -

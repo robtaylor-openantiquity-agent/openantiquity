@@ -2,6 +2,8 @@
 .fc-shell {
   position: fixed;
   inset: 0;
+  /* What the shell's own top edge has to clear: the notch, unless a preview's strip above it takes it. */
+  --top-inset: env(safe-area-inset-top, 0px);
   /* Clip, not hidden. A hidden box is still a scroll container, and moving
      focus to anything outside it scrolls the whole shell out of place. */
   overflow: clip;
@@ -59,7 +61,7 @@
 /* The part of the map that nothing covers. Floating controls are placed inside it. */
 .fc-stage {
   position: absolute;
-  top: env(safe-area-inset-top, 0px);
+  top: var(--top-inset);
   left: var(--inset-left);
   right: var(--inset-right);
   bottom: var(--stage-bottom);
@@ -150,7 +152,7 @@
     calc(
       100dvh -
       var(--preview-height, 0px) -
-      env(safe-area-inset-top, 0px) -
+      var(--top-inset, 0px) -
       var(--stage-bottom, 0px) -
       var(--drafts-top) -
       48px -
@@ -579,6 +581,7 @@ a.fc-button {
    Two lines on a phone. */
 .fc-shell[data-preview] {
   --preview-height: calc(28px + env(safe-area-inset-top, 0px));
+  --top-inset: 0px;
   top: var(--preview-height);
 }
 

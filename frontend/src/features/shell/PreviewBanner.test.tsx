@@ -42,12 +42,19 @@ describe("the banner on a preview of a pull request", () => {
     expect(screen.getByRole("region", { name: "Test copy" })).toHaveTextContent(WORDS);
   });
 
-  it("is there on a phone too", async () => {
+  it("has the same words in the phone layout, before the tab bar", async () => {
     usePhoneLayout();
     servePreview(12);
     renderShell();
     await mapReady();
-    expect(screen.getByRole("region", { name: "Test copy" })).toHaveTextContent(WORDS);
+    const banner = screen.getByRole("region", { name: "Test copy" });
+    expect(banner).toHaveTextContent(WORDS);
+    expect(banner.closest(".fc-shell")).toHaveAttribute("data-layout", "phone");
+    const tabs = screen.getByRole("navigation", { name: "Modes" });
+    expect(tabs).toHaveClass("fc-tabbar");
+    // First in the page's order, so a screen reader meets it before anything else.
+    expect(banner.compareDocumentPosition(tabs) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    // How tall it is on a phone, and that its words fit, is the browser test's (e2e/preview.spec.ts).
   });
 
   it("isn't on the live site", async () => {

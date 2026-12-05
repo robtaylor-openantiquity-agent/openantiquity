@@ -78,6 +78,34 @@ for (const preview of [true, false]) {
   });
 }
 
+/** A phone with a notch 44 px deep, as Chromium can be told to have one. */
+async function withNotch(page: Page): Promise<void> {
+  const session = await page.context().newCDPSession(page);
+  await session.send("Emulation.setSafeAreaInsetsOverride", { insets: { top: NOTCH } });
+}
+
+const NOTCH = 44;
+
+for (const preview of [true, false]) {
+  test(`on a phone with a notch, the search field clears it once ${preview ? "on a preview" : "on the live site"}`, async ({
+    page,
+  }) => {
+    test.skip((page.viewportSize()?.width ?? 0) >= 720, "phone layout only");
+    await withNotch(page);
+    if (preview) await withMetaApp(page, { preview_pull_request: 12 });
+    await openMap(page);
+    const search = await box(page.getByRole("combobox", { name: /Search for a place/ }));
+    if (preview) {
+      // The strip takes the notch and sits below it. The shell below the strip has no notch to clear.
+      const strip = await box(banner(page));
+      expect(strip.bottom).toBe(NOTCH + 40);
+      expect(search.top).toBe(strip.bottom + 12);
+    } else {
+      expect(search.top).toBe(NOTCH + 12);
+    }
+  });
+}
+
 test("the live site has no banner", async ({ page }) => {
   await openMap(page);
   await expect(page.getByRole("combobox", { name: /Search for a place/ })).toBeVisible();
