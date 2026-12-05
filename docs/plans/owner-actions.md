@@ -954,6 +954,8 @@ The drafts in `frontend/src/features/about/notices.tsx` make statements the owne
 - The takedown notice says members can delete their own comments, evidence and mentions from a finding's page.
 - The deadlines (48 hours for an intimate image, 48 hours and five days for defamation) and the one-month reply to a data request.
 
+Once pull-request previews are built, the notice also has to cover them, or they have to change. A preview holds a copy of the whole live database, email addresses included, and runs code nobody has reviewed at a public address ([Decision 0045](../architecture/decisions/0045-a-maintainer-s-pull-request-gets-a-preview-at-one-of-ten-fixed-addresses-with-a-database-forked-from-a-nightly-copy-of-the-live-one.md)). The owner agreed on 2026-12-05 to settle this before anyone else has an account: either the privacy notice says that copies are made for testing, or the nightly copy leaves out what the site serves to nobody.
+
 ADS question d in WS5 asks whether CC BY 4.0 meets its "public domain" condition. Hold the contributor terms until ADS answers, or publish them and revisit if ADS disagrees.
 
 **Deliverables:**

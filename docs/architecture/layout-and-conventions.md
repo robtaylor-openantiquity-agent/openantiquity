@@ -467,6 +467,7 @@ The settings are tested in `backend/tests/test_config.py`, the errors in `test_e
 | Removing Terraform ([Decision 0018](decisions/0018-hosting-moves-to-fly-io-with-managed-postgres-and-tigris.md), point 6) | `infra/terraform/`, `bootstrap.sh` and `add-defra-secrets.sh` are still in the repository, CI still checks the Terraform, and `config.py` still checks for Cloud Run | [Plan: v1 England](../plans/v1-england.md), WS8. The checklist is in [`infra/README.md`](../../infra/README.md), "Taking the Google project down" |
 | Taking down the Google Cloud project (Decision 0018, point 10) | The project `fieldclub-uk` still runs the service and its jobs, held back from the public | [Plan: v1 England](../plans/v1-england.md), WS8; the steps are in [`infra/README.md`](../../infra/README.md), "Taking the Google project down" |
 | A contact mailbox on the site's own domain | `FIELDCLUB_CONTACT` is still `fieldclub@shape.build` | [Owner actions](../plans/owner-actions.md) |
+| A preview of the whole site for a pull request ([Decision 0045](decisions/0045-a-maintainer-s-pull-request-gets-a-preview-at-one-of-ten-fixed-addresses-with-a-database-forked-from-a-nightly-copy-of-the-live-one.md)) | Not built. A trial database app and one of the ten preview apps exist on Fly, which [`infra/README.md`](../../infra/README.md) lists under "Previews" | [Plan: pull-request previews](../plans/pull-request-previews.md) |
 | The copyright holder | The copyright line names the contributors until an operating entity is chosen | [Owner actions](../plans/owner-actions.md), WS14 |
 
 ## Decisions behind this
@@ -477,6 +478,7 @@ The settings are tested in `backend/tests/test_config.py`, the errors in `test_e
 - [Decision 0017 — The public name is OpenAntiquity and internal identifiers stay fieldclub](decisions/0017-the-public-name-is-open-antiquity-and-internal-identifiers-stay-fieldclub.md)
 - [Decision 0018 — Hosting moves to Fly.io with Managed Postgres and Tigris](decisions/0018-hosting-moves-to-fly-io-with-managed-postgres-and-tigris.md)
 - [Decision 0025 — Spend on Fly is watched by hand each week and bounded by limits](decisions/0025-spend-on-fly-is-watched-by-hand-each-week-and-bounded-by-limits.md)
+- [Decision 0045 — A maintainer's pull request gets a preview at one of ten fixed addresses, with a database forked from a nightly copy of the live one](decisions/0045-a-maintainer-s-pull-request-gets-a-preview-at-one-of-ten-fixed-addresses-with-a-database-forked-from-a-nightly-copy-of-the-live-one.md)
 - [Decision 0026 — The code is published under the AGPL version 3](decisions/0026-the-code-is-published-under-the-agpl-version-3.md)
 - [Decision 0033 — A version passes over stored values a later one added](decisions/0033-a-version-passes-over-stored-values-a-later-one-added.md)
 - [Decision 0035 — A version reads a stored class it has no name for as not sure](decisions/0035-a-version-reads-a-stored-class-it-has-no-name-for-as-not-sure.md)
