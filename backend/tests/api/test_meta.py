@@ -73,6 +73,17 @@ def test_app_gives_the_address_for_problem_reports_only_once_it_is_set(
     assert client.get("/api/v1/meta").json()["app"]["report_email"] == "reports@openantiquity.example"
 
 
+def test_app_says_which_pull_request_a_preview_is_of(client: TestClient, env: Callable[..., None]) -> None:
+    env(PREVIEW_PULL_REQUEST="12")
+    assert client.get("/api/v1/meta").json()["app"]["preview_pull_request"] == 12
+
+
+def test_the_preview_field_is_optional_in_the_schema(client: TestClient) -> None:
+    app = client.get("/api/openapi.json").json()["components"]["schemas"]["AppInfo"]
+    assert app["properties"]["preview_pull_request"]["type"] == "integer"
+    assert "preview_pull_request" not in app["required"]
+
+
 def test_the_contribution_licence_address_is_the_one_the_layers_use_for_it() -> None:
     assert vocab.CONTRIBUTION_LICENCE == "CC BY 4.0"
     assert vocab.CONTRIBUTION_LICENCE_URL == layers.CC_BY_4_URL

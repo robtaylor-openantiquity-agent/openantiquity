@@ -82,7 +82,7 @@ KNOWN_COOKIE = "openantiquity_email_known"
 KNOWN_LIFETIME = timedelta(days=365)
 KNOWN_MAILBOXES_MAX = 4
 
-register_provider(SignInProvider.EMAIL, lambda settings: settings.mail_backend is not None)
+register_provider(SignInProvider.EMAIL, lambda settings: settings.mail_in_use is not None)
 
 
 def rate_key(email: str) -> str:

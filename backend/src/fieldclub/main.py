@@ -310,6 +310,7 @@ def create_app(settings: Settings | None = None, *, include_dev_routes: bool | N
         security.SecurityHeadersMiddleware,
         policy=security.content_security_policy(index if index.is_file() else None, https),
         https=https,
+        noindex=settings.is_preview,
         # The development docs page loads Swagger UI from its CDN, which the policy refuses.
         exempt=frozenset(path for path in (app.docs_url, app.swagger_ui_oauth2_redirect_url) if path),
     )

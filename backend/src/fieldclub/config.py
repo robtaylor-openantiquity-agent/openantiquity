@@ -310,6 +310,11 @@ class Settings(BaseSettings):
     # Where a problem report may be emailed. Unset, the report form offers
     # GitHub and copying the text, and no email link.
     report_email: str | None = None
+    # The number of the pull request this deployment is a preview of
+    # (Decision 0045). Set, every page says the site is a test copy, every
+    # answer carries `X-Robots-Tag: noindex`, and no mail is sent. Unset on
+    # the live site.
+    preview_pull_request: int | None = Field(default=None, ge=1)
 
     # Outbound HTTP
     contact: str = ""
@@ -530,6 +535,16 @@ class Settings(BaseSettings):
     @property
     def is_dev(self) -> bool:
         return self.env is Environment.DEV
+
+    @property
+    def is_preview(self) -> bool:
+        """Whether this deployment is a preview of a pull request."""
+        return self.preview_pull_request is not None
+
+    @property
+    def mail_in_use(self) -> Literal["log", "smtp"] | None:
+        """The mail backend that is used: none on a preview, whatever `mail_backend` says."""
+        return None if self.is_preview else self.mail_backend
 
     @property
     def dev_login_enabled(self) -> bool:

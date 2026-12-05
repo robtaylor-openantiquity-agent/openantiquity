@@ -8,7 +8,8 @@
   production, because a link in a log is a session for whoever reads it.
 - `smtp` sends through `FIELDCLUB_SMTP_HOST`.
 
-Unset, there is no mailer and the emailed link isn't offered.
+Unset, there is no mailer and the emailed link isn't offered. A preview of a
+pull request has no mailer whatever the setting says (`Settings.mail_in_use`).
 """
 
 from __future__ import annotations
@@ -107,8 +108,8 @@ class SmtpMailer:
 
 def get_mailer(settings: Settings) -> Mailer | None:
     """The configured mailer, or None when the emailed link is switched off."""
-    if settings.mail_backend == "log":
+    if settings.mail_in_use == "log":
         return LogMailer()
-    if settings.mail_backend == "smtp":
+    if settings.mail_in_use == "smtp":
         return SmtpMailer(settings)
     return None

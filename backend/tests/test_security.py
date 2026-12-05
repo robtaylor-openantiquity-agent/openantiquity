@@ -123,6 +123,38 @@ def test_hsts_is_sent_only_where_the_site_is_https(db: Session) -> None:
 
 
 # --------------------------------------------------------------------------
+# A preview of a pull request
+# --------------------------------------------------------------------------
+
+
+@pytest.fixture
+def preview(built: TestClient, tmp_path: Path) -> Iterator[TestClient]:
+    app = create_app(
+        get_settings().model_copy(update={"frontend_dist": tmp_path, "preview_pull_request": 12})
+    )
+    with TestClient(app, base_url=BASE_URL, headers=WEB) as client:
+        yield client
+
+
+@pytest.mark.parametrize(
+    "path", ["/", "/f/ABC123", "/assets/index-abc.js", "/healthz", "/api/v1/meta", "/api/v1/nothing-here"]
+)
+def test_a_preview_tells_search_engines_not_to_index_any_answer(preview: TestClient, path: str) -> None:
+    assert preview.get(path).headers["x-robots-tag"] == security.NOINDEX
+
+
+def test_a_preview_s_error_answer_is_not_indexed_either(preview: TestClient) -> None:
+    response = preview.post("/api/v1/findings", json={})
+    assert response.status_code == 401
+    assert response.headers["x-robots-tag"] == security.NOINDEX
+
+
+@pytest.mark.parametrize("path", ["/", "/healthz", "/api/v1/meta", "/api/v1/nothing-here"])
+def test_the_live_site_sends_no_robots_header(built: TestClient, path: str) -> None:
+    assert "x-robots-tag" not in built.get(path).headers
+
+
+# --------------------------------------------------------------------------
 # The docs pages
 # --------------------------------------------------------------------------
 

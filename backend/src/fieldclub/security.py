@@ -22,6 +22,10 @@ The policy (`content_security_policy`) allows only what the app needs:
   may frame ours (`frame-ancestors 'none'`, with `X-Frame-Options: DENY`
   for older browsers).
 
+A preview of a pull request (`FIELDCLUB_PREVIEW_PULL_REQUEST`) also sends
+`X-Robots-Tag: noindex` on every answer, so search engines leave its copy of
+the site out. The live site sends no such header.
+
 Over https the answer also carries `Strict-Transport-Security`. The app can't
 tell from a request whether the visitor used https, because the proxy in
 front of it speaks plain http, so it goes by `FIELDCLUB_PUBLIC_URL`.
@@ -73,6 +77,8 @@ SECURITY_HEADERS = {
     "Permissions-Policy": "camera=(), microphone=(), payment=(), usb=(), geolocation=(self)",
 }
 HSTS = "max-age=31536000; includeSubDomains"
+# Sent on every answer from a preview of a pull request.
+NOINDEX = "noindex"
 
 
 class RequestTooLargeError(AppError):
@@ -164,11 +170,18 @@ class SecurityHeadersMiddleware:
     """Add the security headers and the policy to every response that hasn't set its own."""
 
     def __init__(
-        self, app: ASGIApp, *, policy: str, https: bool, exempt: frozenset[str] = frozenset()
+        self,
+        app: ASGIApp,
+        *,
+        policy: str,
+        https: bool,
+        noindex: bool = False,
+        exempt: frozenset[str] = frozenset(),
     ) -> None:
         self.app = app
         self.policy = policy
         self.https = https
+        self.noindex = noindex
         # Paths sent without the policy: only the development docs pages.
         self.exempt = exempt
 
@@ -187,6 +200,8 @@ class SecurityHeadersMiddleware:
                     headers.setdefault(name, value)
                 if self.https:
                     headers.setdefault("Strict-Transport-Security", HSTS)
+                if self.noindex:
+                    headers["X-Robots-Tag"] = NOINDEX
             await send(message)
 
         await self.app(scope, receive, send_with_headers)
