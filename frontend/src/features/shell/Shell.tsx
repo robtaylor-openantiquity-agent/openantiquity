@@ -77,6 +77,7 @@ import { beginVisits, leftFor } from "./arrival.js";
 import { BrandMark, ModeRail } from "./ModeRail.js";
 import { BARE_MAP_PARAM, searchWithPanel } from "./navigation.js";
 import { PanelFrame } from "./PanelFrame.js";
+import { PreviewBanner } from "./PreviewBanner.js";
 import { type PanelEnvironment, PanelEnvironmentProvider } from "./panelContext.js";
 import { TabBar } from "./TabBar.js";
 import { useIsPhone, useIsShort, useWindowHeight } from "./useIsPhone.js";
@@ -295,15 +296,19 @@ function ReadyShell({ meta }: { meta: Meta }) {
     });
   }, [bareMap, location.pathname, location.search, navigate]);
 
+  const pullRequest = meta.app.preview_pull_request;
+
   return (
     <div
       className="fc-shell"
       data-layout={isPhone ? "phone" : "desktop"}
+      data-preview={pullRequest === undefined ? undefined : ""}
       data-panel={panelOpen ? "open" : "closed"}
       data-sheet={sheetVisible > 0 ? sheetStop : undefined}
       data-stage={stageCovered ? "covered" : undefined}
       style={{ "--map-covered-bottom": `${coveredBottom}px`, "--sheet-clear": `${sheetClear}px` } as CSSProperties}
     >
+      {pullRequest === undefined ? null : <PreviewBanner pullRequest={pullRequest} />}
       <h1 className="fc-visually-hidden">{meta.app.name}</h1>
       <NotificationAnnouncer />
 

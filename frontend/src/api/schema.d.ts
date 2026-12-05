@@ -2458,6 +2458,8 @@ export interface components {
             contribution_licence_url: string;
             /** Name */
             name: string;
+            /** Preview Pull Request */
+            preview_pull_request?: number;
             /** Report Email */
             report_email: string | null;
             /** Version */

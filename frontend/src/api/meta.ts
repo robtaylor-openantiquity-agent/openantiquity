@@ -359,6 +359,11 @@ export interface Meta {
     commit: string | null;
     /** Where a problem report may be emailed, or null, and then the report form offers no email link. */
     report_email: string | null;
+    /**
+     * The pull request this site is a preview of, when it is one. The live
+     * site leaves it out. Checked by `parseMeta`.
+     */
+    preview_pull_request?: number;
   };
   /** Every provider, in the order the sign-in sheet shows them. Offer only the enabled ones. Saving anything needs an account. */
   auth: {
@@ -496,6 +501,11 @@ export function parseMeta(value: unknown): Meta {
   for (const key of ["contact", "commit", "report_email"]) {
     check(app[key] === null || typeof app[key] === "string", `"app.${key}" is neither text nor null`);
   }
+  check(
+    app.preview_pull_request === undefined ||
+      (Number.isInteger(app.preview_pull_request) && (app.preview_pull_request as number) > 0),
+    '"app.preview_pull_request" is not a pull request number',
+  );
   check(isRecord(auth) && Array.isArray(auth.providers), '"auth.providers" is missing');
   for (const provider of auth.providers as unknown[]) {
     check(

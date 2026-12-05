@@ -16,6 +16,14 @@ describe("parseMeta", () => {
     expect(parseMeta(structuredClone(metaFixture))).toEqual(metaFixture);
   });
 
+  it("reads the pull request a preview is of, and takes the live site's document without one", () => {
+    expect(metaFixture.app.preview_pull_request).toBeUndefined();
+    const preview = broken((m) => {
+      m.app.preview_pull_request = 12;
+    });
+    expect(parseMeta(preview).app.preview_pull_request).toBe(12);
+  });
+
   it("accepts an overview whose build can't be read, which the server sends as null", () => {
     const meta = broken((m) => {
       m.terrain.overview.built = null;
@@ -181,6 +189,21 @@ describe("parseMeta", () => {
     ],
     ["a contact that is neither text nor null", (m: Breakable) => delete m.app.contact, '"app.contact" is neither'],
     ["a report address given as a number", (m: Breakable) => (m.app.report_email = 1), '"app.report_email" is neither'],
+    [
+      "a preview's pull request given as text",
+      (m: Breakable) => (m.app.preview_pull_request = "12"),
+      '"app.preview_pull_request" is not a pull request number',
+    ],
+    [
+      "a preview's pull request given as null",
+      (m: Breakable) => (m.app.preview_pull_request = null),
+      '"app.preview_pull_request" is not a pull request number',
+    ],
+    [
+      "a preview's pull request of zero",
+      (m: Breakable) => (m.app.preview_pull_request = 0),
+      '"app.preview_pull_request" is not a pull request number',
+    ],
     ["no ladder", (m: Breakable) => delete m.ladder, '"ladder" is missing'],
     [
       "a ladder with no weight for an archaeologist",
