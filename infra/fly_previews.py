@@ -49,6 +49,7 @@ import time
 import tomllib
 from collections.abc import Sequence
 from dataclasses import dataclass
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
@@ -69,6 +70,14 @@ TOKEN_NAMES = ("FLY_API_TOKEN", "FLY_ACCESS_TOKEN")
 DB_TOKEN = "FLY_TOKEN_PREVIEWS_DB"
 APP_TOKEN = "FLY_TOKEN_PREVIEW_{slot}"
 READY_INTERVAL_S = 5
+# A volume Fly still has attached just after its machine is destroyed is tried again.
+VOLUME_TRIES = 4
+VOLUME_RETRY_S = 2
+# A slot's volume that nothing mounts and that is older than this belongs to
+# nobody. Younger, it may be a fork whose claim hasn't started its machine yet.
+OWNERLESS_AGE = timedelta(minutes=15)
+LISTING_TRIES = 5
+LISTING_RETRY_S = 2
 
 
 class FlyError(SystemExit):
@@ -162,7 +171,8 @@ class Fly:
         if len(apps) != 1 or apps[0] not in self.settings.known_apps():
             # Every command names its app, and only one of the apps the settings list.
             raise SystemExit(f"Refusing a fly command for {apps or 'no app'}: {shlex.join(command)}")
-        assert command[:1] != ["apps"], "the script never makes or destroys an app"
+        if command[1:2] == ["apps"]:
+            raise SystemExit(f"Refusing to act on an app itself: {shlex.join(command)}")
         return apps[0]
 
     def _env(self, app: str) -> dict[str, str]:
@@ -236,19 +246,62 @@ def slot_machines(settings: Settings, machines: list[dict[str, Any]]) -> dict[st
     return taken
 
 
-def held_by(settings: Settings, machines: list[dict[str, Any]], pr: str) -> tuple[str, dict[str, Any]] | None:
-    """The slot whose database machine carries `pr=<pr>`, and the machine."""
+def held_by(settings: Settings, machines: list[dict[str, Any]], pr: str) -> list[tuple[str, dict[str, Any]]]:
+    """Each slot whose database machine carries `pr=<pr>`, lowest first, with its machine."""
     for machine in machines:
         if metadata(machine).get(PR_KEY) == pr and _field(machine, "name") == settings.template:
             raise SystemExit(f"The template machine carries {PR_KEY}={pr}. Fix its metadata by hand.")
-    found = [
+    return sorted(
         (slot, machine)
         for slot, machine in slot_machines(settings, machines).items()
         if metadata(machine).get(PR_KEY) == pr
-    ]
-    if len(found) > 1:
-        raise SystemExit(f"Pull request {pr} holds {len(found)} slots. Release it and claim again.")
-    return found[0] if found else None
+    )
+
+
+def created(volume: dict[str, Any]) -> datetime | None:
+    """When fly says the volume was made, from `created_at`, or None when it doesn't say."""
+    value = _field(volume, "created_at")
+    try:
+        made = datetime.fromisoformat(str(value))
+    except ValueError:
+        return None
+    return made if made.tzinfo else made.replace(tzinfo=UTC)
+
+
+def ownerless(settings: Settings, volumes: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """The slots' volumes that belong to nobody: no machine has them attached
+    (`attached_machine_id`), and they are older than OWNERLESS_AGE (`created_at`).
+
+    A claim that dies between its fork and its machine, or a release that dies
+    between its database machine and its volumes, leaves one. The age keeps a
+    fork whose claim hasn't yet started its machine. A volume whose age fly
+    doesn't give is kept.
+    """
+    names = {settings.volume_name(slot) for slot in settings.names()}
+    now = datetime.now(UTC)
+    found = []
+    for volume in volumes:
+        made = created(volume)
+        if (
+            _field(volume, "name") in names
+            and not _field(volume, "attached_machine_id")
+            and "destroy" not in str(_field(volume, "state"))
+            and made is not None
+            and now - made > OWNERLESS_AGE
+        ):
+            found.append(volume)
+    assert all(_field(v, "name") != settings.template for v in found)
+    return found
+
+
+def sweep(fly: Fly) -> None:
+    """Destroy the volumes that belong to nobody. `claim` and `release` do this first."""
+    for volume in ownerless(fly.settings, fly.listed("volumes", fly.settings.db_app)):
+        print(
+            f"Removing {_field(volume, 'name')} {_field(volume, 'id')}, which belongs to nobody.",
+            file=sys.stderr,
+        )
+        destroy_volume(fly, str(_field(volume, "id")))
 
 
 def run_command(settings: Settings, slot: str, volume_id: str, pr: str) -> list[str]:
@@ -322,7 +375,20 @@ def template_volume(fly: Fly) -> str:
 
 
 def destroy_volume(fly: Fly, volume_id: str) -> None:
-    fly.run("volumes", "destroy", volume_id, "--app", fly.settings.db_app, "--yes")
+    """Destroy a volume, trying again while Fly still has it attached to a machine just destroyed."""
+    stderr = ""
+    for attempt in range(1, VOLUME_TRIES + 1):
+        result = fly.run("volumes", "destroy", volume_id, "--app", fly.settings.db_app, "--yes", check=False)
+        if result.returncode == 0:
+            return
+        stderr = result.stderr.strip()
+        if attempt < VOLUME_TRIES:
+            time.sleep(VOLUME_RETRY_S)
+    raise FlyError(
+        f"The volume {volume_id} is left in {fly.settings.db_app}: fly would not destroy it "
+        f"({stderr}). Once nothing mounts it and it is 15 minutes old, the next claim "
+        "or release removes it, or destroy it by hand."
+    )
 
 
 def take(fly: Fly, slot: str, template_id: str, pr: str) -> str | None:
@@ -346,33 +412,70 @@ def take(fly: Fly, slot: str, template_id: str, pr: str) -> str | None:
     started = fly.run(*run_command(settings, slot, fork_id, pr), check=False)
     if started.returncode == 0:
         return "<machine id>" if fly.dry_run else machine_id_of(fly, slot, pr)
-    # Nothing runs on the fork, so it goes whatever went wrong.
-    destroy_volume(fly, fork_id)
-    if NAME_TAKEN in started.stderr:
+    taken = NAME_TAKEN in started.stderr
+    try:
+        # Fly may have made the machine before it failed. It goes first, or the
+        # fork stays attached. A machine of the name another pull request
+        # holds carries that one's number, and is left alone.
+        if not taken:
+            for held_slot, machine in held_by(settings, fly.listed("machine", settings.db_app), pr):
+                if held_slot == slot:
+                    destroy_machine(fly, settings.db_app, str(_field(machine, "id")))
+        destroy_volume(fly, fork_id)
+    except SystemExit as cleanup:
+        # The first error is the one that matters; this one is said beside it.
+        print(f"Cleaning up slot {slot} failed too: {cleanup.code}", file=sys.stderr)
+    if taken:
         print(f"Slot {slot} was taken meanwhile; trying the next.", file=sys.stderr)
         return None
     raise FlyError(f"Starting the database for slot {slot} failed: {started.stderr.strip()}")
 
 
 def machine_id_of(fly: Fly, slot: str, pr: str) -> str:
-    found = held_by(fly.settings, fly.listed("machine", fly.settings.db_app), pr)
-    if found is None or found[0] != slot:
-        raise SystemExit(f"Started slot {slot}'s database, but fly doesn't list it for pull request {pr}.")
-    return str(_field(found[1], "id"))
+    """The new database machine's id. Fly's listing can lag behind a machine just made."""
+    for attempt in range(1, LISTING_TRIES + 1):
+        for held_slot, machine in held_by(fly.settings, fly.listed("machine", fly.settings.db_app), pr):
+            if held_slot == slot:
+                return str(_field(machine, "id"))
+        if attempt < LISTING_TRIES:
+            time.sleep(LISTING_RETRY_S)
+    raise SystemExit(
+        f"Started slot {slot}'s database, but fly doesn't list it for pull request {pr}. "
+        "The next claim prepares it."
+    )
+
+
+def destroy_machine(fly: Fly, app: str, machine_id: str) -> None:
+    fly.run("machine", "destroy", machine_id, "--app", app, "--force")
+
+
+def keep_one(fly: Fly, pr: str, machines: list[dict[str, Any]]) -> tuple[str, dict[str, Any]] | None:
+    """The pull request's slot. If it holds more than one, the lowest is kept and the rest freed."""
+    held = held_by(fly.settings, machines, pr)
+    for slot, database in held[1:]:
+        print(
+            f"Pull request {pr} holds slot {slot} as well as {held[0][0]}; freeing {slot}.", file=sys.stderr
+        )
+        free(fly, slot, database)
+    return held[0] if held else None
 
 
 def claim(fly: Fly, pr: str, wait_s: int) -> str:
     settings = fly.settings
+    sweep(fly)
     machines = fly.listed("machine", settings.db_app)
-    held = held_by(settings, machines, pr)
+    held = keep_one(fly, pr, machines)
     if held is not None:
-        return held[0]
+        # An earlier run may have died before its database was ready. Doing it again is harmless.
+        slot, database = held
+        prepare(fly, str(_field(database, "id")), wait_s)
+        return slot
     taken = slot_machines(settings, machines)
-    free = [slot for slot in settings.names() if slot not in taken]
-    if not free:
+    free_slots = [slot for slot in settings.names() if slot not in taken]
+    if not free_slots:
         raise SystemExit(ALL_TAKEN)
     template_id = template_volume(fly)
-    for slot in free:
+    for slot in free_slots:
         machine_id = take(fly, slot, template_id, pr)
         if machine_id is not None:
             prepare(fly, machine_id, wait_s)
@@ -389,7 +492,7 @@ def slot_of(fly: Fly, pr: str) -> str | None:
             file=sys.stderr,
         )
         return "01"
-    held = held_by(fly.settings, fly.listed("machine", fly.settings.db_app), pr)
+    held = keep_one(fly, pr, fly.listed("machine", fly.settings.db_app))
     return held[0] if held else None
 
 
@@ -398,7 +501,10 @@ def deploy_command(settings: Settings, slot: str, pr: str, commit: str) -> list[
     app = settings.app(slot)
     env = {
         "FIELDCLUB_PUBLIC_URL": f"https://{app}.fly.dev",
-        "FIELDCLUB_S3_PREFIX": settings.machine_name(slot),
+        # The pull request's, not the slot's: a closed pull request's objects
+        # stay until the bucket's expiry rule removes them, and the next pull
+        # request in the slot mustn't be shown them.
+        "FIELDCLUB_S3_PREFIX": f"pr-{pr}",
         "FIELDCLUB_PREVIEW": pr,
     }
     return [
@@ -432,46 +538,46 @@ def deploy(fly: Fly, pr: str, commit: str) -> int:
     return fly.stream(*deploy_command(fly.settings, slot, pr, commit))
 
 
+def free(fly: Fly, slot: str, database: dict[str, Any]) -> None:
+    """Destroy a slot's app's machines, its database machine, then its volumes."""
+    settings = fly.settings
+    name = str(_field(database, "name"))
+    assert name == settings.machine_name(slot), name
+    assert name != settings.template, name
+    # The volumes are listed before the database machine goes. Until it goes no
+    # claim can take the slot, so a fork another run makes for it afterwards
+    # isn't in this list and is left alone.
+    volumes = [
+        volume
+        for volume in fly.listed("volumes", settings.db_app)
+        if _field(volume, "name") == settings.volume_name(slot)
+    ]
+    if fly.dry_run:
+        app_machines: list[dict[str, Any]] = [{"id": "<app machine id>"}]
+        volumes = [{"id": "<volume id>", "name": settings.volume_name(slot)}]
+    else:
+        app_machines = fly.listed("machine", settings.app(slot))
+    for machine in app_machines:
+        destroy_machine(fly, settings.app(slot), str(_field(machine, "id")))
+    destroy_machine(fly, settings.db_app, str(_field(database, "id")))
+    for volume in volumes:
+        assert _field(volume, "name") != settings.template
+        destroy_volume(fly, str(_field(volume, "id")))
+
+
 def release(fly: Fly, pr: str) -> None:
     settings = fly.settings
+    sweep(fly)
     if fly.dry_run:
-        slot, database = (
-            "01",
-            {"id": "<database machine id>", "name": settings.machine_name("01")},
-        )
-        app_machines = [{"id": "<app machine id>"}]
-        volumes = [{"id": "<volume id>", "name": settings.volume_name("01")}]
+        held = [("01", {"id": "<database machine id>", "name": settings.machine_name("01")})]
     else:
         held = held_by(settings, fly.listed("machine", settings.db_app), pr)
-        if held is None:
-            print(f"Pull request {pr} has no preview: nothing to release.")
-            return
-        slot, database = held
-        app_machines = fly.listed("machine", settings.app(slot))
-        volumes = fly.listed("volumes", settings.db_app)
-    for machine in app_machines:
-        fly.run(
-            "machine",
-            "destroy",
-            str(_field(machine, "id")),
-            "--app",
-            settings.app(slot),
-            "--force",
-        )
-    name = str(_field(database, "name"))
-    assert name == settings.machine_name(slot) != settings.template, name
-    fly.run(
-        "machine",
-        "destroy",
-        str(_field(database, "id")),
-        "--app",
-        settings.db_app,
-        "--force",
-    )
-    for volume in volumes:
-        if _field(volume, "name") == settings.volume_name(slot) != settings.template:
-            destroy_volume(fly, str(_field(volume, "id")))
-    print(f"Released slot {slot} from pull request {pr}.")
+    if not held:
+        print(f"Pull request {pr} has no preview: nothing to release.")
+        return
+    for slot, database in held:
+        free(fly, slot, database)
+        print(f"Released slot {slot} from pull request {pr}.")
 
 
 def status(fly: Fly) -> None:
@@ -485,6 +591,11 @@ def status(fly: Fly) -> None:
         pr = metadata(machine).get(PR_KEY)
         holder = f"pull request {pr}" if pr else "taken, with no pull request recorded"
         print(f"{slot} {holder}, since {_field(machine, 'created_at') or 'a time fly did not report'}")
+    for volume in ownerless(settings, fly.listed("volumes", settings.db_app)):
+        print(
+            f"{_field(volume, 'name')} {_field(volume, 'id')} belongs to nobody, made "
+            f"{_field(volume, 'created_at')}. The next claim or release removes it."
+        )
 
 
 def build_parser() -> argparse.ArgumentParser:

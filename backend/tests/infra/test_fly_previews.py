@@ -7,12 +7,14 @@ records every call, with the token it was given.
 
 from __future__ import annotations
 
+import importlib.util
 import json
 import os
 import stat
 import subprocess
 import sys
 import tomllib
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
@@ -29,6 +31,7 @@ ALL_TAKEN = 3
 
 FAKE_FLY = r"""#!/usr/bin/env python3
 import json, os, sys
+from datetime import datetime, timezone
 args = sys.argv[1:]
 state_path = os.environ["FAKE_FLY_STATE"]
 with open(state_path) as f:
@@ -45,11 +48,16 @@ def value(*names):
 def values(*names):
     return [args[i + 1] for i, arg in enumerate(args) if arg in names]
 
-app = state["apps"].setdefault(value("--app", "-a"), {"machines": [], "volumes": []})
+app_name = value("--app", "-a")
+app = state["apps"].setdefault(app_name, {"machines": [], "volumes": []})
 
 def save():
     with open(state_path, "w") as f:
         json.dump(state, f)
+
+def fail(message):
+    save()
+    sys.exit(message)
 
 state["counter"] = state.get("counter", 0) + 1
 if args[:2] == ["machine", "list"]:
@@ -58,34 +66,69 @@ elif args[:2] == ["volumes", "list"]:
     print(json.dumps(app["volumes"]))
 elif args[:2] == ["volumes", "fork"]:
     if args[2] not in [v["id"] for v in app["volumes"]]:
-        sys.exit("Error: volume not found")
-    volume = {"id": f"vol_fork{state['counter']}", "name": value("--name", "-n"), "state": "hydrating"}
+        fail("Error: volume not found")
+    volume = {
+        "id": f"vol_fork{state['counter']}", "name": value("--name", "-n"), "state": "hydrating",
+        "attached_machine_id": None, "created_at": datetime.now(timezone.utc).isoformat(),
+    }
     app["volumes"].append(volume)
     print(json.dumps(volume))
 elif args[:2] == ["machine", "run"]:
     name = value("--name", "-n")
     if name in state.get("taken", []) or name in [m["name"] for m in app["machines"]]:
-        sys.exit("Error: could not create machine: unique machine name violation")
+        fail("Error: could not create machine: unique machine name violation")
     if state.get("fail_run"):
-        sys.exit("Error: out of capacity in lhr")
+        fail("Error: out of capacity in lhr")
     metadata = dict(pair.split("=", 1) for pair in values("--metadata", "-m"))
-    app["machines"].append({
-        "id": f"m{state['counter']}", "name": name, "state": "started",
+    machine_id = f"m{state['counter']}"
+    mounted = [spec.split(":", 1)[0] for spec in values("--volume", "-v")]
+    for volume in app["volumes"]:
+        if volume["id"] in mounted:
+            volume["attached_machine_id"] = machine_id
+    made = {
+        "id": machine_id, "name": name, "state": "started",
         "created_at": "2026-12-05T10:00:00Z", "config": {"metadata": metadata},
-    })
+    }
+    if state.get("listing_lags"):
+        state["lagging"] = made
+    else:
+        app["machines"].append(made)
+    if state.get("fail_run_after_create"):
+        fail("Error: timeout waiting for machine to start")
 elif args[:2] == ["machine", "destroy"]:
     app["machines"] = [m for m in app["machines"] if m["id"] != args[2]]
+    for volume in app["volumes"]:
+        if volume.get("attached_machine_id") == args[2]:
+            volume["attached_machine_id"] = None
+    # Another run forks a volume for the slot while this one releases it.
+    if app_name.endswith("-db") and state.get("fork_during_release"):
+        app["volumes"].append(state.pop("fork_during_release"))
+    if state.get("die_after_machine_destroy"):
+        fail("Error: the runner was stopped")
 elif args[:2] == ["volumes", "destroy"]:
+    if state.get("volume_destroy_failures", 0) > 0:
+        state["volume_destroy_failures"] -= 1
+        fail("Error: volume is attached to a machine")
     app["volumes"] = [v for v in app["volumes"] if v["id"] != args[2]]
 elif args[:2] == ["ssh", "console"]:
-    if "pg_isready" in value("--command", "-C"):
-        if state.get("not_ready"):
+    command = value("--command", "-C")
+    if "pg_isready" in command:
+        if state.get("isready_silent"):
+            pass
+        elif state.get("not_ready"):
             print("/var/run/postgresql:5432 - no response")
-            sys.exit(2)
-        print("/var/run/postgresql:5432 - accepting connections")
+            fail(2)
+        else:
+            print("/var/run/postgresql:5432 - accepting connections")
+    elif "DROP DATABASE" in command and state.get("fail_drop"):
+        print("ERROR: permission denied", file=sys.stderr)
+        fail(1)
 elif args[:1] == ["deploy"]:
     if state.get("fail_deploy"):
-        sys.exit(1)
+        fail(1)
+if state.get("lagging") and args[:2] == ["machine", "list"]:
+    # The listing catches up after the first time it is read.
+    app["machines"].append(state.pop("lagging"))
 save()
 """
 
@@ -107,8 +150,26 @@ def slot_machine(slot: int, pr: int) -> dict[str, Any]:
     return machine(group, {"fly_process_group": group, "pr": str(pr)})
 
 
+def slot_volume(slot: int, volume_id: str, minutes_old: int, attached: str | None = None) -> dict[str, Any]:
+    """A slot's volume as `fly volumes list --json` gives it."""
+    made = datetime.now(UTC) - timedelta(minutes=minutes_old)
+    return {
+        "id": volume_id,
+        "name": f"preview_{slot:02d}",
+        "state": "created",
+        "attached_machine_id": attached,
+        "created_at": made.isoformat().replace("+00:00", "Z"),
+    }
+
+
 TEMPLATE_MACHINE = machine("template", {"fly_process_group": "template"}, "id-template")
-TEMPLATE_VOLUME = {"id": "vol_template", "name": "template", "state": "created"}
+TEMPLATE_VOLUME = {
+    "id": "vol_template",
+    "name": "template",
+    "state": "created",
+    "attached_machine_id": None,
+    "created_at": "2026-11-01T00:00:00Z",
+}
 
 
 class Fly:
@@ -323,7 +384,8 @@ def test_deploy_sends_the_commit_to_the_pull_request_s_app(fly: Fly) -> None:
     assert "--no-public-ips" in deploy
     assert flag(deploy, "--env") == [
         "FIELDCLUB_PUBLIC_URL=https://openantiquity-preview-03.fly.dev",
-        "FIELDCLUB_S3_PREFIX=preview-03",
+        # The pull request's own prefix: the next pull request in the slot starts empty.
+        "FIELDCLUB_S3_PREFIX=pr-42",
         "FIELDCLUB_PREVIEW=42",
     ]
     assert made(fly, "volumes", "fork") == []
@@ -412,8 +474,9 @@ def test_release_never_names_another_app_and_never_destroys_the_template(fly: Fl
 def test_release_leaves_the_template_alone(fly: Fly) -> None:
     fly.add(DB_APP, "machines", slot_machine(3, 42))
 
-    run(fly, "release", "--pr", "42")
+    result = run(fly, "release", "--pr", "42")
 
+    assert result.returncode == 0, result.stderr
     assert TEMPLATE_VOLUME in fly.volumes()
     assert TEMPLATE_MACHINE in fly.machines()
 
@@ -469,7 +532,8 @@ def test_each_app_gets_its_own_token_and_no_token_is_ever_shown(fly: Fly) -> Non
 def test_without_tokens_fly_runs_on_the_caller_s_own_login(fly: Fly) -> None:
     run(fly, "status")
 
-    assert [call["token"] for call in fly.calls()] == [None]
+    assert fly.calls()
+    assert [call["token"] for call in fly.calls()] == [None] * len(fly.calls())
 
 
 def test_another_app_s_token_never_reaches_fly(fly: Fly) -> None:
@@ -502,3 +566,242 @@ def test_dry_run_asks_fly_nothing(fly: Fly, args: list[str]) -> None:
     assert "fly " in result.stdout
     for token in tokens().values():
         assert token not in result.stdout + result.stderr
+
+
+# A claim or release cut short
+
+
+def drops(fly: Fly) -> list[str]:
+    return [c for call in made(fly, "ssh", "console") if "DROP" in (c := flag(call, "--command")[0])]
+
+
+def test_a_claim_run_again_after_a_partial_claim_prepares_the_database(fly: Fly) -> None:
+    # The first run started the machine and died before the database was ready.
+    fly.add(DB_APP, "machines", slot_machine(2, 42))
+    fly.add(DB_APP, "volumes", slot_volume(2, "vol_2", 30, attached="id-preview-02"))
+
+    result = run(fly, "claim", "--pr", "42")
+
+    assert result.returncode == 0, result.stderr
+    assert result.stdout.strip().splitlines()[-1] == "02"
+    assert made(fly, "volumes", "fork") == []
+    entered = made(fly, "ssh", "console")
+    assert {flag(c, "--machine")[0] for c in entered} == {"id-preview-02"}
+    assert "pg_isready" in flag(entered[0], "--command")[0]
+    assert len(drops(fly)) == 2
+
+
+def test_a_held_slot_whose_database_never_answers_stays_held(fly: Fly) -> None:
+    fly.add(DB_APP, "machines", slot_machine(2, 42))
+    fly.update(not_ready=True)
+
+    result = run(fly, "claim", "--pr", "42", "--wait", "0")
+
+    assert result.returncode not in (0, ALL_TAKEN)
+    assert [m["name"] for m in fly.machines()] == ["template", "preview-02"]
+
+
+def test_a_listing_that_lags_behind_the_new_machine_still_prepares_it(fly: Fly) -> None:
+    fly.update(listing_lags=True)
+
+    result = run(fly, "claim", "--pr", "42")
+
+    assert result.returncode == 0, result.stderr
+    assert result.stdout.strip().splitlines()[-1] == "01"
+    assert len(drops(fly)) == 2
+
+
+def test_all_ten_taken_by_others_meanwhile_leaves_no_fork(fly: Fly) -> None:
+    fly.update(taken=[f"preview-{slot:02d}" for slot in range(1, 11)])
+
+    result = run(fly, "claim", "--pr", "42")
+
+    assert result.returncode == ALL_TAKEN, result.stderr
+    assert len(made(fly, "volumes", "fork")) == 10
+    assert fly.volumes() == [TEMPLATE_VOLUME]
+
+
+def test_a_drop_that_fails_fails_the_claim_and_keeps_the_slot(fly: Fly) -> None:
+    fly.update(fail_drop=True)
+
+    result = run(fly, "claim", "--pr", "42")
+
+    assert result.returncode not in (0, ALL_TAKEN)
+    assert "incoming" in result.stderr
+    assert "preview-01" in [m["name"] for m in fly.machines()]
+
+
+def test_pg_isready_that_exits_0_without_accepting_is_not_ready(fly: Fly) -> None:
+    fly.update(isready_silent=True)
+
+    result = run(fly, "claim", "--pr", "42", "--wait", "0")
+
+    assert result.returncode not in (0, ALL_TAKEN)
+    assert drops(fly) == []
+
+
+def test_a_machine_made_by_a_failed_run_goes_before_its_fork_and_the_first_error_is_kept(fly: Fly) -> None:
+    fly.update(fail_run_after_create=True)
+
+    result = run(fly, "claim", "--pr", "42")
+
+    assert result.returncode not in (0, ALL_TAKEN)
+    assert "timeout waiting for machine to start" in result.stderr
+    assert [m["name"] for m in fly.machines()] == ["template"]
+    assert fly.volumes() == [TEMPLATE_VOLUME]
+    destroyed = [c[0] for c in fly.commands() if c[1:2] == ["destroy"]]
+    assert destroyed == ["machine", "volumes"]
+
+
+def test_a_volume_still_attached_is_destroyed_on_a_later_try(fly: Fly) -> None:
+    fly.add(DB_APP, "machines", slot_machine(3, 42))
+    fly.add(DB_APP, "volumes", slot_volume(3, "vol_3", 30, attached="id-preview-03"))
+    fly.update(volume_destroy_failures=1)
+
+    result = run(fly, "release", "--pr", "42")
+
+    assert result.returncode == 0, result.stderr
+    assert fly.volumes() == [TEMPLATE_VOLUME]
+    assert len(made(fly, "volumes", "destroy")) == 2
+
+
+def test_a_volume_that_won_t_go_is_named_as_left(fly: Fly) -> None:
+    fly.add(DB_APP, "machines", slot_machine(3, 42))
+    fly.add(DB_APP, "volumes", slot_volume(3, "vol_3", 30, attached="id-preview-03"))
+    fly.update(volume_destroy_failures=99)
+
+    result = run(fly, "release", "--pr", "42")
+
+    assert result.returncode != 0
+    assert "vol_3" in result.stderr
+    assert "left" in result.stderr
+
+
+def test_a_release_run_again_after_dying_half_way_finishes(fly: Fly) -> None:
+    fly.add(DB_APP, "machines", slot_machine(3, 42))
+    fly.add(DB_APP, "volumes", slot_volume(3, "vol_3", 30, attached="id-preview-03"))
+    fly.update(die_after_machine_destroy=True)
+    first = run(fly, "release", "--pr", "42")
+    assert first.returncode != 0
+    # The database machine went; its volume didn't.
+    assert [v["id"] for v in fly.volumes()] == ["vol_template", "vol_3"]
+    fly.update(die_after_machine_destroy=False)
+
+    result = run(fly, "release", "--pr", "42")
+
+    assert result.returncode == 0, result.stderr
+    assert fly.volumes() == [TEMPLATE_VOLUME]
+
+
+# Volumes that belong to nobody
+
+
+def test_an_old_volume_nothing_mounts_is_removed_before_a_claim(fly: Fly) -> None:
+    fly.add(
+        DB_APP,
+        "volumes",
+        slot_volume(4, "vol_old", 16),
+        # Just forked by a claim that hasn't started its machine yet.
+        slot_volume(5, "vol_new", 2),
+        # Mounted by a slot's machine.
+        slot_volume(6, "vol_used", 60, attached="id-preview-06"),
+    )
+    fly.add(DB_APP, "machines", slot_machine(6, 7))
+
+    result = run(fly, "claim", "--pr", "42")
+
+    assert result.returncode == 0, result.stderr
+    ids = [v["id"] for v in fly.volumes()]
+    assert "vol_old" not in ids
+    assert {"vol_template", "vol_new", "vol_used"} <= set(ids)
+    # Before anything else is made.
+    first_destroy = fly.commands().index(["volumes", "destroy", "vol_old", "--app", DB_APP, "--yes"])
+    assert first_destroy < fly.commands().index(made(fly, "volumes", "fork")[0])
+
+
+def test_release_removes_volumes_that_belong_to_nobody_even_with_no_slot(fly: Fly) -> None:
+    fly.add(DB_APP, "volumes", slot_volume(4, "vol_old", 20), slot_volume(4, "vol_new", 1))
+
+    result = run(fly, "release", "--pr", "42")
+
+    assert result.returncode == 0, result.stderr
+    assert [v["id"] for v in fly.volumes()] == ["vol_template", "vol_new"]
+
+
+def test_release_leaves_a_fork_made_while_it_runs(fly: Fly) -> None:
+    """Volumes are listed before the database machine goes, so a claim's new fork isn't among them."""
+    fly.add(DB_APP, "machines", slot_machine(3, 42))
+    fly.add(DB_APP, "volumes", slot_volume(3, "vol_3", 30, attached="id-preview-03"))
+    fly.update(fork_during_release=slot_volume(3, "vol_other_claim", 0))
+
+    result = run(fly, "release", "--pr", "42")
+
+    assert result.returncode == 0, result.stderr
+    assert [v["id"] for v in fly.volumes()] == ["vol_template", "vol_other_claim"]
+
+
+def test_status_lists_volumes_that_belong_to_nobody(fly: Fly) -> None:
+    fly.add(DB_APP, "volumes", slot_volume(4, "vol_old", 20))
+
+    result = run(fly, "status")
+
+    lines = result.stdout.strip().splitlines()
+    assert len(lines) == 11
+    assert lines[-1].startswith("preview_04 vol_old belongs to nobody")
+    assert made(fly, "volumes", "destroy") == []
+
+
+# A pull request that holds two slots
+
+
+def test_release_frees_every_slot_a_pull_request_holds(fly: Fly) -> None:
+    fly.add(DB_APP, "machines", slot_machine(2, 42), slot_machine(5, 42), slot_machine(6, 7))
+
+    result = run(fly, "release", "--pr", "42")
+
+    assert result.returncode == 0, result.stderr
+    assert [m["name"] for m in fly.machines()] == ["template", "preview-06"]
+
+
+@pytest.mark.parametrize("args", [["claim", "--pr", "42"], ["deploy", "--pr", "42", "--commit", COMMIT]])
+def test_claim_and_deploy_keep_the_lower_of_two_slots_and_free_the_other(fly: Fly, args: list[str]) -> None:
+    fly.add(DB_APP, "machines", slot_machine(5, 42), slot_machine(2, 42))
+    fly.add("openantiquity-preview-05", "machines", machine("web", machine_id="w5"))
+
+    result = run(fly, *args)
+
+    assert result.returncode == 0, result.stderr
+    assert [m["name"] for m in fly.machines()] == ["template", "preview-02"]
+    assert fly.machines("openantiquity-preview-05") == []
+    if args[0] == "deploy":
+        assert flag(made(fly, "deploy")[0], "--app") == ["openantiquity-preview-02"]
+
+
+# The guard on apps
+
+
+def load_script() -> Any:
+    spec = importlib.util.spec_from_file_location("fly_previews", SCRIPT)
+    assert spec is not None
+    assert spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    sys.modules["fly_previews"] = module
+    spec.loader.exec_module(module)
+    return module
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        ["fly", "machine", "destroy", "x", "--app", "openantiquity", "--force"],
+        ["fly", "machine", "list", "--app", "openantiquity-jobs", "--json"],
+        ["fly", "machine", "list", "--json"],
+        ["fly", "apps", "destroy", "openantiquity-preview-01", "--app", "openantiquity-preview-01"],
+    ],
+)
+def test_no_command_reaches_an_app_outside_the_eleven_or_acts_on_an_app_itself(command: list[str]) -> None:
+    script = load_script()
+    fly = script.Fly(script.Settings.read(), dry_run=True)
+
+    with pytest.raises(SystemExit):
+        fly._app_of(command)  # pyright: ignore[reportPrivateUsage]

@@ -27,7 +27,7 @@ PREVIEW = tomllib.loads((REPO_ROOT / "infra" / "fly" / "preview.toml").read_text
 # FIELDCLUB_PREVIEW is left out: the application may not know it yet, and ignores it.
 PREVIEW_DEPLOY = {
     "FIELDCLUB_PUBLIC_URL": "https://openantiquity-preview-03.fly.dev",
-    "FIELDCLUB_S3_PREFIX": "preview-03",
+    "FIELDCLUB_S3_PREFIX": "pr-42",
 }
 # A preview app's own database, a machine in openantiquity-previews-db.
 PREVIEW_DATABASE = "postgres://postgres:pw@preview-03.process.openantiquity-previews-db.internal:5432/site"
@@ -215,7 +215,7 @@ def test_a_preview_s_settings_start_the_service_on_its_own_database(machine: pyt
     assert "flympg" not in config.database_url
     # Every preview shares one bucket, each under its own prefix, photos too.
     assert config.s3_bucket == "openantiquity-previews"
-    assert config.s3_prefix == "preview-03"
+    assert config.s3_prefix == "pr-42"
     assert config.s3_namespace_buckets == {}
     # It reads the live elevation and adds nothing to it.
     assert config.terrain_mirror == WEB["env"]["FIELDCLUB_TERRAIN_MIRROR"]

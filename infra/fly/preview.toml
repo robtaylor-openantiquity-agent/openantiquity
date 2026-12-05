@@ -8,7 +8,7 @@
 #   --ha=false, so a preview is one machine
 #   --no-public-ips, since each app's addresses are allocated once, at set-up
 #   --env FIELDCLUB_PUBLIC_URL=https://openantiquity-preview-NN.fly.dev
-#   --env FIELDCLUB_S3_PREFIX=preview-NN
+#   --env FIELDCLUB_S3_PREFIX=pr-<the pull request's number>
 #   --env FIELDCLUB_PREVIEW=<the pull request's number>
 #
 # It is the live site's fly.toml with what makes it the live site taken out.
@@ -47,9 +47,10 @@ kill_timeout = 10
   FIELDCLUB_CONTACT = "fieldclub@shape.build"
   FIELDCLUB_TERMS_URL = "/about#terms"
   FIELDCLUB_CLIENT_IP_HEADER = "Fly-Client-IP"
-  # One bucket for every preview, which the live site never reads. Each slot
-  # keeps its rendered tiles and its photos under its own prefix, preview-NN,
-  # which the deploy passes.
+  # One bucket for every preview, which the live site never reads. Each pull
+  # request keeps its rendered tiles and its photos under its own prefix,
+  # pr-<number>, which the deploy passes, so the next one in the slot starts
+  # empty.
   FIELDCLUB_STORAGE_BACKEND = "s3"
   FIELDCLUB_S3_BUCKET = "openantiquity-previews"
   # The live site's elevation, which a preview only reads.
