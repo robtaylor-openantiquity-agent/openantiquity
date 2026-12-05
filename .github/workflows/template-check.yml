@@ -1,0 +1,94 @@
+# Every morning: ask how old the previews' template is, and keep one issue
+# open, labelled `template-stale`, while the copy is more than two days old or
+# has no stamp (infra/fly_snapshot.py age, Decision 0045).
+#
+# It holds one secret, FLY_TOKEN_PREVIEWS_DB: a deploy token for the app
+# openantiquity-previews-db alone, kept in the repository's `preview`
+# environment. With it the check reads the stamp on the template's database
+# over `fly ssh console`. It can't reach the live site, its database or the app
+# that makes the copy. A run that can't ask Fly fails, and raises nothing.
+#
+# The copy runs once a day at an hour Fly chooses, so a copy two days old has
+# missed at least one night.
+#
+# GitHub stops a scheduled workflow in a public repository once 60 days pass
+# with no commit, and says so by email first. "Enable workflow" on its page
+# under Actions starts it again.
+name: Template check
+
+on:
+  schedule:
+    - cron: "47 7 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  issues: write
+
+concurrency:
+  group: template-check
+  cancel-in-progress: false
+
+jobs:
+  check:
+    name: Ask how old the template is
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    environment: preview
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
+        with:
+          version: "0.13.7"
+
+      - uses: superfly/flyctl-actions/setup-flyctl@ed8efb33836e8b2096c7fd3ba1c8afe303ebbff1 # 1.6
+        with:
+          version: "0.5.8"
+
+      - name: Check the token
+        env:
+          FLY_TOKEN_PREVIEWS_DB: ${{ secrets.FLY_TOKEN_PREVIEWS_DB }}
+        run: |
+          if [ -z "$FLY_TOKEN_PREVIEWS_DB" ]; then
+            echo "::error::FLY_TOKEN_PREVIEWS_DB is not set in the preview environment"
+            exit 1
+          fi
+
+      # `age` exits 0 when the copy is fresh, 1 when it is stale or has no
+      # stamp, and 2 when Fly can't be asked. A new issue is given to the
+      # repository's owner, who is then told of it.
+      - name: Raise or close the issue
+        env:
+          FLY_TOKEN_PREVIEWS_DB: ${{ secrets.FLY_TOKEN_PREVIEWS_DB }}
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          ASSIGNEE: ${{ github.repository_owner }}
+        run: |
+          status=0
+          report="$(uv run infra/fly_snapshot.py age --max-hours 48)" || status=$?
+          echo "$report"
+          if [ "$status" -gt 1 ]; then
+            exit "$status"
+          fi
+          open="$(gh issue list --label template-stale --state open --limit 1 --json number --jq '.[0].number // empty')"
+          if [ "$status" -eq 0 ]; then
+            if [ -n "$open" ]; then
+              gh issue close "$open" --comment "The template is fresh again. $report"
+            fi
+            exit 0
+          fi
+          if [ -n "$open" ]; then
+            echo "Issue $open is already open."
+            exit 0
+          fi
+          gh label create template-stale --force --color D93F0B \
+            --description "The previews' template hasn't been copied from the live database for two days"
+          {
+            echo "The nightly copy of the live database into the previews' template hasn't made a copy for more than two days, so new previews start from old data."
+            echo
+            echo "$report"
+            echo
+            echo "What to do is in \`infra/README.md\`, \"The nightly copy\". The \"Template check\" workflow closes this issue on the first morning the template is fresh."
+          } | gh issue create --title "The previews' template is more than two days old" \
+            --label template-stale --assignee "$ASSIGNEE" --body-file -
