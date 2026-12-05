@@ -462,14 +462,14 @@ There are ten slots, `01` to `10`. Slot `NN` is three things in the organisation
 
 `openantiquity-previews-db` also holds the machine and the volume named `template`, which hold the copy of the live database that every preview starts from. Nothing in this section touches either.
 
-`infra/fly_previews.py` does everything below, with its settings in `infra/fly/preview-slots.toml`. Every command takes `--dry-run`, which prints the `fly` commands and asks Fly nothing. It reads each app's deploy token from the environment, `FLY_TOKEN_PREVIEWS_DB` and `FLY_TOKEN_PREVIEW_01` to `_10`, and gives each `fly` only the token of the app it acts on, as `FLY_API_TOKEN`. When a token is unset, `fly` uses your own login, which is how the commands are run by hand.
+`infra/fly_previews.py` does everything below, with its settings in `infra/fly/preview-slots.toml`. `claim`, `deploy` and `release` take `--dry-run`, which prints the `fly` commands and asks Fly nothing. Because it asks nothing, a dry run shows the commands for slot 01, with placeholders such as `<volume id>` for the ids it can't know: it shows what each command does, not what it would destroy today. `status` only reads, and has no dry run. It reads each app's deploy token from the environment, `FLY_TOKEN_PREVIEWS_DB` and `FLY_TOKEN_PREVIEW_01` to `_10`, and gives each `fly` only the token of the app it acts on, as `FLY_API_TOKEN`. When a token is unset, `fly` uses your own login, which is how the commands are run by hand.
 
 ### How a pull request gets one
 
 `.github/workflows/preview.yml` runs when a pull request from a branch of this repository is opened, reopened, pushed to or closed. A pull request from a fork never runs it. The workflow uses the GitHub environment `preview`, which holds the eleven tokens.
 
-1. `claim --pr N` prints the pull request's slot. If a database machine already carries `pr=N`, that is the slot and nothing is made. Otherwise it takes the lowest slot with no `preview-NN` machine: it forks the template volume as `preview_NN` and runs the database machine `preview-NN` on the fork. Fly refuses a second machine of the same name in an app, so if another pull request took the slot meanwhile, the fork is destroyed and the next slot is tried. Then it waits, for up to `ready_wait_s`, for `pg_isready`, and drops the databases `incoming` and `site_old`, which a fork taken during a nightly copy may hold. The database machine stops on `SIGINT` with 120 seconds to finish, so Postgres shuts down cleanly. When all ten are taken it exits with status 3, and the workflow's comment says so.
-2. `deploy --pr N --commit SHA` builds the commit on Fly's builder and deploys it to the slot's app as one machine. It allocates no public address, since each app's were allocated at set-up. It passes the preview's address, its storage prefix `preview-NN` in the bucket `openantiquity-previews`, and the pull request's number as `FIELDCLUB_PREVIEW`. The release command makes the schema the pull request adds.
+1. `claim --pr N` prints the pull request's slot. It first removes the volumes that belong to nobody (see below). If a database machine already carries `pr=N`, that is the slot and nothing is made, but the database is prepared again as below, because an earlier run may have died before it was. If the pull request holds two slots, the lower is kept and the other freed. Otherwise it takes the lowest slot with no `preview-NN` machine: it forks the template volume as `preview_NN` and runs the database machine `preview-NN` on the fork. Fly refuses a second machine of the same name in an app, so if another pull request took the slot meanwhile, the fork is destroyed and the next slot is tried. Then it waits, for up to `ready_wait_s`, for `pg_isready`, and drops the databases `incoming` and `site_old`, which a fork taken during a nightly copy may hold. The database machine stops on `SIGINT` with 120 seconds to finish, so Postgres shuts down cleanly. If the database doesn't answer in time, or a drop fails, the claim fails and the slot stays held, so the next push tries again. When all ten are taken it exits with status 3, and the workflow's comment says so.
+2. `deploy --pr N --commit SHA` builds the commit on Fly's builder and deploys it to the slot's app as one machine. It allocates no public address, since each app's were allocated at set-up. It passes the preview's address, the storage prefix `pr-N` in the bucket `openantiquity-previews`, and the pull request's number as `FIELDCLUB_PREVIEW`. The prefix names the pull request, not the slot, so the next pull request in the slot doesn't see the last one's tiles and photos. The script holds no storage key, so a closed pull request's objects stay in the bucket until the bucket's expiry rule removes them. The main session sets that rule at set-up. The release command makes the schema the pull request adds.
 3. The workflow asks the preview for `/healthz`, so the first visitor doesn't wait for a cold start, and writes one comment on the pull request with the address. Later runs edit the same comment.
 
 A later push deploys again to the same slot, and the database keeps what was made on the preview. A pull request that changes nothing outside `docs/`, `*.md` and `.github/`, apart from the workflow itself, gets no preview, and gives up the one it had.
@@ -478,7 +478,11 @@ Runs for one pull request queue behind each other. Runs for different pull reque
 
 ### How a slot is given up
 
-When the pull request closes, `release --pr N` destroys every machine of the slot's app, then the database machine, then every volume named `preview_NN` in `openantiquity-previews-db`, each by id. It never destroys an app, never touches the template, and refuses a `fly` command for any app but the ten preview apps and `openantiquity-previews-db`. A pull request with no slot is not an error.
+When the pull request closes, `release --pr N` first removes the volumes that belong to nobody. Then, for every slot the pull request holds, it lists the slot's volumes, destroys every machine of the slot's app, then the database machine, then the volumes it listed, each by id. The volumes are listed before the database machine goes: until then no claim can take the slot, so a fork another run makes for it afterwards isn't touched. A volume Fly still has attached is tried again a few times, and when it won't go the error names it. It never destroys an app, never touches the template, and refuses a `fly` command for any app but the ten preview apps and `openantiquity-previews-db`. A pull request with no slot is not an error.
+
+### Volumes that belong to nobody
+
+A run that dies at the wrong moment can leave a `preview_NN` volume with no machine: a claim killed between its fork and its machine, or a release killed between the database machine and its volumes. A `preview_NN` volume that no machine has attached and that is more than fifteen minutes old belongs to nobody. The script reads both from `fly volumes list --json`, the fields `attached_machine_id` and `created_at`, and keeps a volume whose age Fly doesn't give. `claim` and `release` remove such volumes before anything else, and `status` lists them. The age keeps a fork whose claim hasn't started its machine yet.
 
 ### Seeing what holds each slot
 
@@ -486,16 +490,18 @@ When the pull request closes, `release --pr N` destroys every machine of the slo
 uv run infra/fly_previews.py status
 ```
 
-prints one line for each slot: `free`, or the pull request that holds it and when its database machine was made. The same is in `fly machine list --app openantiquity-previews-db`, where each slot's machine carries `pr` in its metadata.
+prints one line for each slot: `free`, or the pull request that holds it and when its database machine was made. A line follows for each volume that belongs to nobody. The same is in `fly machine list --app openantiquity-previews-db`, where each slot's machine carries `pr` in its metadata.
 
 ### Freeing a slot by hand
 
 For a pull request whose closing run failed, or one that should give its slot to another:
 
 ```sh
-uv run infra/fly_previews.py --dry-run release --pr N   # what it would destroy
+uv run infra/fly_previews.py status
 uv run infra/fly_previews.py release --pr N
 ```
+
+Run again, a release finishes what an earlier one left. `--dry-run release` shows only the kind of commands it runs, for slot 01 with placeholder ids. To see what a release would destroy, read `status` and `fly machine list` and `fly volumes list` for the slot's apps.
 
 A slot whose machine carries no `pr`, which `status` shows as taken with no pull request recorded, is freed by destroying that machine and its `preview_NN` volume by id:
 
