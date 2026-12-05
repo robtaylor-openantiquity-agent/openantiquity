@@ -1,6 +1,6 @@
 # Plan — Pull-request previews: a maintainer's pull request deploys a preview of the whole site
 
-**Status:** Active. The trial's first three questions are answered, and nothing is built.
+**Status:** Active. The trial's first three questions are answered, and the previews script and workflow are built and not yet run against Fly.
 
 <!--
 Status lifecycle:
@@ -27,7 +27,7 @@ A pull request from a branch of the repository gets a preview of the whole site 
 
 - WS1 The rest of the trial: three questions open. They need the steps of WS5 that touch production.
 - WS2 The template and the nightly copy: not started.
-- WS3 The previews script and the workflow: not started.
+- WS3 The previews script and the workflow: built and tested against a stand-in for `fly`. Its exit criteria wait for the template (WS2) and the set-up (WS5).
 - WS4 A preview says that it is one: built on the branch `preview-says-so`, waiting for review. `FIELDCLUB_PREVIEW` is the setting.
 - WS5 Set-up: not started. Nothing for previews exists on Fly: the trial's two apps were removed the day they were made.
 - WS6 Documents: the decision, the spike and this plan are written.
@@ -77,7 +77,7 @@ Each answer goes in the spike's Findings as it is found. Decision 0045 is still 
 
 ### WS3 — The previews script and the workflow
 
-**Status:** Not started.
+**Status:** Built. `infra/fly_previews.py`, `infra/fly/preview-slots.toml`, `infra/fly/preview.toml` and `.github/workflows/preview.yml`, with `backend/tests/infra/test_fly_previews.py`. None of it has run against Fly, so no exit criterion is met yet.
 
 **Deliverables:**
 
@@ -87,7 +87,7 @@ Each answer goes in the spike's Findings as it is found. Decision 0045 is still 
   - on `pull_request`, for `opened`, `reopened`, `synchronize` and `closed`;
   - only when the pull request's branch is in this repository;
   - in a `preview` environment that holds the tokens;
-  - one run at a time across all pull requests, so two can't take the same app;
+  - one run at a time for each pull request. Different pull requests run at once, and two can't take the same app because Fly refuses a second database machine of the same name. One group for all pull requests would lose events, because GitHub cancels a waiting run when another joins the group;
   - the preview's address as a comment on the pull request, written once and kept up to date;
   - third-party actions pinned by commit, and `actionlint` clean.
 - A push to a pull request deploys again and keeps its database. Closing removes the preview's machines, its database machine and its volume.

@@ -162,7 +162,11 @@ The automatic `stubs` fixture answers every request to an outside host with `stu
 | Docs | uv | `uv run docs/scripts/doctool.py lint`, which checks the docs' links, the decision index, statuses, archive placement, forward-links and the handoff count |
 | Deployment code | Terraform, shellcheck, Docker | Terraform format, validate and offline tests in `infra/terraform`, shellcheck on `infra/*.sh`, and a build of `infra/Dockerfile` that is started, must answer `/healthz` and `/`, and must stop within 8 seconds of SIGTERM |
 
-The backend's tests in CI include `tests/infra/`, which test the Python tools in `infra/`, such as `dns.py`, `fly_jobs.py` and `refresh_issue.py`. CI doesn't run `pnpm shots` or the `live` tests. The deploy and the daily refresh check are other workflows, described in [`infra/README.md`](../../infra/README.md).
+The backend's tests in CI include `tests/infra/`, which test the Python tools in `infra/`, such as `dns.py`, `fly_jobs.py`, `fly_previews.py` and `refresh_issue.py`. CI doesn't run `pnpm shots` or the `live` tests. The deploy and the daily refresh check are other workflows, described in [`infra/README.md`](../../infra/README.md).
+
+## Trying a pull request on a preview
+
+A pull request from a branch of this repository gets a preview of the whole site, built from its head commit, at one of ten addresses `https://openantiquity-preview-NN.fly.dev`. `.github/workflows/preview.yml` deploys it on each push and writes the address in one comment on the pull request. A pull request from a fork, or one that changes only documents, gets none. The preview's database is a fork of a nightly copy of the live one, so it has the live site's findings and accounts up to a day old. What is made on a preview stays there across pushes and is thrown away when the pull request closes. When all ten are taken, the comment says so, and the next push after another pull request closes gets one. `uv run infra/fly_previews.py status` says which pull request holds each, and [`infra/README.md`](../../infra/README.md), "Previews", is the runbook. None of this runs until the template, the tokens and the sign-in clients exist, which [the plan](../plans/pull-request-previews.md) sets up in WS2 and WS5.
 
 ## Constraints
 

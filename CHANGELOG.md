@@ -125,6 +125,7 @@ For whoever runs the service, as it moves to Fly.io (Decision 0018):
 
 ### Added
 
+- A pull request from a branch of the repository gets a preview of the whole site at one of ten fixed addresses, `https://openantiquity-preview-NN.fly.dev`, with its own copy of the live database, and gives it up when it closes. `infra/fly_previews.py` claims, deploys, releases and lists the ten slots, and `.github/workflows/preview.yml` runs it on each pull request and writes the address in a comment. It waits on the template and the set-up on Fly in `docs/plans/pull-request-previews.md`.
 - An area doc for every area of the code under `docs/architecture/`, eighteen in all, each written from the code and checked against it by a second reader. Every decision record now carries a status set from what the code does and a link to the doc that describes it today. Seven are only partly in effect, and `docs/plans/interface-leftovers.md` lists what each lacks.
 - `GET /meta` says whether the development sign-in is on, which age bands the welcome step accepts, the contributor terms, each feature class's starting sensitivity and, per nation, where to report a find.
 - `GET /auth/session` answers with the signed-in person or null. `GET /auth/me` carries a stable `id`, and `PATCH /auth/me` removes the picture a sign-in provider gave.

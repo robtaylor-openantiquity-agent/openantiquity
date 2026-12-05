@@ -14,6 +14,9 @@ Steps 1 to 11 were carried out on 2026-11-12, and step 12 on 2026-11-27. Each of
 | `Dockerfile` | One image for the service and every job, built from the repository root |
 | `fly/jobs.toml` | The jobs app `openantiquity-jobs`: its non-secret settings and the hourly machine's volume. Read by `fly_jobs.py`. It is not a `fly.toml` and must never be given to `fly deploy` |
 | `fly_jobs.py` | Builds the jobs app's image, starts each job as a machine in the jobs app, and keeps the hourly machine on the current image |
+| `fly/preview.toml` | The web app's configuration for a pull request's preview, deployed by `fly_previews.py` to one of the ten preview apps |
+| `fly/preview-slots.toml` | The ten preview slots and their database machines' settings, read by `fly_previews.py`. It isn't a `fly.toml` |
+| `fly_previews.py` | Gives a pull request one of the ten preview slots, deploys it there, gives the slot up, and says what holds each (see [Previews](#previews)) |
 | `fly-secrets.sh` | Sets an app's secrets from `.env`, `var/` and a file of other secrets, without showing them |
 | `refresh_issue.py` | Reads the site's report on the nightly refresh and keeps one GitHub issue open while it is behind. Run by `refresh-check.yml`, and by hand with `--help` |
 | `jobs/mirror_shard.py` | Shares of the whole-country elevation copy, run inside the image |
@@ -23,6 +26,7 @@ Steps 1 to 11 were carried out on 2026-11-12, and step 12 on 2026-11-27. Each of
 | `terraform/`, `bootstrap.sh`, `add-defra-secrets.sh` | The Google Cloud deployment, kept until the cut-over (see [Google Cloud until the cut-over](#google-cloud-until-the-cut-over)) |
 | `../.github/workflows/ci.yml` | Checks on pushes to main and on pull requests, the scripts' tests and shellcheck among them |
 | `../.github/workflows/deploy.yml` | Run by hand on main: deploys the web app to Fly with a deploy token |
+| `../.github/workflows/preview.yml` | On each pull request from a branch of this repository: claims a preview slot, deploys there, and releases it when the pull request closes. Its tokens are in the `preview` environment |
 | `../.github/workflows/refresh-check.yml` | Every morning at 10:23 UTC: runs `refresh_issue.py` with the workflow's own token. It holds no secret |
 
 The scripts' tests are in `backend/tests/infra/`. Each runs its script against a stand-in for the command it drives, so they never reach Fly. `test_fly_config.py` starts the application's settings from each configuration file as a Fly machine would see them.
@@ -446,9 +450,63 @@ What these figures leave out:
 
 ## Previews
 
-Not built yet, and nothing for previews exists on Fly. [Decision 0045](../docs/architecture/decisions/0045-a-maintainer-s-pull-request-gets-a-preview-at-one-of-ten-fixed-addresses-with-a-database-forked-from-a-nightly-copy-of-the-live-one.md) chose how a pull request gets a preview of the whole site, and [the plan](../docs/plans/pull-request-previews.md) orders the work.
+[Decision 0045](../docs/architecture/decisions/0045-a-maintainer-s-pull-request-gets-a-preview-at-one-of-ten-fixed-addresses-with-a-database-forked-from-a-nightly-copy-of-the-live-one.md) chose how a pull request gets a preview of the whole site, and [the plan](../docs/plans/pull-request-previews.md) orders the work. What has been made on Fly for previews is recorded in the plan, WS5. A trial on 2026-12-05 measured what the design rests on, and [the spike](../docs/architecture/decisions/spikes/pull-request-previews-on-fly.md) gives the commands that made its database app.
 
-A trial on 2026-12-05 made a database app and one preview app in the organisation `openantiquity`, and both were removed the same day. [The spike](../docs/architecture/decisions/spikes/pull-request-previews-on-fly.md) says what it measured and gives the commands that made the database app.
+### What a preview is
+
+There are ten slots, `01` to `10`. Slot `NN` is three things in the organisation `openantiquity`:
+
+- the app `openantiquity-preview-NN`, which runs the pull request's build at `https://openantiquity-preview-NN.fly.dev` with `infra/fly/preview.toml`. The app is never destroyed, because its address is registered with the sign-in providers;
+- the machine `preview-NN` in `openantiquity-previews-db`, a Postgres on a fork of the template volume, which carries the metadata `fly_process_group=preview-NN` and `pr=<number>`. The group gives it the address `preview-NN.process.openantiquity-previews-db.internal`, which the app's `DATABASE_URL` secret names with the database `site`;
+- that machine's volume, named `preview_NN`.
+
+`openantiquity-previews-db` also holds the machine and the volume named `template`, which hold the copy of the live database that every preview starts from. Nothing in this section touches either.
+
+`infra/fly_previews.py` does everything below, with its settings in `infra/fly/preview-slots.toml`. Every command takes `--dry-run`, which prints the `fly` commands and asks Fly nothing. It reads each app's deploy token from the environment, `FLY_TOKEN_PREVIEWS_DB` and `FLY_TOKEN_PREVIEW_01` to `_10`, and gives each `fly` only the token of the app it acts on, as `FLY_API_TOKEN`. When a token is unset, `fly` uses your own login, which is how the commands are run by hand.
+
+### How a pull request gets one
+
+`.github/workflows/preview.yml` runs when a pull request from a branch of this repository is opened, reopened, pushed to or closed. A pull request from a fork never runs it. The workflow uses the GitHub environment `preview`, which holds the eleven tokens.
+
+1. `claim --pr N` prints the pull request's slot. If a database machine already carries `pr=N`, that is the slot and nothing is made. Otherwise it takes the lowest slot with no `preview-NN` machine: it forks the template volume as `preview_NN` and runs the database machine `preview-NN` on the fork. Fly refuses a second machine of the same name in an app, so if another pull request took the slot meanwhile, the fork is destroyed and the next slot is tried. Then it waits, for up to `ready_wait_s`, for `pg_isready`, and drops the database `incoming`, which a fork taken during a nightly copy holds half made. When all ten are taken it exits with status 3, and the workflow's comment says so.
+2. `deploy --pr N --commit SHA` builds the commit on Fly's builder and deploys it to the slot's app as one machine. It passes the preview's address, its storage prefix `preview-NN` in the bucket `openantiquity-previews`, and the pull request's number as `FIELDCLUB_PREVIEW`. The release command makes the schema the pull request adds.
+3. The workflow asks the preview for `/healthz`, so the first visitor doesn't wait for a cold start, and writes one comment on the pull request with the address. Later runs edit the same comment.
+
+A later push deploys again to the same slot, and the database keeps what was made on the preview. A pull request that changes nothing outside `docs/`, `*.md` and `.github/`, apart from the workflow itself, gets no preview, and gives up the one it had.
+
+Runs for one pull request queue behind each other. Runs for different pull requests don't wait, because Fly's refusal of a duplicate name already keeps two of them out of one slot.
+
+### How a slot is given up
+
+When the pull request closes, `release --pr N` destroys every machine of the slot's app, then the database machine, then every volume named `preview_NN` in `openantiquity-previews-db`, each by id. It never destroys an app, never touches the template, and refuses a `fly` command for any app but the ten preview apps and `openantiquity-previews-db`. A pull request with no slot is not an error.
+
+### Seeing what holds each slot
+
+```sh
+uv run infra/fly_previews.py status
+```
+
+prints one line for each slot: `free`, or the pull request that holds it and when its database machine was made. The same is in `fly machine list --app openantiquity-previews-db`, where each slot's machine carries `pr` in its metadata.
+
+### Freeing a slot by hand
+
+For a pull request whose closing run failed, or one that should give its slot to another:
+
+```sh
+uv run infra/fly_previews.py --dry-run release --pr N   # what it would destroy
+uv run infra/fly_previews.py release --pr N
+```
+
+A slot whose machine carries no `pr`, which `status` shows as taken with no pull request recorded, is freed by destroying that machine and its `preview_NN` volume by id:
+
+```sh
+fly machine list --app openantiquity-previews-db
+fly machine destroy <id> --app openantiquity-previews-db --force
+fly volumes list --app openantiquity-previews-db
+fly volumes destroy <id> --app openantiquity-previews-db --yes
+```
+
+Never destroy the machine or volume named `template`, and never destroy an app.
 
 ## Google Cloud until the cut-over
 
