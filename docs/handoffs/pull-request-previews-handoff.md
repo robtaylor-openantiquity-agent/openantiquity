@@ -26,17 +26,9 @@ git status --short && git log --oneline -1
 uv run docs/scripts/doctool.py lint
 # Expect: 0 errors, 0 warnings
 fly apps list --org openantiquity
-# Expect four apps: openantiquity, openantiquity-jobs, openantiquity-preview-01, openantiquity-previews-db
-fly machine list --app openantiquity-previews-db
-# Expect one machine, db, stopped, running postgis/postgis:17-3.6
-fly volumes list --app openantiquity-previews-db
-# Expect one volume, pgdata, 30GB, in lhr
-fly machine list --app openantiquity-preview-01
-# Expect no machines
+# Expect two apps: openantiquity and openantiquity-jobs. Nothing for previews exists on Fly yet
 fly mpg list --org openantiquity
 # Expect one cluster, openantiquity, id d2gznoqz2n8opkm8
-test -s var/previews/postgres-password && echo "the previews' database password is here"
-# Expect that line, from the main checkout on the owner's Mac
 ```
 
 ## Done this session
@@ -44,9 +36,10 @@ test -s var/previews/postgres-password && echo "the previews' database password 
 | Commit | Subject | Notes |
 |---|---|---|
 | `6b792b7` | Open a spike on pull-request previews, with its first findings | Questions 1 to 3, all on a trial app with made-up data. Nothing touched the live site or its database |
-| this one | Record how pull requests get previews, and hand the build on | Decision 0045, the plan, this handoff, and a "Previews" section in `infra/README.md` that says what exists |
+| `135900c` | Record how pull requests get previews, and hand the build on | Decision 0045, the plan, this handoff, and a "Previews" section in `infra/README.md` |
+| this one | Say that the trial's two apps are gone | The owner asked for both to be removed, for cleanliness |
 
-On Fly, in the organisation `openantiquity`, the session made the app `openantiquity-previews-db`, with one small machine and a 30 GB volume, and the empty app `openantiquity-preview-01`. It read the live database's size, its largest tables and three counts with `fly mpg connect`, and changed nothing there. A fork of the live cluster was asked for once, on the Developer plan, and Fly refused it: no cluster was made.
+On Fly, in the organisation `openantiquity`, the session made a trial database app, `openantiquity-previews-db`, and the empty app `openantiquity-preview-01`. It removed both the same day at the owner's asking, so nothing for previews exists there. It read the live database's size, its largest tables and three counts with `fly mpg connect`, and changed nothing there. A fork of the live cluster was asked for once, on the Developer plan, and Fly refused it: no cluster was made.
 
 ## Open follow-ups (priority-ordered)
 
@@ -66,7 +59,7 @@ A fourth thing only the owner can do, and it can come last: a sign-in client for
 
 ### 3. WS1, the rest of the trial (a day, after follow-up 1)
 
-[The plan, WS1](../plans/pull-request-previews.md#ws1--the-rest-of-the-trial). The trial's database app is there to carry on with: start its machine with `fly machine start 83d1e61b676118 --app openantiquity-previews-db`.
+[The plan, WS1](../plans/pull-request-previews.md#ws1--the-rest-of-the-trial). The trial's database app was removed. The spike's last finding gives the commands that made it.
 
 ### 4. WS2, WS3, WS5 and WS6 (several days)
 
@@ -76,8 +69,8 @@ In the plan's order. WS5's steps are spread through the others, each when its tu
 
 - **Every step on Fly, Tigris, GitHub's secrets and Gandi is the main session's.** Sub-agents and workflow agents don't touch them and don't read `.env`. The organisation is `openantiquity` and the region `lhr`. The organisation `personal` holds the owner's unrelated apps: never list, name or touch them, and pass `--app` or `--org openantiquity` on every command.
 - **Never show a secret.** `fly mpg attach`, `fly storage create` and `fly tokens create` print one: send the output through a filter, or straight into the store that needs it. `fly secrets set NAME=- --app <app> --stage` reads a value from standard input.
-- **Never destroy one of the ten preview apps**, and never run `fly mpg destroy` on anything but a cluster the session made itself, by an id it has just read. The live cluster is `d2gznoqz2n8opkm8`.
-- **The previews' database password** was made without being shown. It is the secret `POSTGRES_PASSWORD` of `openantiquity-previews-db`, and a copy is in `var/previews/postgres-password` in the main checkout, which git ignores. A fork carries its source's roles, so every preview's Postgres will have the template's password.
+- **Once the ten preview apps are made, never destroy one.** A destroyed app's name is free for any Fly customer, and the names will be registered as sign-in callbacks. Never run `fly mpg destroy` on anything but a cluster the session made itself, by an id it has just read. The live cluster is `d2gznoqz2n8opkm8`.
+- **Make the database's password without showing it.** The trial piped `openssl rand -hex 24` into `fly secrets set POSTGRES_PASSWORD=- --app <app> --stage`, and kept a copy in an untracked file under `var/previews/` for the other stores that would need it. A fork carries its source's roles, so every preview's Postgres will have the template's password.
 - **Inside a database machine no password is needed.** `fly ssh console --app openantiquity-previews-db --machine <id> -C "psql -U postgres -Atc '<sql>'"` works, because the image trusts its own socket. On its first start the image sets itself up and restarts, so a connection in the first seconds is refused.
 - **`pg_dump` needs the cluster's direct address.** The login Fly attaches names the pooled host, `pgbouncer.<cluster>.flympg.net`. `config.database_address` shows the change to `direct.<cluster>.flympg.net`.
 - **Shell quoting through `fly ssh console -C` is fragile.** The session got round it by writing a script, sending it base64-encoded in the command, and running it there.

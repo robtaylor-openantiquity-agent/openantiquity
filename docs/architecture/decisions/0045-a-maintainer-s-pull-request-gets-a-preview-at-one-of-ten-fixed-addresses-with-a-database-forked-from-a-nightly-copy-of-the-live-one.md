@@ -20,7 +20,7 @@ Proposed, open the Context with one line on what the code does today.
 
 ## Context
 
-When this was written none of it was built. The site had one deployment, `openantiquity` on Fly, and its deploy workflow ran by hand from `main`. On Fly there were two things from a trial: the app `openantiquity-previews-db`, one stopped machine with an empty volume, and the empty app `openantiquity-preview-01`.
+When this was written none of it was built. The site had one deployment, `openantiquity` on Fly, and its deploy workflow ran by hand from `main`. A trial that day made a database app and one preview app on Fly, and both were removed once it had measured what it could.
 
 The owner asked on 2026-12-05 for a pull request by a maintainer to deploy a preview of the whole site. Changes to how findings are shown, edited and combined were coming, and those are hard to judge from tests alone.
 

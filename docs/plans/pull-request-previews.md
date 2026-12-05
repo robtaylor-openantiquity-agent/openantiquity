@@ -29,7 +29,7 @@ A pull request from a branch of the repository gets a preview of the whole site 
 - WS2 The template and the nightly copy: not started.
 - WS3 The previews script and the workflow: not started.
 - WS4 A preview says that it is one: not started. It needs nothing from Fly, so it can be built first.
-- WS5 Set-up: one of the ten apps exists, `openantiquity-preview-01`, and the trial's database app, `openantiquity-previews-db`. Nothing else.
+- WS5 Set-up: not started. Nothing for previews exists on Fly: the trial's two apps were removed the day they were made.
 - WS6 Documents: the decision, the spike and this plan are written.
 
 ## Workstreams
@@ -47,7 +47,7 @@ Each answer goes in the spike's Findings as it is found. Decision 0045 is still 
   - what a dump of a Managed Postgres database needs to restore on a plain one: who owns what, which extensions need a superuser, anything Fly's own;
   - that `fieldclub-release` finds nothing to add to the restored schema, and the application runs on it.
 - **The template's settings.** It has no replica and can be made again from the live database, so its write-ahead logging can be turned down. Measure what that saves on the restore.
-- **The template's size.** A fork keeps its source's size and a volume can't be made smaller. Make the template's volume about twice the database, and remove the 30 GB one from the trial.
+- **The template's size.** A fork keeps its source's size and a volume can't be made smaller. Make the template's volume about twice the database.
 - **A clean fork.** Find out whether a fork has to be taken with the template's machine stopped for the fork's database to start without replaying its log.
 - **A preview by hand, end to end.** Fork the template, start a Postgres machine on the fork, deploy the web app's image to `openantiquity-preview-01` against it, and check the release command, terrain from the live elevation bucket, and sign-in at the fixed address once a preview sign-in client exists.
 - **How a preview finds its database.** Either a name that stays the same for each app's database machine, or the machine's own address set as a secret when the app is taken.
@@ -121,13 +121,14 @@ A change to the application, test first. One setting marks a deployment as a pre
 
 ### WS5 — Set-up, with the owner's word at each step that touches production
 
-**Status:** One app of ten exists.
+**Status:** Not started.
 
 The owner agreed to the design on 2026-12-05. A new grant of access or a new key still waits for the owner's word when the step is reached.
 
 **Deliverables:**
 
-- The other nine apps, `openantiquity-preview-02` to `-10`, made once and never destroyed.
+- The ten apps, `openantiquity-preview-01` to `-10`, made once and never destroyed.
+- `openantiquity-previews-db`, which holds the template's machine and volume and each preview's database machine. The spike's last finding gives the commands the trial made it with.
 - `openantiquity-snapshot`, attached to the live cluster. `fly mpg attach` prints the secret it sets: send its output through a filter.
 - A bucket for previews' rendered tiles and photos, and one storage key that can write it and can only read `openantiquity-elevation`, set on the ten apps. `fly storage create` prints the key: capture it to an untracked file without showing it.
 - On each preview app: a session key of its own, and the database's password.

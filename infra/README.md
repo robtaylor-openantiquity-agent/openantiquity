@@ -446,12 +446,9 @@ What these figures leave out:
 
 ## Previews
 
-Not built yet. [Decision 0045](../docs/architecture/decisions/0045-a-maintainer-s-pull-request-gets-a-preview-at-one-of-ten-fixed-addresses-with-a-database-forked-from-a-nightly-copy-of-the-live-one.md) chose how a pull request gets a preview of the whole site, and [the plan](../docs/plans/pull-request-previews.md) orders the work. Two things from the trial of 2026-12-05 exist on Fly, in the organisation `openantiquity`:
+Not built yet, and nothing for previews exists on Fly. [Decision 0045](../docs/architecture/decisions/0045-a-maintainer-s-pull-request-gets-a-preview-at-one-of-ten-fixed-addresses-with-a-database-forked-from-a-nightly-copy-of-the-live-one.md) chose how a pull request gets a preview of the whole site, and [the plan](../docs/plans/pull-request-previews.md) orders the work.
 
-- **`openantiquity-previews-db`**: one stopped `shared-cpu-1x` machine named `db`, with 1 GB, running `postgis/postgis:17-3.6`, and a 30 GB volume `pgdata` that holds an empty database. It has no public address. Its `POSTGRES_PASSWORD` is a secret of the app, and a copy is in the untracked `var/previews/postgres-password` in the main checkout.
-- **`openantiquity-preview-01`**: an empty app, made to hold its name. The ten preview apps are never destroyed, because a destroyed app's name is free for any Fly customer to take.
-
-Neither is part of the live site. No machine of the live site or the jobs app knows of them, and nothing a visitor is sent depends on either.
+A trial on 2026-12-05 made a database app and one preview app in the organisation `openantiquity`, and both were removed the same day. [The spike](../docs/architecture/decisions/spikes/pull-request-previews-on-fly.md) says what it measured and gives the commands that made the database app.
 
 ## Google Cloud until the cut-over
 
