@@ -76,6 +76,9 @@ VOLUME_RETRY_S = 2
 # A slot's volume that nothing mounts and that is older than this belongs to
 # nobody. Younger, it may be a fork whose claim hasn't started its machine yet.
 OWNERLESS_AGE = timedelta(minutes=15)
+# The longest one `fly ssh console` into a database may take, so a hung call
+# can't overrun the claim's wait.
+SSH_TIMEOUT_S = 60
 LISTING_TRIES = 5
 LISTING_RETRY_S = 2
 
@@ -171,7 +174,8 @@ class Fly:
         if len(apps) != 1 or apps[0] not in self.settings.known_apps():
             # Every command names its app, and only one of the apps the settings list.
             raise SystemExit(f"Refusing a fly command for {apps or 'no app'}: {shlex.join(command)}")
-        if command[1:2] == ["apps"]:
+        # `app` is an alias of `apps`.
+        if command[1:2] in (["app"], ["apps"]):
             raise SystemExit(f"Refusing to act on an app itself: {shlex.join(command)}")
         return apps[0]
 
@@ -189,14 +193,24 @@ class Fly:
             env.update({name: os.environ[name] for name in TOKEN_NAMES if name in os.environ})
         return env
 
-    def run(self, *args: str, check: bool = True) -> subprocess.CompletedProcess[str]:
-        """Run a command that changes something. In a dry run, print it and report success."""
+    def run(
+        self, *args: str, check: bool = True, timeout: float | None = None
+    ) -> subprocess.CompletedProcess[str]:
+        """Run a command that changes something. In a dry run, print it and report success.
+
+        A command that runs past `timeout` seconds is stopped and reported as status 124.
+        """
         command = ["fly", *args]
         app = self._app_of(command)
         if self.dry_run:
             print(shlex.join(command))
             return subprocess.CompletedProcess(command, 0, "", "")
-        result = subprocess.run(command, env=self._env(app), capture_output=True, text=True, check=False)
+        try:
+            result = subprocess.run(
+                command, env=self._env(app), capture_output=True, text=True, check=False, timeout=timeout
+            )
+        except subprocess.TimeoutExpired:
+            result = subprocess.CompletedProcess(command, 124, "", f"timed out after {timeout} s")
         if check and result.returncode != 0:
             raise FlyError(f"fly {' '.join(args[:2])} failed for {app}: {result.stderr.strip()}")
         return result
@@ -274,8 +288,8 @@ def ownerless(settings: Settings, volumes: list[dict[str, Any]]) -> list[dict[st
 
     A claim that dies between its fork and its machine, or a release that dies
     between its database machine and its volumes, leaves one. The age keeps a
-    fork whose claim hasn't yet started its machine. A volume whose age fly
-    doesn't give is kept.
+    fork whose claim hasn't yet started its machine. A volume whose age or
+    attachment fly doesn't give is kept.
     """
     names = {settings.volume_name(slot) for slot in settings.names()}
     now = datetime.now(UTC)
@@ -284,6 +298,8 @@ def ownerless(settings: Settings, volumes: list[dict[str, Any]]) -> list[dict[st
         made = created(volume)
         if (
             _field(volume, "name") in names
+            # Fails closed: a listing without the field marks nothing.
+            and any(key.lower() == "attached_machine_id" for key in volume)
             and not _field(volume, "attached_machine_id")
             and "destroy" not in str(_field(volume, "state"))
             and made is not None
@@ -301,7 +317,11 @@ def sweep(fly: Fly) -> None:
             f"Removing {_field(volume, 'name')} {_field(volume, 'id')}, which belongs to nobody.",
             file=sys.stderr,
         )
-        destroy_volume(fly, str(_field(volume, "id")))
+        try:
+            destroy_volume(fly, str(_field(volume, "id")))
+        except SystemExit as refused:
+            # One leftover mustn't stop every pull request's claim and release.
+            print(f"Warning: {refused.code}", file=sys.stderr)
 
 
 def run_command(settings: Settings, slot: str, volume_id: str, pr: str) -> list[str]:
@@ -325,8 +345,14 @@ def run_command(settings: Settings, slot: str, volume_id: str, pr: str) -> list[
     return ["machine", "run", settings.image, *flags, "--", *settings.command]
 
 
-def in_database(fly: Fly, machine_id: str, command: Sequence[str]) -> subprocess.CompletedProcess[str]:
-    """Run a command inside a database machine. Its local connections need no password."""
+def in_database(
+    fly: Fly, machine_id: str, command: Sequence[str], timeout: float | None = None
+) -> subprocess.CompletedProcess[str]:
+    """Run a command inside a database machine. Its local connections need no password.
+
+    It is stopped after `timeout` seconds, SSH_TIMEOUT_S at most.
+    """
+    limit = SSH_TIMEOUT_S if timeout is None else min(SSH_TIMEOUT_S, timeout)
     return fly.run(
         "ssh",
         "console",
@@ -337,13 +363,16 @@ def in_database(fly: Fly, machine_id: str, command: Sequence[str]) -> subprocess
         "--command",
         shlex.join(command),
         check=False,
+        timeout=limit,
     )
 
 
 def wait_until_ready(fly: Fly, machine_id: str, wait_s: int) -> None:
     deadline = time.monotonic() + wait_s
     while True:
-        answer = in_database(fly, machine_id, ["pg_isready", "-U", "postgres"])
+        # A call that times out counts as not ready yet, and never runs past the deadline by much.
+        left = max(1.0, deadline - time.monotonic())
+        answer = in_database(fly, machine_id, ["pg_isready", "-U", "postgres"], timeout=left)
         if answer.returncode == 0 and (fly.dry_run or "accepting connections" in answer.stdout):
             return
         if time.monotonic() >= deadline:
@@ -361,7 +390,7 @@ def prepare(fly: Fly, machine_id: str, wait_s: int) -> None:
         sql = f"DROP DATABASE IF EXISTS {name} WITH (FORCE)"
         dropped = in_database(fly, machine_id, ["psql", "-U", "postgres", "-d", "postgres", "-c", sql])
         if dropped.returncode != 0:
-            raise FlyError(f"Dropping {name} failed: {dropped.stderr.strip()}")
+            raise FlyError(f"Dropping {name} failed: {dropped.stderr.strip() or 'fly said nothing'}")
 
 
 def template_volume(fly: Fly) -> str:
@@ -385,7 +414,7 @@ def destroy_volume(fly: Fly, volume_id: str) -> None:
         if attempt < VOLUME_TRIES:
             time.sleep(VOLUME_RETRY_S)
     raise FlyError(
-        f"The volume {volume_id} is left in {fly.settings.db_app}: fly would not destroy it "
+        f"the volume {volume_id} is left in {fly.settings.db_app}: fly would not destroy it "
         f"({stderr}). Once nothing mounts it and it is 15 minutes old, the next claim "
         "or release removes it, or destroy it by hand."
     )
@@ -560,9 +589,13 @@ def free(fly: Fly, slot: str, database: dict[str, Any]) -> None:
     for machine in app_machines:
         destroy_machine(fly, settings.app(slot), str(_field(machine, "id")))
     destroy_machine(fly, settings.db_app, str(_field(database, "id")))
+    # The database machine is gone, so the slot is free whatever happens to its volumes.
     for volume in volumes:
         assert _field(volume, "name") != settings.template
-        destroy_volume(fly, str(_field(volume, "id")))
+        try:
+            destroy_volume(fly, str(_field(volume, "id")))
+        except SystemExit as refused:
+            print(f"Warning: slot {slot} is free, but {refused.code}", file=sys.stderr)
 
 
 def release(fly: Fly, pr: str) -> None:

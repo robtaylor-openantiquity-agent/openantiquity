@@ -112,6 +112,9 @@ elif args[:2] == ["volumes", "destroy"]:
     app["volumes"] = [v for v in app["volumes"] if v["id"] != args[2]]
 elif args[:2] == ["ssh", "console"]:
     command = value("--command", "-C")
+    if state.get("hang_on") and state["hang_on"] in command:
+        import time
+        time.sleep(30)
     if "pg_isready" in command:
         if state.get("isready_silent"):
             pass
@@ -672,9 +675,35 @@ def test_a_volume_that_won_t_go_is_named_as_left(fly: Fly) -> None:
 
     result = run(fly, "release", "--pr", "42")
 
-    assert result.returncode != 0
+    # The database machine is gone, so the slot is free: the release succeeds and warns.
+    assert result.returncode == 0, result.stderr
+    assert [m["name"] for m in fly.machines()] == ["template"]
     assert "vol_3" in result.stderr
-    assert "left" in result.stderr
+    assert "next claim or release removes it" in result.stderr
+    assert "held" not in result.stderr
+
+
+def test_a_leftover_fly_won_t_destroy_doesn_t_stop_a_claim(fly: Fly) -> None:
+    fly.add(DB_APP, "volumes", slot_volume(4, "vol_old", 30))
+    fly.update(volume_destroy_failures=4)
+
+    result = run(fly, "claim", "--pr", "42")
+
+    assert result.returncode == 0, result.stderr
+    assert result.stdout.strip().splitlines()[-1] == "01"
+    assert "vol_old" in result.stderr
+
+
+def test_a_volume_with_no_attachment_field_is_kept(fly: Fly) -> None:
+    """A renamed field must not mark every running preview's volume as nobody's."""
+    volume = slot_volume(4, "vol_unknown", 60)
+    del volume["attached_machine_id"]
+    fly.add(DB_APP, "volumes", volume)
+
+    result = run(fly, "release", "--pr", "42")
+
+    assert result.returncode == 0, result.stderr
+    assert "vol_unknown" in [v["id"] for v in fly.volumes()]
 
 
 def test_a_release_run_again_after_dying_half_way_finishes(fly: Fly) -> None:
@@ -797,6 +826,8 @@ def load_script() -> Any:
         ["fly", "machine", "list", "--app", "openantiquity-jobs", "--json"],
         ["fly", "machine", "list", "--json"],
         ["fly", "apps", "destroy", "openantiquity-preview-01", "--app", "openantiquity-preview-01"],
+        # `app` is an alias of `apps`.
+        ["fly", "app", "destroy", "openantiquity-preview-01", "--app", "openantiquity-preview-01"],
     ],
 )
 def test_no_command_reaches_an_app_outside_the_eleven_or_acts_on_an_app_itself(command: list[str]) -> None:
@@ -805,3 +836,33 @@ def test_no_command_reaches_an_app_outside_the_eleven_or_acts_on_an_app_itself(c
 
     with pytest.raises(SystemExit):
         fly._app_of(command)
+
+
+# A `fly ssh console` that hangs
+
+
+def claim_in_process(fly: Fly, monkeypatch: pytest.MonkeyPatch, *args: str) -> Any:
+    """Run `claim` in this process, with a one-second limit on each call into a database."""
+    script = load_script()
+    monkeypatch.setattr(script, "SSH_TIMEOUT_S", 1)
+    monkeypatch.setenv("PATH", f"{fly.bin}{os.pathsep}{os.environ['PATH']}")
+    monkeypatch.setenv("FAKE_FLY_STATE", str(fly.state_path))
+    monkeypatch.setenv("FAKE_FLY_LOG", str(fly.log))
+    return script.main(["claim", "--pr", "42", *args])
+
+
+def test_a_hung_pg_isready_counts_as_not_ready(fly: Fly, monkeypatch: pytest.MonkeyPatch) -> None:
+    fly.update(hang_on="pg_isready")
+
+    with pytest.raises(SystemExit, match="pg_isready"):
+        claim_in_process(fly, monkeypatch, "--wait", "2")
+
+    assert len(made(fly, "ssh", "console")) >= 2
+    assert drops(fly) == []
+
+
+def test_a_hung_drop_fails_the_claim_and_says_so(fly: Fly, monkeypatch: pytest.MonkeyPatch) -> None:
+    fly.update(hang_on="DROP")
+
+    with pytest.raises(SystemExit, match="timed out"):
+        claim_in_process(fly, monkeypatch)
