@@ -36,10 +36,15 @@ command = [
   "-c", "shared_buffers=256MB",
   "-c", "maintenance_work_mem=256MB",
 ]
-# The copy of the live database the previews use, and the one a nightly copy
-# is being made into, which a fork taken mid-copy holds half made.
+# The copy of the live database the previews use.
 site_database = "site"
-incoming_database = "incoming"
+# What a nightly copy leaves while it runs: the copy half made, and the last
+# one set aside. A fork taken then holds them, and `claim` drops them.
+leftover_databases = ["incoming", "site_old"]
+# `fly machine run` has no flag for these, so they go as --machine-config,
+# which merges with the other flags. Postgres gets time to stop cleanly.
+stop_timeout = "120s"
+stop_signal = "SIGINT"
 # How long, in seconds, `claim` waits for a new database to accept
 # connections. The trial's fork took 103 s to replay its log.
 ready_wait_s = 300

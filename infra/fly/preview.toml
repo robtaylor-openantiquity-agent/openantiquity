@@ -6,6 +6,7 @@
 #   --app openantiquity-preview-NN
 #   --dockerfile infra/Dockerfile, built from the repository root
 #   --ha=false, so a preview is one machine
+#   --no-public-ips, since each app's addresses are allocated once, at set-up
 #   --env FIELDCLUB_PUBLIC_URL=https://openantiquity-preview-NN.fly.dev
 #   --env FIELDCLUB_S3_PREFIX=preview-NN
 #   --env FIELDCLUB_PREVIEW=<the pull request's number>

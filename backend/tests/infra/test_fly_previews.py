@@ -214,6 +214,9 @@ def test_claim_takes_the_lowest_free_slot_and_starts_its_database_on_a_fork(fly:
     assert flag(started, "--vm-size") == ["shared-cpu-1x"]
     assert flag(started, "--vm-memory") == ["1024"]
     assert flag(started, "--env") == ["PGDATA=/var/lib/postgresql/data/pgdata"]
+    # Postgres gets time to shut down cleanly when the machine is stopped.
+    (config,) = flag(started, "--machine-config")
+    assert json.loads(config) == {"stop_config": {"timeout": "120s", "signal": "SIGINT"}}
     command = started[started.index("--") + 1 :]
     assert command[:3] == ["postgres", "-c", "wal_level=minimal"]
 
@@ -228,7 +231,9 @@ def test_claim_waits_for_the_database_and_drops_a_half_made_copy(fly: Fly) -> No
     assert machine_id == next(m["id"] for m in fly.machines() if m["name"] == "preview-01")
     asked = [flag(command, "--command")[0] for command in entered]
     assert "pg_isready -U postgres" in asked[0]
-    assert "DROP DATABASE IF EXISTS incoming WITH (FORCE)" in asked[-1]
+    # Both leftovers of a nightly copy the fork may hold.
+    assert "DROP DATABASE IF EXISTS incoming WITH (FORCE)" in " ".join(asked[1:])
+    assert "DROP DATABASE IF EXISTS site_old WITH (FORCE)" in " ".join(asked[1:])
 
 
 def test_a_second_claim_for_the_same_pull_request_makes_nothing(fly: Fly) -> None:
@@ -314,6 +319,8 @@ def test_deploy_sends_the_commit_to_the_pull_request_s_app(fly: Fly) -> None:
     assert flag(deploy, "--wait-timeout") == ["10m"]
     assert "--remote-only" in deploy
     assert "--ha=false" in deploy
+    # The apps' addresses are allocated once, at set-up; a deploy never adds one.
+    assert "--no-public-ips" in deploy
     assert flag(deploy, "--env") == [
         "FIELDCLUB_PUBLIC_URL=https://openantiquity-preview-03.fly.dev",
         "FIELDCLUB_S3_PREFIX=preview-03",

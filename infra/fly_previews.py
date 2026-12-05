@@ -89,7 +89,9 @@ class Settings:
     pgdata: str
     command: list[str]
     site_database: str
-    incoming_database: str
+    leftover_databases: list[str]
+    stop_timeout: str
+    stop_signal: str
     ready_wait_s: int
 
     @classmethod
@@ -109,7 +111,9 @@ class Settings:
             pgdata=db["pgdata"],
             command=[str(part) for part in db["command"]],
             site_database=db["site_database"],
-            incoming_database=db["incoming_database"],
+            leftover_databases=[str(name) for name in db["leftover_databases"]],
+            stop_timeout=db["stop_timeout"],
+            stop_signal=db["stop_signal"],
             ready_wait_s=int(db["ready_wait_s"]),
         )
         assert 1 <= settings.slots <= 99, "a slot is two digits"
@@ -117,6 +121,8 @@ class Settings:
         assert settings.pgdata.startswith(settings.mount + "/"), "PGDATA is inside the volume"
         # The template's name must never be one a slot could have.
         assert not settings.template.startswith("preview"), "the template's name is not a slot's"
+        assert settings.site_database not in settings.leftover_databases, "the site's copy is never dropped"
+        assert all(re.fullmatch(r"[a-z_]+", name) for name in settings.leftover_databases)
         return settings
 
     def names(self) -> list[str]:
@@ -260,6 +266,8 @@ def run_command(settings: Settings, slot: str, volume_id: str, pr: str) -> list[
     # which the slot's app's DATABASE_URL already holds.
     flags += ["--metadata", f"{GROUP_KEY}={group}", "--metadata", f"{PR_KEY}={pr}"]
     flags += ["--restart", "always", "--detach"]
+    stop = {"stop_config": {"timeout": settings.stop_timeout, "signal": settings.stop_signal}}
+    flags += ["--machine-config", json.dumps(stop)]
     # `--` ends fly's own flags, so postgres's `-c` reach postgres.
     return ["machine", "run", settings.image, *flags, "--", *settings.command]
 
@@ -294,13 +302,13 @@ def wait_until_ready(fly: Fly, machine_id: str, wait_s: int) -> None:
 
 
 def prepare(fly: Fly, machine_id: str, wait_s: int) -> None:
-    """Wait for a new database, and drop the copy a nightly refresh was making when it was forked."""
+    """Wait for a new database, and drop what a nightly copy running when it was forked left."""
     wait_until_ready(fly, machine_id, wait_s)
-    settings = fly.settings
-    sql = f"DROP DATABASE IF EXISTS {settings.incoming_database} WITH (FORCE)"
-    dropped = in_database(fly, machine_id, ["psql", "-U", "postgres", "-d", "postgres", "-c", sql])
-    if dropped.returncode != 0:
-        raise FlyError(f"Dropping {settings.incoming_database} failed: {dropped.stderr.strip()}")
+    for name in fly.settings.leftover_databases:
+        sql = f"DROP DATABASE IF EXISTS {name} WITH (FORCE)"
+        dropped = in_database(fly, machine_id, ["psql", "-U", "postgres", "-d", "postgres", "-c", sql])
+        if dropped.returncode != 0:
+            raise FlyError(f"Dropping {name} failed: {dropped.stderr.strip()}")
 
 
 def template_volume(fly: Fly) -> str:
@@ -406,6 +414,8 @@ def deploy_command(settings: Settings, slot: str, pr: str, commit: str) -> list[
         str(DOCKERFILE),
         "--remote-only",
         "--ha=false",
+        # The apps' addresses are allocated once, at set-up.
+        "--no-public-ips",
         "--image-label",
         commit,
         "--wait-timeout",
