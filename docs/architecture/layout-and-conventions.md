@@ -289,6 +289,7 @@ Runtime data and storage:
 | `FIELDCLUB_S3_PREFIX` | empty | A folder inside the bucket |
 | `FIELDCLUB_S3_NAMESPACE_BUCKETS` | `{}` | JSON mapping a namespace to a bucket of its own, such as `{"media": "<photos bucket>"}`. Only with `s3` |
 | `FIELDCLUB_REPORT_EMAIL` | unset | The address the "Report a problem" form's email link writes to. Unset, the form offers GitHub and copying the text |
+| `FIELDCLUB_PREVIEW` | unset | The number of the pull request this deployment is a preview of, as digits, such as `123`. Set, every page shows the preview banner, every answer carries `X-Robots-Tag: noindex`, no mail is sent whatever `FIELDCLUB_MAIL_BACKEND` says, so the emailed link isn't offered, and `/meta` gives the number as `app.preview_pull_request`. Unset or empty on the live site |
 
 Outbound HTTP and ingest:
 
@@ -352,7 +353,7 @@ Settings refuse to load a bad combination, so a process with one never starts. `
 | Anything kept in S3 without `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY` and `AWS_ENDPOINT_URL_S3` | Always |
 | `smtp` mail without `FIELDCLUB_SMTP_HOST` and `FIELDCLUB_MAIL_FROM` | Always |
 
-A value outside its field's range or pattern fails pydantic's validation instead. That covers a `FIELDCLUB_REPORT_EMAIL` that isn't one plain address, and the patterns on `FIELDCLUB_REDIRECT_HOSTS`, `FIELDCLUB_TERMS_URL`, `FIELDCLUB_MICROSOFT_TENANT`, `FIELDCLUB_FACEBOOK_GRAPH_VERSION` and `FIELDCLUB_CLIENT_IP_HEADER`. `database_address` raises `ConfigError` for a database URL that isn't PostgreSQL on psycopg.
+A value outside its field's range or pattern fails pydantic's validation instead. That covers a `FIELDCLUB_REPORT_EMAIL` that isn't one plain address, a `FIELDCLUB_PREVIEW` that isn't digits with no leading zero, and the patterns on `FIELDCLUB_REDIRECT_HOSTS`, `FIELDCLUB_TERMS_URL`, `FIELDCLUB_MICROSOFT_TENANT`, `FIELDCLUB_FACEBOOK_GRAPH_VERSION` and `FIELDCLUB_CLIENT_IP_HEADER`. `database_address` raises `ConfigError` for a database URL that isn't PostgreSQL on psycopg.
 
 `create_app()` also calls `Settings.require_signing_key()`, so the API won't serve in production without a key, while a job that signs nothing starts without one.
 

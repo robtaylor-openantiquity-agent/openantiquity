@@ -132,6 +132,8 @@ Only answers that are the same for everyone are publicly cacheable:
 
 `security.SecurityHeadersMiddleware` adds to every response that hasn't set its own: `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`, `Referrer-Policy: strict-origin-when-cross-origin`, `Cross-Origin-Opener-Policy: same-origin`, `Permissions-Policy: camera=(), microphone=(), payment=(), usb=(), geolocation=(self)`, and, when `FIELDCLUB_PUBLIC_URL` is https, `Strict-Transport-Security: max-age=31536000; includeSubDomains`. The app can't tell https from the request itself, since the proxy speaks plain http to it.
 
+A preview of a pull request, one with `FIELDCLUB_PREVIEW` set, also sends `X-Robots-Tag: noindex` on every response, errors and responses that set their own headers included (`security.NOINDEX`). The live site sends no `X-Robots-Tag`.
+
 Every response also carries a `Content-Security-Policy`, from `security.content_security_policy`:
 
 | Directive | Allows |
@@ -364,6 +366,7 @@ Every tile carries an ETag and answers `If-None-Match` with 304 through one help
 | `contact` | `FIELDCLUB_CONTACT`, an email or web address, or null when it is unset or blank |
 | `commit` | The commit the running image was built from, 40 hex digits, read from `FLY_IMAGE_REF` by `config.commit_from_image`, which takes `registry.fly.io/<app>:<commit>` with or without `@sha256:<digest>` after it. Null off Fly or for any other form |
 | `report_email` | `FIELDCLUB_REPORT_EMAIL`, where the problem report's email link writes, or null. The report form is [The interface](interface.md)'s |
+| `preview_pull_request` | `FIELDCLUB_PREVIEW`, the number of the pull request this deployment is a preview of. Present only on a preview: the live site leaves the key out, and it is never null. The schema marks it optional |
 
 ### `auth`
 
@@ -475,7 +478,7 @@ The limits on a finding's line or shape and the curve's name, from `services.sha
 
 `parseMeta` (`src/api/meta.ts`) checks what the interface can't work without and throws `MetaError` for anything else:
 
-- `app.name`, `app.contribution_licence` and `app.contribution_licence_url` as text, and `app.contact`, `app.commit` and `app.report_email` each text or null, so each must be present;
+- `app.name`, `app.contribution_licence` and `app.contribution_licence_url` as text, and `app.contact`, `app.commit` and `app.report_email` each text or null, so each must be present, and `app.preview_pull_request` a whole number above 0 when present;
 - `auth.providers`, each with `id`, `label` and `enabled`, and `auth.age_bands`, a list of text when present;
 - every `vocab` list, each `sensitivity_levels` item's words and `exact_for`, each evidence kind's `follow_up`, each link term's `id` and `label`, each next step's `id`, words, `met_by` and `evidence_kinds`, and each record category's `id`, and its `colour` as something MapLibre reads (`isColour`);
 - `sources` a list, and `notices.field_visit_16_17` and `notices.find_reporting`;

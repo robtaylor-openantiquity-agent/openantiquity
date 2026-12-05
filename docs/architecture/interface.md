@@ -29,6 +29,8 @@ The shell asks for `/meta` first (`useMeta`, [API](api.md)). While it loads, `Bo
 
 `ReadyShell` always draws, whatever the route:
 
+- on a preview of a pull request, when `/meta` gives `app.preview_pull_request`, `PreviewBanner` first: a strip fixed across the top of the window, a region named "Test copy". The shell carries `data-preview` and starts below the strip, `--preview-height` down, which is 28 px, or 40 px on a phone where the words take two lines. The live site draws no strip and the shell fills the window;
+
 - a visually hidden `h1` with `/meta`'s `app.name`, and `NotificationAnnouncer`;
 - the mode rail on a desktop (`ModeRail.tsx`) or the tab bar on a phone (`TabBar.tsx`);
 - in `<main>`: `MapView` and the map layers of Explore, marking, second looks and scanning (`ExploreLayer`, `MarkLayer`, `ReviewLayer`, `ScanLayer`);

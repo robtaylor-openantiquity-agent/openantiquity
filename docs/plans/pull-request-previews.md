@@ -28,7 +28,7 @@ A pull request from a branch of the repository gets a preview of the whole site 
 - WS1 The rest of the trial: three questions open. They need the steps of WS5 that touch production.
 - WS2 The template and the nightly copy: not started.
 - WS3 The previews script and the workflow: not started.
-- WS4 A preview says that it is one: not started. It needs nothing from Fly, so it can be built first.
+- WS4 A preview says that it is one: built on the branch `preview-says-so`, waiting for review. `FIELDCLUB_PREVIEW` is the setting.
 - WS5 Set-up: not started. Nothing for previews exists on Fly: the trial's two apps were removed the day they were made.
 - WS6 Documents: the decision, the spike and this plan are written.
 
@@ -102,7 +102,7 @@ Each answer goes in the spike's Findings as it is found. Decision 0045 is still 
 
 ### WS4 — A preview says that it is one
 
-**Status:** Not started. It needs nothing from Fly.
+**Status:** Built on the branch `preview-says-so`, waiting for review before it lands. The setting is `FIELDCLUB_PREVIEW`, the pull request's number as digits.
 
 A change to the application, test first. One setting marks a deployment as a preview.
 
