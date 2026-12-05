@@ -82,12 +82,14 @@ On that day the live database was 7.8 GB, of which the record index was 7.4 GB. 
 - At most ten previews run at once. Each open one costs a small machine and a volume the size of the template's.
 - The whole live database is read once a night, for about three minutes.
 - The previews, their databases and the template share one password and the organisation's private network. Code in one preview can read and change another preview's database, and the template while its machine runs. It can't reach the live database, which needs a login no preview holds, and the live app answered nothing on the private network when a preview tried it.
+- The workflow runs the pull request's own copy of the previews script with all eleven tokens. Anyone who can push a branch to the repository can therefore use the database app's token to read the template, a copy of the whole live database, and can take or free any preview. This was accepted while the owner was the only person who could push.
 - There is more to run: the template, the app that copies into it, ten apps, eleven tokens and two sign-in clients.
 - Code nobody has reviewed can read the elevation bucket, which is open data, and holds the preview sign-in clients' secrets. It holds nothing of production's.
 
 ## Walk-back options
 
 - **Before anyone but the owner has an account** — either the privacy notice says that copies are made for testing, or the nightly copy leaves out what the site serves to nobody. The owner agreed to revisit it then.
+- **Before anyone but the owner can push a branch** — the `preview` environment asks for the owner's approval before a run reads its tokens, or the workflow runs the script from `main` and only builds the pull request's code.
 - **If ten is too many or too few** — the number of apps is a list in one script and one setting at each sign-in provider.
 - **If the nightly copy loads the live database too much** — copy the record index weekly, after the source refresh that changes it, and the rest nightly.
 - **If a minute for a new preview's database is too long** — share one copy of the record index, as the last alternative describes.
