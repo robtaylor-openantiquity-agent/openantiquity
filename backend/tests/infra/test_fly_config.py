@@ -22,6 +22,15 @@ from tests.helpers import settings
 REPO_ROOT = Path(__file__).resolve().parents[3]
 WEB = tomllib.loads((REPO_ROOT / "fly.toml").read_text())
 JOBS = tomllib.loads((REPO_ROOT / "infra" / "fly" / "jobs.toml").read_text())
+PREVIEW = tomllib.loads((REPO_ROOT / "infra" / "fly" / "preview.toml").read_text())
+# What `infra/fly_previews.py deploy` passes for slot 03, beside the file's own settings.
+# FIELDCLUB_PREVIEW is left out: the application may not know it yet, and ignores it.
+PREVIEW_DEPLOY = {
+    "FIELDCLUB_PUBLIC_URL": "https://openantiquity-preview-03.fly.dev",
+    "FIELDCLUB_S3_PREFIX": "preview-03",
+}
+# A preview app's own database, a machine in openantiquity-previews-db.
+PREVIEW_DATABASE = "postgres://postgres:pw@preview-03.process.openantiquity-previews-db.internal:5432/site"
 
 # What a machine has besides the file's settings: Fly's own variables and the
 # web app's secrets, with made-up values. A test of the jobs app removes what
@@ -89,7 +98,7 @@ def test_no_secret_is_written_in_either_file() -> None:
         "FIELDCLUB_APPLE_PRIVATE_KEY",
         "FIELDCLUB_DATABASE_URL",
     }
-    for env in (WEB["env"], JOBS["env"]):
+    for env in (WEB["env"], JOBS["env"], PREVIEW["env"]):
         assert not secrets & env.keys()
         assert not [name for name in env if name.startswith(("DEFRA_", "FLY_"))]
 
@@ -184,7 +193,7 @@ def test_the_service_listens_only_where_fly_s_proxy_reaches_it() -> None:
     """
     dockerfile = (REPO_ROOT / "infra" / "Dockerfile").read_text()
     assert "FIELDCLUB_HOST=0.0.0.0" in dockerfile
-    for config in (WEB, JOBS):
+    for config in (WEB, JOBS, PREVIEW):
         assert "FIELDCLUB_HOST" not in config.get("env", {})
 
 
@@ -192,3 +201,60 @@ def test_the_web_app_adds_nothing_to_the_mirror(machine: pytest.MonkeyPatch) -> 
     # It has no supply login, and its key only reads the elevation bucket.
     assert start(machine, WEB["env"]).terrain_api_fetch is False
     assert "FIELDCLUB_TERRAIN_API_FETCH" not in JOBS["env"]
+
+
+def test_a_preview_s_settings_start_the_service_on_its_own_database(machine: pytest.MonkeyPatch) -> None:
+    machine.setenv("FLY_APP_NAME", "openantiquity-preview-03")
+    machine.setenv("DATABASE_URL", PREVIEW_DATABASE)
+
+    config = start(machine, PREVIEW["env"] | PREVIEW_DEPLOY)
+
+    assert config.env is Environment.PROD
+    assert config.public_url == "https://openantiquity-preview-03.fly.dev"
+    assert "openantiquity-previews-db.internal" in config.database_url
+    assert "flympg" not in config.database_url
+    # Every preview shares one bucket, each under its own prefix, photos too.
+    assert config.s3_bucket == "openantiquity-previews"
+    assert config.s3_prefix == "preview-03"
+    assert config.s3_namespace_buckets == {}
+    # It reads the live elevation and adds nothing to it.
+    assert config.terrain_mirror == WEB["env"]["FIELDCLUB_TERRAIN_MIRROR"]
+    assert config.terrain_national == WEB["env"]["FIELDCLUB_TERRAIN_NATIONAL"]
+    assert config.terrain_api_fetch is False
+    assert config.redirect_hosts == []
+
+
+def test_what_a_deploy_passes_is_not_written_in_the_preview_s_file() -> None:
+    assert "app" not in PREVIEW
+    assert "build" not in PREVIEW
+    for name in (*PREVIEW_DEPLOY, "FIELDCLUB_PREVIEW", "FIELDCLUB_REDIRECT_HOSTS"):
+        assert name not in PREVIEW["env"]
+    assert PREVIEW["primary_region"] == WEB["primary_region"]
+
+
+def test_a_preview_is_one_machine_that_suspends() -> None:
+    service = PREVIEW["http_service"]
+    (vm,) = PREVIEW["vm"]
+
+    assert service["auto_stop_machines"] == "suspend"
+    assert service["min_machines_running"] == 0
+    assert service["force_https"] is True
+    assert service["internal_port"] == WEB["http_service"]["internal_port"]
+    assert [check["path"] for check in service["checks"]] == ["/healthz"]
+    assert int(vm["memory"].removesuffix("gb")) <= 2
+    assert "swap_size_mb" not in PREVIEW
+
+
+def test_a_preview_s_release_makes_the_schema_and_skips_the_mirror_check() -> None:
+    assert PREVIEW["deploy"]["release_command"] == "python -m fieldclub.db"
+    assert (REPO_ROOT / "backend" / "src" / "fieldclub" / "db.py").is_file()
+
+
+def test_a_preview_shares_the_live_site_s_numbers() -> None:
+    """preview.toml leaves fly.toml to argue the numbers they share, so they must stay the same."""
+    shared = [name for name in PREVIEW["env"] if name.startswith(("FIELDCLUB_EVENTS_", "FIELDCLUB_TERRAIN_"))]
+    shared += ["FIELDCLUB_SHUTDOWN_GRACE_S", "FIELDCLUB_CLIENT_IP_HEADER", "FIELDCLUB_TERMS_URL"]
+    for name in shared:
+        assert PREVIEW["env"][name] == WEB["env"][name], name
+    assert PREVIEW["http_service"]["concurrency"] == WEB["http_service"]["concurrency"]
+    assert PREVIEW["kill_timeout"] == WEB["kill_timeout"]

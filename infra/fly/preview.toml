@@ -1,0 +1,97 @@
+# A pull request's preview on Fly.io: the web app's configuration for one of
+# the ten apps openantiquity-preview-01 to -10 (Decision 0045). Never deploy it
+# by hand with `fly deploy`: `uv run infra/fly_previews.py deploy` does, and
+# passes what differs between previews and what this file can't know:
+#
+#   --app openantiquity-preview-NN
+#   --dockerfile infra/Dockerfile, built from the repository root
+#   --ha=false, so a preview is one machine
+#   --env FIELDCLUB_PUBLIC_URL=https://openantiquity-preview-NN.fly.dev
+#   --env FIELDCLUB_S3_PREFIX=preview-NN
+#   --env FIELDCLUB_PREVIEW=<the pull request's number>
+#
+# It is the live site's fly.toml with what makes it the live site taken out.
+# fly.toml argues the numbers they share. infra/README.md, "Previews", is the
+# runbook.
+#
+# Keys are as Fly's configuration reference names them:
+# https://docs.fly.io/reference/configuration
+
+primary_region = "lhr"
+kill_signal = "SIGTERM"
+kill_timeout = 10
+
+[deploy]
+  # The schema step alone: a preview's database is a fork of a copy of the
+  # live one, so it only needs what the pull request adds. fieldclub-release
+  # would also check the elevation mirror, which previews only read.
+  release_command = "python -m fieldclub.db"
+  release_command_timeout = "15m"
+  strategy = "rolling"
+
+  [deploy.release_command_vm]
+    size = "shared-cpu-1x"
+    memory = "1gb"
+
+# Every non-secret setting a preview shares with the others. Each preview
+# app's secrets are its own, set once (docs/plans/pull-request-previews.md,
+# WS5), never here: FIELDCLUB_SECRET_KEY; DATABASE_URL, naming the slot's
+# database machine, preview-NN.process.openantiquity-previews-db.internal,
+# and the database `site`; AWS_ACCESS_KEY_ID and AWS_SECRET_ACCESS_KEY, for
+# one key that can write the previews' bucket and only read the elevation;
+# and the secrets of the sign-in clients made for previews.
+[env]
+  FIELDCLUB_ENV = "prod"
+  FIELDCLUB_LOG_LEVEL = "INFO"
+  FIELDCLUB_CONTACT = "fieldclub@shape.build"
+  FIELDCLUB_TERMS_URL = "/about#terms"
+  FIELDCLUB_CLIENT_IP_HEADER = "Fly-Client-IP"
+  # One bucket for every preview, which the live site never reads. Each slot
+  # keeps its rendered tiles and its photos under its own prefix, preview-NN,
+  # which the deploy passes.
+  FIELDCLUB_STORAGE_BACKEND = "s3"
+  FIELDCLUB_S3_BUCKET = "openantiquity-previews"
+  # The live site's elevation, which a preview only reads.
+  FIELDCLUB_TERRAIN_MIRROR = "s3://openantiquity-elevation/england/mirror"
+  FIELDCLUB_TERRAIN_NATIONAL = "s3://openantiquity-elevation/england/national"
+  FIELDCLUB_TERRAIN_API_FETCH = "false"
+  FIELDCLUB_TERRAIN_RENDER_QUEUE = "16"
+  # One machine against a small Postgres of its own.
+  FIELDCLUB_DB_POOL_SIZE = "4"
+  FIELDCLUB_DB_MAX_OVERFLOW = "4"
+  FIELDCLUB_EVENTS_MAX_STREAM_S = "540"
+  FIELDCLUB_EVENTS_MAX_STREAMS = "26"
+  FIELDCLUB_EVENTS_MAX_PER_ADDRESS = "6"
+  FIELDCLUB_SHUTDOWN_GRACE_S = "5"
+  AWS_ENDPOINT_URL_S3 = "https://fly.storage.tigris.dev"
+  AWS_REGION = "auto"
+  # Once the previews' sign-in clients exist, their ids go here, the same for
+  # all ten apps, and their secrets are set on each app.
+  # FIELDCLUB_GOOGLE_CLIENT_ID = "<id>"
+  # FIELDCLUB_OSM_CLIENT_ID = "<id>"
+
+[http_service]
+  internal_port = 8080
+  force_https = true
+  # Suspended when nobody is looking, and resumed in about half a second.
+  auto_stop_machines = "suspend"
+  auto_start_machines = true
+  min_machines_running = 0
+
+  [http_service.concurrency]
+    type = "requests"
+    soft_limit = 20
+    hard_limit = 30
+
+  [[http_service.checks]]
+    grace_period = "10s"
+    interval = "30s"
+    timeout = "5s"
+    method = "GET"
+    path = "/healthz"
+
+# The live site's size, so a preview renders as fast as the site does. 2 GB is
+# the most a machine may have and still be suspended.
+[[vm]]
+  size = "shared-cpu-2x"
+  memory = "2gb"
