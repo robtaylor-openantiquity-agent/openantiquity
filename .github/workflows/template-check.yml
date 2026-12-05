@@ -4,9 +4,11 @@
 #
 # It holds one secret, FLY_TOKEN_PREVIEWS_DB: a deploy token for the app
 # openantiquity-previews-db alone, kept in the repository's `preview`
-# environment. With it the check reads the stamp on the template's database
-# over `fly ssh console`. It can't reach the live site, its database or the app
-# that makes the copy. A run that can't ask Fly fails, and raises nothing.
+# environment. With it the check starts the template's machine, which sleeps
+# between uses, reads the stamp on its database over `fly ssh console`, and
+# stops it again unless a copy is at work. It can't reach the live site, its
+# database or the app that makes the copy. A run that can't ask Fly, or fails
+# in any other way, fails and raises nothing.
 #
 # The copy runs once a day at an hour Fly chooses, so a copy two days old has
 # missed at least one night.
@@ -55,8 +57,8 @@ jobs:
             exit 1
           fi
 
-      # `age` exits 0 when the copy is fresh, 1 when it is stale or has no
-      # stamp, and 2 when Fly can't be asked. A new issue is given to the
+      # `age` exits 0 when the copy is fresh, 1 only when it is stale or has no
+      # stamp, and 2 for anything else. A new issue is given to the
       # repository's owner, who is then told of it.
       - name: Raise or close the issue
         env:
