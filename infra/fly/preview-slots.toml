@@ -1,0 +1,45 @@
+# The ten preview slots on Fly.io, read by infra/fly_previews.py. This is not
+# a fly.toml: the web app's configuration for a preview is preview.toml beside
+# it. A slot NN is the app `<app_prefix>NN`, the database machine
+# `preview-NN` in the database app, and that machine's volume `preview_NN`
+# (infra/README.md, "Previews"; Decision 0045).
+
+region = "lhr"
+# The apps are made once and never destroyed: the script never makes or
+# destroys an app, and acts on no app but these.
+app_prefix = "openantiquity-preview-"
+slots = 10
+
+[database]
+# Holds the template's machine and volume and each preview's database machine.
+app = "openantiquity-previews-db"
+# The volume each preview's database is forked from, refilled each night with
+# a copy of the live database. The script never destroys a machine or volume
+# of this name.
+template = "template"
+# The template's, so a fork starts on the same PostgreSQL and PostGIS.
+image = "postgis/postgis:17-3.6@sha256:5d4c5c5d10b415bec52b0b9cea1ae93ace3a451ff10ab8f8974988e336274452"
+size = "shared-cpu-1x"
+memory_mb = 1024
+mount = "/var/lib/postgresql/data"
+# A folder inside the volume, because the volume's root holds lost+found.
+pgdata = "/var/lib/postgresql/data/pgdata"
+# A preview's database can be made again from the template, so it is run as
+# the template is, with its write-ahead logging turned down.
+command = [
+  "postgres",
+  "-c", "wal_level=minimal",
+  "-c", "max_wal_senders=0",
+  "-c", "synchronous_commit=off",
+  "-c", "max_wal_size=4GB",
+  "-c", "checkpoint_timeout=30min",
+  "-c", "shared_buffers=256MB",
+  "-c", "maintenance_work_mem=256MB",
+]
+# The copy of the live database the previews use, and the one a nightly copy
+# is being made into, which a fork taken mid-copy holds half made.
+site_database = "site"
+incoming_database = "incoming"
+# How long, in seconds, `claim` waits for a new database to accept
+# connections. The trial's fork took 103 s to replay its log.
+ready_wait_s = 300

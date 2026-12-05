@@ -1,0 +1,539 @@
+#!/usr/bin/env -S uv run --script
+# /// script
+# requires-python = ">=3.12"
+# dependencies = []
+# ///
+# ruff: noqa: T201 - a command-line tool: what it prints is its output
+"""Give a pull request one of the ten preview apps on Fly.io, deploy it there, and give it up.
+
+    uv run infra/fly_previews.py [--dry-run] claim --pr N [--wait SECONDS]
+    uv run infra/fly_previews.py [--dry-run] deploy --pr N --commit SHA
+    uv run infra/fly_previews.py [--dry-run] release --pr N
+    uv run infra/fly_previews.py status
+
+    claim     print the pull request's slot, 01 to 10, taking the lowest free
+              one if it has none: fork the template volume and start the
+              slot's database machine on the fork. Exits 3 when all ten are taken
+    deploy    deploy the commit to the slot's app with infra/fly/preview.toml
+    release   destroy the slot's app's machines, its database machine and its
+              volumes. The app stays. A pull request with no slot is not an error
+    status    one line for each slot: free, or which pull request holds it
+
+Which pull request holds a slot is read from Fly and kept nowhere else: the
+slot's database machine, `preview-NN` in the database app, carries the
+metadata `pr=N`. Fly refuses a second machine of one name in an app, so two
+pull requests that pick the same free slot at once can't both have it: the
+one Fly refuses removes its fork and tries the next slot.
+
+Settings come from infra/fly/preview-slots.toml. `--dry-run` prints the fly
+commands instead of running them and asks Fly nothing, so the slot it shows is
+01 and the ids it can't know are placeholders.
+
+Nothing here reads or prints a secret. Each app's deploy token is read from
+the environment, `FLY_TOKEN_PREVIEWS_DB` for the database app and
+`FLY_TOKEN_PREVIEW_01` to `_10` for the preview apps, and reaches fly only as
+`FLY_API_TOKEN` in the environment of a fly that acts on that app. When it is
+unset, fly runs on the caller's own login.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import re
+import shlex
+import subprocess
+import sys
+import time
+import tomllib
+from collections.abc import Sequence
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any
+
+REPO_ROOT = Path(__file__).resolve().parent.parent
+SETTINGS = Path(__file__).resolve().parent / "fly" / "preview-slots.toml"
+PREVIEW_CONFIG = Path(__file__).resolve().parent / "fly" / "preview.toml"
+DOCKERFILE = Path(__file__).resolve().parent / "Dockerfile"
+
+# Exit statuses besides 0, 1 for a failure, and argparse's 2.
+ALL_TAKEN = 3
+COMMIT = re.compile(r"[0-9a-f]{40}")
+# What Fly says when an app already has a machine of the name asked for.
+NAME_TAKEN = "unique machine name violation"
+PR_KEY = "pr"
+GROUP_KEY = "fly_process_group"
+# Fly's own token variables. Only the one for the app acted on is passed on.
+TOKEN_NAMES = ("FLY_API_TOKEN", "FLY_ACCESS_TOKEN")
+DB_TOKEN = "FLY_TOKEN_PREVIEWS_DB"
+APP_TOKEN = "FLY_TOKEN_PREVIEW_{slot}"
+READY_INTERVAL_S = 5
+
+
+class FlyError(SystemExit):
+    """fly failed; what it said is in the message."""
+
+
+@dataclass(frozen=True)
+class Settings:
+    region: str
+    app_prefix: str
+    slots: int
+    db_app: str
+    template: str
+    image: str
+    size: str
+    memory_mb: int
+    mount: str
+    pgdata: str
+    command: list[str]
+    site_database: str
+    incoming_database: str
+    ready_wait_s: int
+
+    @classmethod
+    def read(cls, path: Path = SETTINGS) -> Settings:
+        data = tomllib.loads(path.read_text())
+        db = data["database"]
+        settings = cls(
+            region=data["region"],
+            app_prefix=data["app_prefix"],
+            slots=int(data["slots"]),
+            db_app=db["app"],
+            template=db["template"],
+            image=db["image"],
+            size=db["size"],
+            memory_mb=int(db["memory_mb"]),
+            mount=db["mount"],
+            pgdata=db["pgdata"],
+            command=[str(part) for part in db["command"]],
+            site_database=db["site_database"],
+            incoming_database=db["incoming_database"],
+            ready_wait_s=int(db["ready_wait_s"]),
+        )
+        assert 1 <= settings.slots <= 99, "a slot is two digits"
+        assert "@sha256:" in settings.image, "the database image is pinned by its digest"
+        assert settings.pgdata.startswith(settings.mount + "/"), "PGDATA is inside the volume"
+        # The template's name must never be one a slot could have.
+        assert not settings.template.startswith("preview"), "the template's name is not a slot's"
+        return settings
+
+    def names(self) -> list[str]:
+        return [f"{slot:02d}" for slot in range(1, self.slots + 1)]
+
+    def app(self, slot: str) -> str:
+        return f"{self.app_prefix}{slot}"
+
+    def machine_name(self, slot: str) -> str:
+        return f"preview-{slot}"
+
+    def volume_name(self, slot: str) -> str:
+        # Volume names take underscores, not hyphens.
+        return f"preview_{slot}"
+
+    def known_apps(self) -> frozenset[str]:
+        return frozenset([self.db_app, *(self.app(slot) for slot in self.names())])
+
+    def token_name(self, app: str) -> str:
+        if app == self.db_app:
+            return DB_TOKEN
+        slot = app.removeprefix(self.app_prefix)
+        assert self.app(slot) == app, app
+        assert slot in self.names(), app
+        return APP_TOKEN.format(slot=slot)
+
+
+class Fly:
+    """Runs fly against the apps the settings name, each with its own token, or prints what it would run."""
+
+    def __init__(self, settings: Settings, dry_run: bool) -> None:
+        self.settings = settings
+        self.dry_run = dry_run
+
+    def _app_of(self, command: Sequence[str]) -> str:
+        apps = [command[i + 1] for i, arg in enumerate(command) if arg == "--app"]
+        if len(apps) != 1 or apps[0] not in self.settings.known_apps():
+            # Every command names its app, and only one of the apps the settings list.
+            raise SystemExit(f"Refusing a fly command for {apps or 'no app'}: {shlex.join(command)}")
+        assert command[:1] != ["apps"], "the script never makes or destroys an app"
+        return apps[0]
+
+    def _env(self, app: str) -> dict[str, str]:
+        env = {
+            name: value
+            for name, value in os.environ.items()
+            if not name.startswith("FLY_TOKEN_") and name not in TOKEN_NAMES
+        }
+        token = os.environ.get(self.settings.token_name(app))
+        if token:
+            env["FLY_API_TOKEN"] = token
+        else:
+            # No token for this app: fly uses the caller's own login.
+            env.update({name: os.environ[name] for name in TOKEN_NAMES if name in os.environ})
+        return env
+
+    def run(self, *args: str, check: bool = True) -> subprocess.CompletedProcess[str]:
+        """Run a command that changes something. In a dry run, print it and report success."""
+        command = ["fly", *args]
+        app = self._app_of(command)
+        if self.dry_run:
+            print(shlex.join(command))
+            return subprocess.CompletedProcess(command, 0, "", "")
+        result = subprocess.run(command, env=self._env(app), capture_output=True, text=True, check=False)
+        if check and result.returncode != 0:
+            raise FlyError(f"fly {' '.join(args[:2])} failed for {app}: {result.stderr.strip()}")
+        return result
+
+    def stream(self, *args: str) -> int:
+        """Run a long command whose output the caller should see as it comes, such as a deploy."""
+        command = ["fly", *args]
+        app = self._app_of(command)
+        if self.dry_run:
+            print(shlex.join(command))
+            return 0
+        return subprocess.run(command, env=self._env(app), check=False).returncode
+
+    def listed(self, kind: str, app: str) -> list[dict[str, Any]]:
+        """`fly machine list` or `fly volumes list` as JSON. A dry run lists nothing."""
+        if self.dry_run:
+            return []
+        result = self.run(kind, "list", "--app", app, "--json")
+        found = json.loads(result.stdout or "[]")
+        assert isinstance(found, list), f"fly {kind} list gave {type(found).__name__}, not a list"
+        return found
+
+
+def _field(entry: dict[str, Any], name: str) -> Any:
+    return next((value for key, value in entry.items() if key.lower() == name), None)
+
+
+def metadata(machine: dict[str, Any]) -> dict[str, str]:
+    config = _field(machine, "config") or {}
+    return {str(k): str(v) for k, v in (_field(config, "metadata") or {}).items()}
+
+
+def pull_request(value: str) -> str:
+    if not re.fullmatch(r"[1-9][0-9]{0,8}", value):
+        raise argparse.ArgumentTypeError(f"{value!r} isn't a pull request's number")
+    return value
+
+
+def slot_machines(settings: Settings, machines: list[dict[str, Any]]) -> dict[str, dict[str, Any]]:
+    """Each taken slot's database machine, by slot. The template is never one."""
+    by_name = {settings.machine_name(slot): slot for slot in settings.names()}
+    taken: dict[str, dict[str, Any]] = {}
+    for machine in machines:
+        slot = by_name.get(str(_field(machine, "name")))
+        if slot is not None:
+            taken[slot] = machine
+    return taken
+
+
+def held_by(settings: Settings, machines: list[dict[str, Any]], pr: str) -> tuple[str, dict[str, Any]] | None:
+    """The slot whose database machine carries `pr=<pr>`, and the machine."""
+    for machine in machines:
+        if metadata(machine).get(PR_KEY) == pr and _field(machine, "name") == settings.template:
+            raise SystemExit(f"The template machine carries {PR_KEY}={pr}. Fix its metadata by hand.")
+    found = [
+        (slot, machine)
+        for slot, machine in slot_machines(settings, machines).items()
+        if metadata(machine).get(PR_KEY) == pr
+    ]
+    if len(found) > 1:
+        raise SystemExit(f"Pull request {pr} holds {len(found)} slots. Release it and claim again.")
+    return found[0] if found else None
+
+
+def run_command(settings: Settings, slot: str, volume_id: str, pr: str) -> list[str]:
+    """The `fly machine run` for a slot's database, on its fork."""
+    group = settings.machine_name(slot)
+    flags = ["--app", settings.db_app, "--region", settings.region, "--name", group]
+    flags += ["--vm-size", settings.size, "--vm-memory", str(settings.memory_mb)]
+    flags += [
+        "--volume",
+        f"{volume_id}:{settings.mount}",
+        "--env",
+        f"PGDATA={settings.pgdata}",
+    ]
+    # The group names the machine's address, preview-NN.process.<db app>.internal,
+    # which the slot's app's DATABASE_URL already holds.
+    flags += ["--metadata", f"{GROUP_KEY}={group}", "--metadata", f"{PR_KEY}={pr}"]
+    flags += ["--restart", "always", "--detach"]
+    # `--` ends fly's own flags, so postgres's `-c` reach postgres.
+    return ["machine", "run", settings.image, *flags, "--", *settings.command]
+
+
+def in_database(fly: Fly, machine_id: str, command: Sequence[str]) -> subprocess.CompletedProcess[str]:
+    """Run a command inside a database machine. Its local connections need no password."""
+    return fly.run(
+        "ssh",
+        "console",
+        "--app",
+        fly.settings.db_app,
+        "--machine",
+        machine_id,
+        "--command",
+        shlex.join(command),
+        check=False,
+    )
+
+
+def wait_until_ready(fly: Fly, machine_id: str, wait_s: int) -> None:
+    deadline = time.monotonic() + wait_s
+    while True:
+        answer = in_database(fly, machine_id, ["pg_isready", "-U", "postgres"])
+        if answer.returncode == 0 and (fly.dry_run or "accepting connections" in answer.stdout):
+            return
+        if time.monotonic() >= deadline:
+            raise SystemExit(
+                f"The database machine {machine_id} didn't pass pg_isready within {wait_s} s. "
+                f"It said: {(answer.stdout + answer.stderr).strip() or 'nothing'}"
+            )
+        time.sleep(min(READY_INTERVAL_S, max(0.0, deadline - time.monotonic())))
+
+
+def prepare(fly: Fly, machine_id: str, wait_s: int) -> None:
+    """Wait for a new database, and drop the copy a nightly refresh was making when it was forked."""
+    wait_until_ready(fly, machine_id, wait_s)
+    settings = fly.settings
+    sql = f"DROP DATABASE IF EXISTS {settings.incoming_database} WITH (FORCE)"
+    dropped = in_database(fly, machine_id, ["psql", "-U", "postgres", "-d", "postgres", "-c", sql])
+    if dropped.returncode != 0:
+        raise FlyError(f"Dropping {settings.incoming_database} failed: {dropped.stderr.strip()}")
+
+
+def template_volume(fly: Fly) -> str:
+    if fly.dry_run:
+        return "<template volume id>"
+    settings = fly.settings
+    found = [v for v in fly.listed("volumes", settings.db_app) if _field(v, "name") == settings.template]
+    if len(found) != 1:
+        raise SystemExit(f"{settings.db_app} has {len(found)} volumes named {settings.template}, not one.")
+    return str(_field(found[0], "id"))
+
+
+def destroy_volume(fly: Fly, volume_id: str) -> None:
+    fly.run("volumes", "destroy", volume_id, "--app", fly.settings.db_app, "--yes")
+
+
+def take(fly: Fly, slot: str, template_id: str, pr: str) -> str | None:
+    """Fork the template and start the slot's database on it.
+
+    Returns the machine's id, or None when another pull request took the slot first.
+    """
+    settings = fly.settings
+    forked = fly.run(
+        "volumes",
+        "fork",
+        template_id,
+        "--app",
+        settings.db_app,
+        "--name",
+        settings.volume_name(slot),
+        "--json",
+    )
+    fork_id = "<fork volume id>" if fly.dry_run else str(_field(json.loads(forked.stdout), "id"))
+    assert fork_id != template_id, "a fork is a new volume"
+    started = fly.run(*run_command(settings, slot, fork_id, pr), check=False)
+    if started.returncode == 0:
+        return "<machine id>" if fly.dry_run else machine_id_of(fly, slot, pr)
+    # Nothing runs on the fork, so it goes whatever went wrong.
+    destroy_volume(fly, fork_id)
+    if NAME_TAKEN in started.stderr:
+        print(f"Slot {slot} was taken meanwhile; trying the next.", file=sys.stderr)
+        return None
+    raise FlyError(f"Starting the database for slot {slot} failed: {started.stderr.strip()}")
+
+
+def machine_id_of(fly: Fly, slot: str, pr: str) -> str:
+    found = held_by(fly.settings, fly.listed("machine", fly.settings.db_app), pr)
+    if found is None or found[0] != slot:
+        raise SystemExit(f"Started slot {slot}'s database, but fly doesn't list it for pull request {pr}.")
+    return str(_field(found[1], "id"))
+
+
+def claim(fly: Fly, pr: str, wait_s: int) -> str:
+    settings = fly.settings
+    machines = fly.listed("machine", settings.db_app)
+    held = held_by(settings, machines, pr)
+    if held is not None:
+        return held[0]
+    taken = slot_machines(settings, machines)
+    free = [slot for slot in settings.names() if slot not in taken]
+    if not free:
+        raise SystemExit(ALL_TAKEN)
+    template_id = template_volume(fly)
+    for slot in free:
+        machine_id = take(fly, slot, template_id, pr)
+        if machine_id is not None:
+            prepare(fly, machine_id, wait_s)
+            return slot
+        if fly.dry_run:
+            break
+    raise SystemExit(ALL_TAKEN)
+
+
+def slot_of(fly: Fly, pr: str) -> str | None:
+    if fly.dry_run:
+        print(
+            "Dry run: Fly is not asked, so slot 01 stands for the pull request's slot.",
+            file=sys.stderr,
+        )
+        return "01"
+    held = held_by(fly.settings, fly.listed("machine", fly.settings.db_app), pr)
+    return held[0] if held else None
+
+
+def deploy_command(settings: Settings, slot: str, pr: str, commit: str) -> list[str]:
+    """Build the commit on Fly's builder and deploy it as one machine of the slot's app."""
+    app = settings.app(slot)
+    env = {
+        "FIELDCLUB_PUBLIC_URL": f"https://{app}.fly.dev",
+        "FIELDCLUB_S3_PREFIX": settings.machine_name(slot),
+        "FIELDCLUB_PREVIEW": pr,
+    }
+    return [
+        "deploy",
+        str(REPO_ROOT),
+        "--app",
+        app,
+        "--config",
+        str(PREVIEW_CONFIG),
+        # Given here rather than in preview.toml, so it doesn't depend on
+        # where fly resolves a path in the file from.
+        "--dockerfile",
+        str(DOCKERFILE),
+        "--remote-only",
+        "--ha=false",
+        "--image-label",
+        commit,
+        "--wait-timeout",
+        "10m",
+        *[flag for name, value in env.items() for flag in ("--env", f"{name}={value}")],
+    ]
+
+
+def deploy(fly: Fly, pr: str, commit: str) -> int:
+    slot = slot_of(fly, pr)
+    if slot is None:
+        raise SystemExit(f"Pull request {pr} has no preview. Run `claim --pr {pr}` first.")
+    print(f"Deploying {commit} to {fly.settings.app(slot)}.", file=sys.stderr)
+    return fly.stream(*deploy_command(fly.settings, slot, pr, commit))
+
+
+def release(fly: Fly, pr: str) -> None:
+    settings = fly.settings
+    if fly.dry_run:
+        slot, database = (
+            "01",
+            {"id": "<database machine id>", "name": settings.machine_name("01")},
+        )
+        app_machines = [{"id": "<app machine id>"}]
+        volumes = [{"id": "<volume id>", "name": settings.volume_name("01")}]
+    else:
+        held = held_by(settings, fly.listed("machine", settings.db_app), pr)
+        if held is None:
+            print(f"Pull request {pr} has no preview: nothing to release.")
+            return
+        slot, database = held
+        app_machines = fly.listed("machine", settings.app(slot))
+        volumes = fly.listed("volumes", settings.db_app)
+    for machine in app_machines:
+        fly.run(
+            "machine",
+            "destroy",
+            str(_field(machine, "id")),
+            "--app",
+            settings.app(slot),
+            "--force",
+        )
+    name = str(_field(database, "name"))
+    assert name == settings.machine_name(slot) != settings.template, name
+    fly.run(
+        "machine",
+        "destroy",
+        str(_field(database, "id")),
+        "--app",
+        settings.db_app,
+        "--force",
+    )
+    for volume in volumes:
+        if _field(volume, "name") == settings.volume_name(slot) != settings.template:
+            destroy_volume(fly, str(_field(volume, "id")))
+    print(f"Released slot {slot} from pull request {pr}.")
+
+
+def status(fly: Fly) -> None:
+    settings = fly.settings
+    taken = slot_machines(settings, fly.listed("machine", settings.db_app))
+    for slot in settings.names():
+        machine = taken.get(slot)
+        if machine is None:
+            print(f"{slot} free")
+            continue
+        pr = metadata(machine).get(PR_KEY)
+        holder = f"pull request {pr}" if pr else "taken, with no pull request recorded"
+        print(f"{slot} {holder}, since {_field(machine, 'created_at') or 'a time fly did not report'}")
+
+
+def build_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(
+        prog="fly_previews.py", description="Run OpenAntiquity's previews on Fly.io."
+    )
+    parser.add_argument(
+        "--dry-run",
+        action="store_true",
+        help="print the fly commands instead of running them",
+    )
+    commands = parser.add_subparsers(dest="command", required=True)
+    claim_parser = commands.add_parser(
+        "claim", help="print the pull request's slot, taking one if it has none"
+    )
+    claim_parser.add_argument("--pr", type=pull_request, required=True)
+    claim_parser.add_argument(
+        "--wait",
+        type=int,
+        help="seconds to wait for a new database (default: the settings' ready_wait_s)",
+    )
+    deploy_parser = commands.add_parser("deploy", help="deploy a commit to the pull request's slot")
+    deploy_parser.add_argument("--pr", type=pull_request, required=True)
+    deploy_parser.add_argument("--commit", required=True, help="the whole commit id to deploy")
+    commands.add_parser("release", help="give the pull request's slot up").add_argument(
+        "--pr", type=pull_request, required=True
+    )
+    commands.add_parser("status", help="what holds each slot")
+    return parser
+
+
+def main(argv: Sequence[str] | None = None) -> int:
+    args = build_parser().parse_args(argv)
+    fly = Fly(Settings.read(), dry_run=args.dry_run)
+    if args.command == "claim":
+        wait_s = fly.settings.ready_wait_s if args.wait is None else args.wait
+        try:
+            slot = claim(fly, args.pr, max(0, wait_s))
+        except SystemExit as stop:
+            if stop.code != ALL_TAKEN:
+                raise
+            print(
+                f"All {fly.settings.slots} previews are taken, so pull request {args.pr} has none.",
+                file=sys.stderr,
+            )
+            return ALL_TAKEN
+        print(slot)
+    elif args.command == "deploy":
+        if not COMMIT.fullmatch(args.commit):
+            raise SystemExit(f"{args.commit!r} isn't a whole commit id. Give all 40 characters.")
+        return deploy(fly, args.pr, args.commit)
+    elif args.command == "release":
+        release(fly, args.pr)
+    else:
+        if fly.dry_run:
+            raise SystemExit("status only reads, so it has no dry run.")
+        status(fly)
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
