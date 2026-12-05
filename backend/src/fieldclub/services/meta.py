@@ -197,7 +197,7 @@ def build_meta(
             contact=settings.contact.strip() or None,
             commit=settings.commit,
             report_email=settings.report_email,
-            preview_pull_request=settings.preview_pull_request,
+            preview_pull_request=settings.preview,
         ),
         auth=schema.AuthInfo(
             providers=[

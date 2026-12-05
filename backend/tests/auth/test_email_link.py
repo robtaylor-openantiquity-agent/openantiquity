@@ -497,14 +497,14 @@ def test_there_is_no_mailer_unless_one_is_chosen() -> None:
 
 def test_a_preview_has_no_mailer_whatever_the_mail_settings_say() -> None:
     smtp = {"mail_backend": "smtp", "smtp_host": "smtp.example", "mail_from": "a@example.org"}
-    assert get_mailer(settings(**smtp, preview_pull_request=12)) is None
-    assert get_mailer(settings(mail_backend="log", preview_pull_request=12)) is None
+    assert get_mailer(settings(**smtp, preview=12)) is None
+    assert get_mailer(settings(mail_backend="log", preview=12)) is None
 
 
 def test_a_preview_neither_offers_nor_sends_the_emailed_link(
     app: FastAPI, client_for: ClientFor, env: Callable[..., None]
 ) -> None:
-    env(MAIL_BACKEND="log", PUBLIC_URL=PUBLIC_URL, PREVIEW_PULL_REQUEST="12")
+    env(MAIL_BACKEND="log", PUBLIC_URL=PUBLIC_URL, PREVIEW="12")
     client = client_for(app)
     listed = client.get("/api/v1/meta").json()["auth"]["providers"]
     assert {item["id"]: item["enabled"] for item in listed}["email"] is False

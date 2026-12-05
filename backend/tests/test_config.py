@@ -753,3 +753,25 @@ def test_a_report_address_that_isn_t_one_is_refused(clean_env: pytest.MonkeyPatc
     clean_env.setenv("FIELDCLUB_REPORT_EMAIL", value)
     with pytest.raises(ValueError, match="FIELDCLUB_REPORT_EMAIL"):
         settings()
+
+
+def test_a_deployment_is_no_preview_unless_one_is_named(clean_env: pytest.MonkeyPatch) -> None:
+    assert settings().preview is None
+    assert not settings().is_preview
+    clean_env.setenv("FIELDCLUB_PREVIEW", "")
+    assert settings().preview is None
+
+
+def test_a_preview_is_named_by_its_pull_request_s_number(clean_env: pytest.MonkeyPatch) -> None:
+    clean_env.setenv("FIELDCLUB_PREVIEW", "123")
+    assert settings().preview == 123
+    assert settings().is_preview
+
+
+@pytest.mark.parametrize("value", ["abc", "12a", " 12", "12 ", "-3", "+12", "1_000", "12.0", "0", "007", "٣"])
+def test_a_preview_named_by_anything_but_a_pull_request_number_is_refused(
+    clean_env: pytest.MonkeyPatch, value: str
+) -> None:
+    clean_env.setenv("FIELDCLUB_PREVIEW", value)
+    with pytest.raises(ValueError, match="FIELDCLUB_PREVIEW"):
+        settings()

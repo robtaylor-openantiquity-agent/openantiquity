@@ -129,9 +129,7 @@ def test_hsts_is_sent_only_where_the_site_is_https(db: Session) -> None:
 
 @pytest.fixture
 def preview(built: TestClient, tmp_path: Path) -> Iterator[TestClient]:
-    app = create_app(
-        get_settings().model_copy(update={"frontend_dist": tmp_path, "preview_pull_request": 12})
-    )
+    app = create_app(get_settings().model_copy(update={"frontend_dist": tmp_path, "preview": 12}))
     with TestClient(app, base_url=BASE_URL, headers=WEB) as client:
         yield client
 

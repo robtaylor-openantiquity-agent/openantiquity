@@ -74,7 +74,7 @@ def test_app_gives_the_address_for_problem_reports_only_once_it_is_set(
 
 
 def test_app_says_which_pull_request_a_preview_is_of(client: TestClient, env: Callable[..., None]) -> None:
-    env(PREVIEW_PULL_REQUEST="12")
+    env(PREVIEW="12")
     assert client.get("/api/v1/meta").json()["app"]["preview_pull_request"] == 12
 
 

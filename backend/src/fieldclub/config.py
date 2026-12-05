@@ -172,6 +172,10 @@ _TERRAIN_UNDER_VAR = {
 }
 
 
+# A pull request's number: digits, with no sign, space or leading zero.
+_PULL_REQUEST = re.compile(r"[1-9][0-9]*")
+
+
 class Environment(StrEnum):
     DEV = "dev"
     TEST = "test"
@@ -310,11 +314,11 @@ class Settings(BaseSettings):
     # Where a problem report may be emailed. Unset, the report form offers
     # GitHub and copying the text, and no email link.
     report_email: str | None = None
-    # The number of the pull request this deployment is a preview of
-    # (Decision 0045). Set, every page says the site is a test copy, every
-    # answer carries `X-Robots-Tag: noindex`, and no mail is sent. Unset on
-    # the live site.
-    preview_pull_request: int | None = Field(default=None, ge=1)
+    # `FIELDCLUB_PREVIEW`: the number of the pull request this deployment is
+    # a preview of, as digits, such as `123` (Decision 0045). Set, every page
+    # says the site is a test copy, every answer carries `X-Robots-Tag:
+    # noindex`, and no mail is sent. Unset or empty on the live site.
+    preview: int | None = None
 
     # Outbound HTTP
     contact: str = ""
@@ -385,6 +389,20 @@ class Settings(BaseSettings):
         if isinstance(data, dict) and "database_url" not in data and attached and on_fly():
             return {**data, "database_url": attached}
         return data
+
+    @field_validator("preview", mode="before")
+    @classmethod
+    def _preview(cls, value: object) -> object:
+        """Digits naming a pull request, or nothing. Anything else is refused, not read loosely."""
+        if value is None or value == "":
+            return None
+        if isinstance(value, int) and not isinstance(value, bool) and value > 0:
+            return value
+        if isinstance(value, str) and _PULL_REQUEST.fullmatch(value):
+            return int(value)
+        raise ValueError(
+            "FIELDCLUB_PREVIEW must be the number of a pull request, such as 123, or unset or empty."
+        )
 
     @field_validator("report_email")
     @classmethod
@@ -539,7 +557,7 @@ class Settings(BaseSettings):
     @property
     def is_preview(self) -> bool:
         """Whether this deployment is a preview of a pull request."""
-        return self.preview_pull_request is not None
+        return self.preview is not None
 
     @property
     def mail_in_use(self) -> Literal["log", "smtp"] | None:

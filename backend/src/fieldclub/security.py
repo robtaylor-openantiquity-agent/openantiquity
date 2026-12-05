@@ -22,7 +22,7 @@ The policy (`content_security_policy`) allows only what the app needs:
   may frame ours (`frame-ancestors 'none'`, with `X-Frame-Options: DENY`
   for older browsers).
 
-A preview of a pull request (`FIELDCLUB_PREVIEW_PULL_REQUEST`) also sends
+A preview of a pull request (`FIELDCLUB_PREVIEW`) also sends
 `X-Robots-Tag: noindex` on every answer, so search engines leave its copy of
 the site out. The live site sends no such header.
 

@@ -323,7 +323,7 @@ class AppInfo(BaseModel):
     # null when it isn't set, and then the report form offers no email link.
     report_email: str | None
     # The pull request this deployment is a preview of
-    # (`FIELDCLUB_PREVIEW_PULL_REQUEST`). Left out of the document on the live
+    # (`FIELDCLUB_PREVIEW`). Left out of the document on the live
     # site, so what it is sent doesn't change, and never null.
     preview_pull_request: int | SkipJsonSchema[None] = Field(
         default=None, exclude_if=lambda value: value is None
