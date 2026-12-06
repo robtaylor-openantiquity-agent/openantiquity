@@ -29,7 +29,7 @@ The plan serves [v1-england.md](v1-england.md) and the decisions on accounts ([0
 - WS14 to WS18 Legal steps before launch: to do. The operating entity isn't chosen yet, and several steps wait on it.
 - WS19 Courtesy notices: to do.
 - WS20 Pull-request previews: in progress. On 2026-12-06 the owner confirmed three grants, set the storage key's role and made the previews' sign-in clients. One check and one step with no date are left.
-- WS21 Issue agent: one step is left. The owner makes an API key for the run that writes code.
+- WS21 Issue agent: the owner's steps were taken on 2026-12-06. One setting, agreed that day, is made when the previews' workflow changes.
 
 ## How to use this plan
 
@@ -1097,20 +1097,17 @@ One more step has no date. Before anyone but the owner can push a branch to the 
 
 ### WS21 — Issue agent: settings and two credentials
 
-**Status:** In progress. The owner agreed the settings, made the login token and answered the review's three questions on 2026-12-06. One step is left: an API key.
+**Status:** In progress. The owner agreed the settings, made the login token and the API key, and answered the review's three questions on 2026-12-06. Nothing is left for the owner. One agreed setting isn't made yet.
 
 An agent looks at an issue when a maintainer labels it, and pushes a branch for a maintainer to read ([the plan](issue-agent.md), which records each answer and what was made on it).
-
-To do:
-
-- **An API key for the run that writes code.** In the [Claude Console](https://console.anthropic.com/), make a workspace for the agent with a monthly spending limit, and a key in that workspace. Put the key in `.env` as `ANTHROPIC_API_KEY`. The session pipes it to the `agent` environment unread. A run that writes code costs roughly a dollar on Sonnet 5.5, so a limit of a few tens of dollars covers a month of ordinary use and caps what a leaked key could cost.
 
 Done on 2026-12-06:
 
 - **Three rulesets.** Only a repository admin updates or deletes `main`, creates, updates or deletes a branch outside `claude/`, or touches a tag.
 - **An environment `agent`**, which only runs from `main` can use.
 - **A policy** that allows the previews' workflow, and no other, to run on `pull_request_target`.
-- **The login token.** The owner ran `claude setup-token` and put the value in `.env` as `CLAUDE_CODE_OAUTH_TOKEN`. It was piped to the `agent` environment unread. The run that only reads an issue will use it. No workflow reads it yet.
+- **The login token.** The owner ran `claude setup-token` and put the value in `.env` as `CLAUDE_CODE_OAUTH_TOKEN`. It was piped to the `agent` environment unread. The run that only reads an issue uses it.
+- **An API key for the run that writes code.** The owner made a workspace for the agent in the [Claude Console](https://console.anthropic.com/) and a key in it, and put the key in `.env` as `ANTHROPIC_API_KEY`. It was piped to the `agent` environment unread. No workflow reads it yet. A run that writes code costs roughly a dollar on Sonnet 5.5, so a monthly spending limit of a few tens of dollars on the workspace covers ordinary use and caps what a leaked key could cost. Whether the workspace has one can't be seen from the repository.
 
 Agreed and not yet made:
 
