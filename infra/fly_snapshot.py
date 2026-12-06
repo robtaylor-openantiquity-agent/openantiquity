@@ -104,6 +104,8 @@ class Settings:
         env = {str(name): str(value) for name, value in data["env"].items()}
         assert all(not name.startswith("FLY_") for name in env), "Fly reserves FLY_ names"
         assert "@sha256:" in data["image"], "the image is pinned by its digest"
+        assert data["app"] == "openantiquity-snapshot", "the copy runs in its own app"
+        assert data["template"]["app"] == "openantiquity-previews-db", "the template is the previews'"
         return cls(
             app=data["app"],
             region=data["region"],
@@ -239,10 +241,10 @@ def ssh_command(settings: Settings, machine: str, remote: str) -> list[str]:
 
 
 def query(settings: Settings) -> str:
-    """psql over the machine's own socket: the stamp on `site`, whether `incoming` is there, and the lock."""
+    """psql over the machine's own socket: the stamp on `site`, and whether a copy holds the lock."""
     sql = (
         "SELECT datname || '=' || coalesce(shobj_description(oid, 'pg_database'), '') FROM pg_database "
-        f"WHERE datname IN ('{settings.template_database}', 'incoming') "
+        f"WHERE datname = '{settings.template_database}' "
         "UNION ALL SELECT 'copying=' || count(*) FROM pg_locks "
         f"WHERE locktype = 'advisory' AND objid = {settings.lock_key}"
     )
@@ -269,7 +271,9 @@ class Report:
                 found[key] = value
         if "copying" not in found:
             raise AskError(f"The template's answer wasn't the one asked for: {said.strip()[:200]!r}")
-        busy = "incoming" in found or found["copying"] not in ("", "0")
+        # The lock alone says a copy is at work: a copy killed outright leaves
+        # `incoming` behind and holds no lock.
+        busy = found["copying"] not in ("", "0")
         return cls(comment=found.get(database), copying=busy)
 
 
@@ -341,8 +345,10 @@ def age(settings: Settings, max_hours: float | None, token: str | None, ready_wi
         report = Report.parse(asked.stdout, settings.template_database)
         return judge(settings, report, max_hours)
     finally:
-        # A copy at work has woken the template and stops it itself. When the
-        # template couldn't be read, it is stopped only if it was asleep before.
+        # A copy holding the lock has woken the template and stops it itself.
+        # Otherwise it is stopped, whoever started it: a fork needs the volume,
+        # not the machine. When the template couldn't be read, it is stopped
+        # only if it was asleep before.
         if (report is not None and not report.copying) or (report is None and started_here):
             ended = fly(["fly", "machine", "stop", machine, "--app", app], env)
             if ended.returncode != 0:

@@ -290,14 +290,52 @@ def test_age_doesn_t_start_a_template_that_is_already_running(fly: dict[str, Pat
 
     assert result.returncode == 0, result.stdout + result.stderr
     assert ["machine", "start"] not in steps(fly)
+    # A fork needs the volume, not the machine, so it is stopped all the same.
+    assert steps(fly)[-1] == ["machine", "stop"]
 
 
-@pytest.mark.parametrize("said", [stamped(5, incoming=True), stamped(5, copying=1)], ids=["incoming", "lock"])
-def test_age_leaves_the_template_running_while_a_copy_is_at_work(fly: dict[str, Path], said: str) -> None:
-    result = run(fly, "age", FAKE_FLY_SSH=said, **TEMPLATE)
+def test_age_leaves_the_template_running_while_a_copy_holds_its_lock(fly: dict[str, Path]) -> None:
+    result = run(fly, "age", FAKE_FLY_SSH=stamped(5, copying=1), **TEMPLATE)
 
     assert result.returncode == 0, result.stdout + result.stderr
     assert ["machine", "stop"] not in steps(fly)
+
+
+def test_age_stops_the_template_when_a_dead_copy_left_incoming(fly: dict[str, Path]) -> None:
+    # A copy killed outright leaves `incoming` and no lock.
+    result = run(fly, "age", FAKE_FLY_SSH=stamped(5, incoming=True), **TEMPLATE)
+
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert steps(fly)[-1] == ["machine", "stop"]
+
+
+def load_script() -> Any:
+    import importlib.util
+
+    spec = importlib.util.spec_from_file_location("infra_fly_snapshot", SCRIPT)
+    assert spec is not None
+    assert spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[spec.name] = module
+    spec.loader.exec_module(module)
+    return module
+
+
+@pytest.mark.parametrize(
+    ("old", "new"),
+    [
+        ('app = "openantiquity-snapshot"', 'app = "openantiquity"'),
+        ('app = "openantiquity-previews-db"', 'app = "openantiquity-jobs"'),
+    ],
+)
+def test_the_settings_must_name_the_two_apps_the_script_is_for(tmp_path: Path, old: str, new: str) -> None:
+    text = (REPO_ROOT / "infra" / "fly" / "snapshot.toml").read_text()
+    assert old in text
+    changed = tmp_path / "snapshot.toml"
+    changed.write_text(text.replace(old, new))
+
+    with pytest.raises(AssertionError):
+        load_script().Settings.read(changed)
 
 
 def test_age_passes_when_the_copy_is_younger_than_the_limit(fly: dict[str, Path]) -> None:
