@@ -1,6 +1,6 @@
 # Plan — Pull-request previews: a maintainer's pull request deploys a preview of the whole site
 
-**Status:** Active. The trial's first three questions are answered, and the previews script and workflow are built and not yet run against Fly.
+**Status:** Active. Previews have run since 2026-12-06: pull requests 36, 38 and 39 each got one. Two things are open. Sign-in on a preview waits for the owner's sign-in clients, and the nightly copy hasn't yet run two nights by itself.
 
 <!--
 Status lifecycle:
@@ -19,24 +19,24 @@ A pull request from a branch of the repository gets a preview of the whole site 
 
 ## Prerequisites
 
-- Decision 0045 is Proposed. The owner agreed to its design on 2026-12-05.
-- [The spike](../architecture/decisions/spikes/pull-request-previews-on-fly.md) has answered its first three questions: PostGIS on a plain machine, a database for each preview by forking a volume, and names that must stay taken.
+- Decision 0045 is Proposed. The owner agreed to its design on 2026-12-05. The trial changed parts of the record that night and the next, and the owner hasn't read those yet.
+- [The spike](../architecture/decisions/spikes/pull-request-previews-on-fly.md) has answered every question but one: sign-in on a preview.
 - Every step on Fly, Tigris, GitHub's secrets and the sign-in providers is taken in the main session, never by a sub-agent, and each step that touches production waits for the owner's word (WS5).
 
-## Where things stand (2026-12-05)
+## Where things stand (2026-12-06)
 
-- WS1 The rest of the trial: three questions open. They need the steps of WS5 that touch production.
-- WS2 The template and the nightly copy: built and tested against stand-ins, on no machine yet. The template exists on Fly.
-- WS3 The previews script and the workflow: built and tested against a stand-in for `fly`. Its exit criteria wait for the template (WS2) and the set-up (WS5).
-- WS4 A preview says that it is one: built on the branch `preview-says-so`, waiting for review. `FIELDCLUB_PREVIEW` is the setting.
-- WS5 Set-up: not started. Nothing for previews exists on Fly: the trial's two apps were removed the day they were made.
-- WS6 Documents: the decision, the spike and this plan are written.
+- WS1 The rest of the trial: done, except sign-in on a preview, which waits for the sign-in clients in WS5. The spike stays Open on that question.
+- WS2 The template and the nightly copy: built, landed and scheduled. Three whole copies ran on 2026-12-05 and 2026-12-06, two started by hand and one by `schedule`, and the daily machine `copy` exists. It hasn't yet run two nights by itself.
+- WS3 The previews script and the workflow: built, landed and running. Three of its four exit criteria are met. No pull request from a fork has tried the fourth. One fault found on 2026-12-06 is being fixed on the branch `claim-waits`: a claim made while the nightly copy runs forks the template in the middle of a restore, and its database then needs hours to replay the log.
+- WS4 A preview says that it is one: done. It landed as pull request 35 and has been live since 2026-12-06.
+- WS5 Set-up: done, except two steps that are the owner's: the sign-in clients, and the storage key's leave to read the elevation bucket.
+- WS6 Documents: done, except Decision 0045's status, which waits for the owner to read what the trial changed.
 
 ## Workstreams
 
 ### WS1 — The rest of the trial
 
-**Status:** Open. Questions 4 to 6 of the spike.
+**Status:** Done, except sign-in on a preview, which waits for the sign-in clients. The spike's Findings hold each answer, and Decision 0045 holds what they changed.
 
 Each answer goes in the spike's Findings as it is found. Decision 0045 is still Proposed, so a finding that changes the design changes the record.
 
@@ -60,13 +60,13 @@ Each answer goes in the spike's Findings as it is found. Decision 0045 is still 
 
 ### WS2 — The template and the nightly copy
 
-**Status:** Built, not yet run on Fly. `infra/fly/snapshot.sh` makes the copy, `infra/fly_snapshot.py` keeps its daily machine and reads the template's age, and `template-check.yml` raises an issue when the template is more than two days old. The runbook is `infra/README.md`, "The nightly copy". Next: `fly_snapshot.py schedule` in the main session, then the exit criteria.
+**Status:** Built and running. `infra/fly/snapshot.sh` makes the copy, `infra/fly_snapshot.py` keeps its daily machine and reads the template's age, and `template-check.yml` raises an issue when the template is more than two days old. The runbook is `infra/README.md`, "The nightly copy". The machine `copy` was made on 2026-12-06 and its first copy ran at once. The second exit criterion was met that day: pull request 36's preview answered with the live site's 30 findings. The first waits for two nights.
 
 **Deliverables:**
 
 - The nightly copy as a scheduled machine in `openantiquity-snapshot`, made and kept up to date by a script in `infra/`, in the manner of `infra/fly_jobs.py`: settings in a file under `infra/fly/`, `--dry-run`, and no secret read by the script.
 - The image pinned by its digest. The trial ran `postgis/postgis:17-3.6`, which Fly's mirror gave as `sha256:5d4c5c5d10b415bec52b0b9cea1ae93ace3a451ff10ab8f8974988e336274452`.
-- A copy that either replaces the template whole or leaves the last good one in place. A fork taken while a copy runs gets the last good one.
+- A copy that either replaces the template whole or leaves the last good one in place. A fork taken while a copy runs gets the last good one, but only after replaying the copy's log, which took hours when it happened on 2026-12-06. So a claim is to wait for the copy to end (WS3).
 - A way to see the template's age, and something that tells the owner when it is more than two days old, as `refresh-check.yml` does for the source refresh.
 - Tests in `backend/tests/infra/`, each against a stand-in for the command it drives.
 
@@ -77,7 +77,7 @@ Each answer goes in the spike's Findings as it is found. Decision 0045 is still 
 
 ### WS3 — The previews script and the workflow
 
-**Status:** Built. `infra/fly_previews.py`, `infra/fly/preview-slots.toml`, `infra/fly/preview.toml` and `.github/workflows/preview.yml`, with `backend/tests/infra/test_fly_previews.py`. None of it has run against Fly, so no exit criterion is met yet.
+**Status:** Built and running since 2026-12-06. `infra/fly_previews.py`, `infra/fly/preview-slots.toml`, `infra/fly/preview.toml` and `.github/workflows/preview.yml`, with `backend/tests/infra/test_fly_previews.py`. Pull request 36 got its address in a comment and answered there with its own build and the template's data. A second run for pull request 39 kept a database made on its preview. Closing pull requests 36 and 38 left ten apps and nothing of theirs. Pull requests 38 and 39 held two slots at once. The fourth criterion rests on the job's condition, that the head branch is in this repository: no pull request from a fork has tried it.
 
 **Deliverables:**
 
@@ -102,7 +102,7 @@ Each answer goes in the spike's Findings as it is found. Decision 0045 is still 
 
 ### WS4 — A preview says that it is one
 
-**Status:** Built on the branch `preview-says-so`, waiting for review before it lands. The setting is `FIELDCLUB_PREVIEW`, the pull request's number as digits.
+**Status:** Done. It landed as pull request 35 on 2026-12-05 and went live with the deploy of 2026-12-06. The setting is `FIELDCLUB_PREVIEW`, the pull request's number as digits.
 
 A change to the application, test first. One setting marks a deployment as a preview.
 
@@ -121,9 +121,11 @@ A change to the application, test first. One setting marks a deployment as a pre
 
 ### WS5 — Set-up, with the owner's word at each step that touches production
 
-**Status:** Not started.
+**Status:** Done on 2026-12-05, except the sign-in clients. [`infra/README.md`](../../infra/README.md), "Previews", records what was made, how, and the two steps that are left.
 
-The owner agreed to the design on 2026-12-05. A new grant of access or a new key still waits for the owner's word when the step is reached.
+The owner agreed to the design on 2026-12-05, and before leaving the session for the night said not to stop for questions about deploying to production. The three new grants this plan had held for the owner's word were made that night on it: the read-only login on the live database for `openantiquity-snapshot`, the previews' storage key, and the eleven deploy tokens at GitHub. The owner can take any of them back.
+
+One step turned up that the plan hadn't listed, and it is the owner's: the previews' storage key can't read `openantiquity-elevation` until it is given the role ReadOnly there in the Tigris console. Until then a preview's terrain tiles answer 500.
 
 **Deliverables:**
 
@@ -138,11 +140,11 @@ The owner agreed to the design on 2026-12-05. A new grant of access or a new key
 **Exit criteria:**
 
 - Each of the ten apps holds every secret a preview needs and no machine.
-- GitHub holds eleven tokens, and none for the organisation, `openantiquity`, `openantiquity-jobs` or `openantiquity-snapshot`.
+- GitHub's `preview` environment holds eleven tokens, and none for the organisation, `openantiquity`, `openantiquity-jobs` or `openantiquity-snapshot`.
 
 ### WS6 — Documents
 
-**Status:** The decision, the spike and this plan are written.
+**Status:** Done, except Decision 0045's status. The record changed during the trial, so it stays Proposed until the owner has read what changed. Then its status is set from what the code does.
 
 **Deliverables:**
 
@@ -158,15 +160,23 @@ The owner agreed to the design on 2026-12-05. A new grant of access or a new key
 
 - `uv run docs/scripts/doctool.py lint` reports no errors and no warnings.
 
+## Choices the trial left for the owner
+
+Decision 0045 records the first two as things that can be done later. The third turned up when the forks were listed. None blocks the plan.
+
+- **A password for each preview's database.** Every preview's Postgres has the template's password, so one preview can read another's database. A password set when a fork starts would end that.
+- **A Fly network of their own for the preview apps.** Previews share the organisation's private network with the live site. When tried, the live app refused a preview's connection to its private port. A network of their own means making the ten apps again, which is cheap only until the sign-in providers hold their addresses.
+- **Fly's scheduled snapshots on each preview's volume.** A fork inherits them from the template: `fly volumes list` shows them on, with five kept, on the template and on a fork alike. A preview's volume is thrown away with its pull request, so they could be turned off for forks.
+
 ## Phase exit criteria
 
 When all of these are true, this plan closes:
 
-- [ ] A pull request from a branch of the repository gets a preview's address as a comment, and the preview has the pull request's build and yesterday's live data.
+- [x] A pull request from a branch of the repository gets a preview's address as a comment, and the preview has the pull request's build and yesterday's live data.
 - [ ] Signing in on a preview with Google or OpenStreetMap works, and lands the owner in their own account.
-- [ ] Closing the pull request removes the preview's machines and database and leaves its app.
+- [x] Closing the pull request removes the preview's machines and database and leaves its app.
 - [ ] The template is refreshed each night, and the owner is told when it isn't.
-- [ ] GitHub holds no token that can deploy to production.
+- [x] GitHub's `preview` environment holds no token that can deploy to production.
 - [ ] All workstreams shipped or explicitly deferred to a successor plan.
 
 ## References
@@ -174,4 +184,3 @@ When all of these are true, this plan closes:
 - [Decision 0045](../architecture/decisions/0045-a-maintainer-s-pull-request-gets-a-preview-at-one-of-ten-fixed-addresses-with-a-database-forked-from-a-nightly-copy-of-the-live-one.md) — what was chosen, and what was turned down
 - [`architecture/decisions/spikes/pull-request-previews-on-fly.md`](../architecture/decisions/spikes/pull-request-previews-on-fly.md) — what the trial measured
 - [`infra/README.md`](../../infra/README.md) — the hosting runbook
-- [`handoffs/pull-request-previews-handoff.md`](../handoffs/pull-request-previews-handoff.md) — where the work stopped

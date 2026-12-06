@@ -450,7 +450,7 @@ What these figures leave out:
 
 ## Previews
 
-[Decision 0045](../docs/architecture/decisions/0045-a-maintainer-s-pull-request-gets-a-preview-at-one-of-ten-fixed-addresses-with-a-database-forked-from-a-nightly-copy-of-the-live-one.md) chose how a pull request gets a preview of the whole site, and [the plan](../docs/plans/pull-request-previews.md) orders the work. What has been made on Fly for previews is recorded in the plan, WS5. A trial on 2026-12-05 measured what the design rests on, and [the spike](../docs/architecture/decisions/spikes/pull-request-previews-on-fly.md) gives the commands that made its database app.
+[Decision 0045](../docs/architecture/decisions/0045-a-maintainer-s-pull-request-gets-a-preview-at-one-of-ten-fixed-addresses-with-a-database-forked-from-a-nightly-copy-of-the-live-one.md) chose how a pull request gets a preview of the whole site, and [the spike](../docs/architecture/decisions/spikes/pull-request-previews-on-fly.md) records what the trial measured. Previews have run since 2026-12-06. [The plan](../docs/plans/pull-request-previews.md) says what is still open.
 
 ### What a preview is
 
@@ -464,6 +464,47 @@ There are ten slots, `01` to `10`. Slot `NN` is three things in the organisation
 
 `infra/fly_previews.py` does everything below, with its settings in `infra/fly/preview-slots.toml`. `claim`, `deploy` and `release` take `--dry-run`, which prints the `fly` commands and asks Fly nothing. Because it asks nothing, a dry run shows the commands for slot 01, with placeholders such as `<volume id>` for the ids it can't know: it shows what each command does, not what it would destroy today. `status` only reads, and has no dry run. It reads each app's deploy token from the environment, `FLY_TOKEN_PREVIEWS_DB` and `FLY_TOKEN_PREVIEW_01` to `_10`, and gives each `fly` only the token of the app it acts on, as `FLY_API_TOKEN`. When a token is unset, `fly` uses your own login, which is how the commands are run by hand.
 
+### What was set up, once
+
+All of it was made on 2026-12-05, in the organisation `openantiquity` and the region `lhr`.
+
+| What | How it was made | What it holds |
+|---|---|---|
+| The ten apps `openantiquity-preview-01` to `-10` | `fly apps create <app> --org openantiquity`, then `fly ips allocate-v4 --shared --app <app>` and `fly ips allocate-v6 --app <app>` | Four secrets each: `FIELDCLUB_SECRET_KEY`, a session key of its own; `AWS_ACCESS_KEY_ID` and `AWS_SECRET_ACCESS_KEY`, the previews' storage key; and `DATABASE_URL`, which names the slot's database machine and the database `site`. No machine until a pull request takes the slot |
+| `openantiquity-previews-db` | The commands under "Making the template again from nothing" | The secret `POSTGRES_PASSWORD`, a private address and no public one, the template, and a database machine for each slot in use |
+| `openantiquity-snapshot` | `fly apps create`, then `fly mpg users create d2gznoqz2n8opkm8 --username snapshot_reader --role reader` and `fly mpg attach d2gznoqz2n8opkm8 --app openantiquity-snapshot --username snapshot_reader --database fly-db` | `DATABASE_URL`, the live database as a login that can only read, and `TEMPLATE_PGPASSWORD`. Its one machine is the daily `copy` |
+| The bucket `openantiquity-previews` | `fly storage create --org openantiquity -n openantiquity-previews --yes`, with its output sent to an untracked file under `var/`, because it prints the key | Each pull request's rendered tiles and photos under `pr-N/`. A lifecycle rule, set with `aws s3api put-bucket-lifecycle-configuration`, removes every object 30 days after it was written |
+| The GitHub environment `preview` | `fly tokens create deploy --app <app> --name github-preview --expiry 2160h` for each of the eleven apps, each sent straight into `gh secret set <NAME> --env preview` | `FLY_TOKEN_PREVIEWS_DB` and `FLY_TOKEN_PREVIEW_01` to `_10`. Each is a deploy token for one app. The trial's token for `openantiquity-previews-db` was refused by `openantiquity`, `openantiquity-jobs` and `openantiquity-snapshot`. The environment has no protection rule and no branch rule |
+
+A fork carries its source's roles, so every preview's Postgres has the template's `postgres` password, and each app's `DATABASE_URL` holds it. Decision 0045 records what follows: a preview can reach the other previews' databases over the organisation's private network.
+
+**Renewing the tokens.** The eleven tokens expire on 2027-03-05. For each app, put a new token in place of the old one without showing it, then revoke the old one by its id:
+
+```sh
+fly tokens create deploy --app <app> --name github-preview --expiry 2160h 2>/dev/null | tail -1 | tr -d '\n' \
+  | gh secret set <NAME> --env preview --repo robtaylor/openantiquity
+fly tokens list --app <app>
+fly tokens revoke <id of the old token>
+```
+
+On 2026-12-05 a short script took the same steps for all eleven. The pipeline is untried as written. `fly tokens list` has no `--json`.
+
+### What isn't set up yet
+
+Two steps are the owner's, and a preview lacks something until each is taken.
+
+- **Terrain.** The previews' storage key can't read the bucket `openantiquity-elevation`, so a terrain tile on a preview answers 500. The key is the one `fly storage create` made with the bucket `openantiquity-previews`, which each preview app holds as `AWS_ACCESS_KEY_ID`. In the Tigris console, for the organisation `openantiquity`, give it the role ReadOnly on `openantiquity-elevation`.
+- **Sign-in.** No sign-in client names the previews' addresses. A preview offers no provider, sends no mail and has no development sign-in, so nobody can sign in there, and nothing that needs an account can be tried. It needs one client at Google and one at OpenStreetMap, each with the ten callbacks `https://openantiquity-preview-NN.fly.dev/api/v1/auth/oauth/google/callback`, or the same ending `osm/callback`. Their ids then go in `infra/fly/preview.toml`, where two commented lines wait for them, and their secrets on each of the ten apps as `FIELDCLUB_GOOGLE_CLIENT_SECRET` and `FIELDCLUB_OSM_CLIENT_SECRET`.
+
+### Rules for working on previews
+
+- Pass `--app`, or `--org openantiquity`, on every `fly` command, so that none falls on another organisation.
+- Never destroy one of the ten apps, or the machine or the volume named `template`. A destroyed app's name is free for any Fly customer to take, and the ten names are the addresses the sign-in clients will carry.
+- Never run `fly mpg destroy`. Previews have no Managed Postgres cluster of their own, and the organisation's only cluster is the live one.
+- Never show a secret. `fly mpg attach`, `fly storage create` and `fly tokens create` each print one: send the output to an untracked file under `var/`, or straight into the store that needs it. `fly secrets set NAME=- --app <app> --stage` reads a value from standard input.
+- Inside a database machine no password is needed, because the image trusts its own socket: `fly ssh console --app openantiquity-previews-db --machine <id> -C "psql -U postgres -Atc '<sql>'"`. A statement with quotes of its own doesn't survive that command line. Send a script instead, base64-encoded in the command, and run it there.
+- `preview.yml` pins flyctl 0.5.8. Check a command's `--help` before trusting a flag from memory.
+
 ### How a pull request gets one
 
 `.github/workflows/preview.yml` runs when a pull request from a branch of this repository is opened, reopened, pushed to or closed. A pull request from a fork never runs it. The workflow uses the GitHub environment `preview`, which holds the eleven tokens.
@@ -473,7 +514,7 @@ There are ten slots, `01` to `10`. Slot `NN` is three things in the organisation
    `fly deploy --no-public-ips` ends with "Your app is deployed but does not have a public or private IP address". The app does have both, from set-up, and answers: the message is harmless.
 3. The workflow asks the preview for `/healthz`, so the first visitor doesn't wait for a cold start, and writes one comment on the pull request with the address. Later runs edit the same comment.
 
-A later push deploys again to the same slot, and the database keeps what was made on the preview. A pull request that changes nothing outside `docs/`, `*.md` and `.github/`, apart from the workflow itself, gets no preview, and gives up the one it had.
+A later push deploys again to the same slot, and the database keeps what was made on the preview. On 2026-12-06 a second run for pull request 39 left its database machine as it was, with a database made there by hand still in it. A pull request that changes nothing outside `docs/`, `*.md` and `.github/`, apart from the workflow itself, gets no preview, and gives up the one it had.
 
 On 2026-12-05, run by hand on Fly with each app's own token, a new claim took 44 s from a stopped template and a second claim by the same pull request 7 s. A deploy took 68 s with the build cached, and a release 6 s.
 

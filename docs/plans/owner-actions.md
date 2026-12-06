@@ -28,6 +28,7 @@ The plan serves [v1-england.md](v1-england.md) and the decisions on accounts ([0
 - WS13 Browser checklist: to do.
 - WS14 to WS18 Legal steps before launch: to do. The operating entity isn't chosen yet, and several steps wait on it.
 - WS19 Courtesy notices: to do.
+- WS20 Pull-request previews: two steps to do, added on 2026-12-06.
 
 ## How to use this plan
 
@@ -1068,6 +1069,25 @@ With thanks,
 **Exit criteria:**
 
 - The Peak District notice is sent and its date recorded here.
+
+### WS20 — Two steps for pull-request previews
+
+**Status:** To do. Added on 2026-12-06.
+
+A pull request from a branch of the repository gets a preview of the whole site ([Decision 0045](../architecture/decisions/0045-a-maintainer-s-pull-request-gets-a-preview-at-one-of-ten-fixed-addresses-with-a-database-forked-from-a-nightly-copy-of-the-live-one.md)). Two things don't work on a preview until the owner takes a step for each. [`infra/README.md`](../../infra/README.md), "What isn't set up yet", gives the details.
+
+- **Terrain.** In the Tigris console, give the previews' storage key the role ReadOnly on the bucket `openantiquity-elevation`. Until then a preview's terrain tiles answer 500.
+- **Sign-in.** Make one sign-in client at Google and one at OpenStreetMap for previews, each with the ten callbacks the runbook lists. Until then nobody can sign in on a preview.
+
+**Deliverables:**
+
+- The role, set
+- The two clients, with their ids in `infra/fly/preview.toml` and their secrets on the ten preview apps
+
+**Exit criteria:**
+
+- A preview draws terrain.
+- The owner signs in on a preview with Google and with OpenStreetMap, and lands in their own account.
 
 ## Phase exit criteria
 
