@@ -11,10 +11,12 @@ import dataclasses
 import importlib.util
 import json
 import os
+import re
 import stat
 import subprocess
 import sys
 import tomllib
+import types
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
@@ -82,6 +84,12 @@ elif args[:2] == ["volumes", "fork"]:
         "attached_machine_id": None, "created_at": datetime.now(timezone.utc).isoformat(),
     }
     app["volumes"].append(volume)
+    # A copy wakes the template just after this fork, and it runs for this many listings.
+    if "wake_template_on_fork" in state:
+        state["template_stops_after"] = state.pop("wake_template_on_fork")
+        for m in app["machines"]:
+            if m["name"] == "template":
+                m["state"] = "started"
     print(json.dumps(volume))
 elif args[:2] == ["machine", "run"]:
     name = value("--name", "-n")
@@ -896,9 +904,20 @@ def test_a_hung_drop_fails_the_claim_and_says_so(fly: Fly, monkeypatch: pytest.M
 # A template that is running
 
 
-def test_a_copy_takes_less_than_the_template_wait_and_the_wait_less_than_the_job() -> None:
-    # A copy took nineteen minutes on 2026-12-05; the workflow's job has 45.
-    assert 19 * 60 < SETTINGS["database"]["template_wait_s"] < 45 * 60
+def test_the_longest_claim_and_deploy_fit_in_the_workflow_s_job() -> None:
+    """A job that runs out of time is cancelled, and its comment step never runs."""
+    workflow = (REPO_ROOT / ".github" / "workflows" / "preview.yml").read_text()
+    (job_minutes,) = re.findall(r"^    timeout-minutes: (\d+)$", workflow, re.MULTILINE)
+    script = load_script()
+    deploy = script.deploy_command(script.Settings.read(), "01", "42", COMMIT)
+    (deploy_wait,) = flag(deploy, "--wait-timeout")
+    assert deploy_wait.endswith("m")
+    database = SETTINGS["database"]
+    # A copy took nineteen minutes on 2026-12-05, so a claim must outwait one.
+    assert database["template_wait_s"] > 19 * 60
+    # Ten minutes for the remote build, the drops and the rest.
+    worst = database["template_wait_s"] + database["ready_wait_s"] + int(deploy_wait[:-1]) * 60 + 10 * 60
+    assert worst <= int(job_minutes) * 60
 
 
 def claim_waiting(
@@ -954,7 +973,12 @@ def test_a_template_that_never_stops_fails_the_claim_having_made_nothing(
     assert stop.value.code not in (0, None, ALL_TAKEN)
     message = str(stop.value.code)
     assert "template" in message
-    assert "still started" in message
+    assert "still started after 1 s" in message
+    # What a person reading the failed run can do.
+    assert "run this job again" in message
+    assert '"Template check"' in message
+    assert "uv run infra/fly_snapshot.py age" in message
+    assert '"The nightly copy"' in message
     assert made(fly, "volumes", "fork") == []
     assert made(fly, "machine", "run") == []
     assert [m["name"] for m in fly.machines()] == ["template"]
@@ -989,14 +1013,57 @@ def test_a_claim_with_no_template_machine_or_two_makes_nothing(fly: Fly, templat
     assert made(fly, "machine", "run") == []
 
 
-def test_the_template_is_read_again_before_a_second_slot_is_tried(fly: Fly) -> None:
-    fly.update(taken=["preview-01"])
+@pytest.mark.parametrize("state", ["created", "starting", "stopping", "suspended", "replacing"])
+def test_a_template_in_any_state_but_stopped_is_waited_for(
+    fly: Fly, monkeypatch: pytest.MonkeyPatch, state: str
+) -> None:
+    fly.template_state(state)
 
-    result = run(fly, "claim", "--pr", "42")
+    with pytest.raises(SystemExit, match=f"still {state}"):
+        claim_waiting(fly, monkeypatch, template_wait_s=0)
 
-    assert result.returncode == 0, result.stderr
+    assert made(fly, "volumes", "fork") == []
+    assert made(fly, "machine", "run") == []
+
+
+def test_the_template_is_read_again_before_a_second_slot_is_tried(
+    fly: Fly, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Slot 01 is lost to another pull request, and a copy wakes the template meanwhile.
+    fly.update(taken=["preview-01"], wake_template_on_fork=3)
+
+    assert claim_waiting(fly, monkeypatch) == 0
+
     first, second = (fly.commands().index(c) for c in made(fly, "volumes", "fork"))
-    assert [i for i in machine_lists(fly) if first < i < second]
+    # Three listings show it running, and the fourth, stopped, comes before the second fork.
+    assert len([i for i in machine_lists(fly) if first < i < second]) == 4
+
+
+def test_one_template_wait_covers_every_slot_tried(fly: Fly, monkeypatch: pytest.MonkeyPatch) -> None:
+    clock = [0.0]
+
+    def sleep(seconds: float) -> None:
+        clock[0] += seconds
+
+    fake_time = types.SimpleNamespace(monotonic=lambda: clock[0], sleep=sleep)
+    script = load_script()
+    monkeypatch.setattr(script, "time", fake_time)
+    settings = dataclasses.replace(script.Settings.read(), template_wait_s=100)
+    monkeypatch.setattr(script.Settings, "read", lambda *_: settings)
+    monkeypatch.setenv("PATH", f"{fly.bin}{os.pathsep}{os.environ['PATH']}")
+    monkeypatch.setenv("FAKE_FLY_STATE", str(fly.state_path))
+    monkeypatch.setenv("FAKE_FLY_LOG", str(fly.log))
+    # The template runs for about half the wait, stops, and is woken for good after the first fork.
+    fly.template_state("started")
+    fly.update(taken=["preview-01"], template_stops_after=10, wake_template_on_fork=10_000)
+
+    with pytest.raises(SystemExit, match="still started"):
+        script.main(["claim", "--pr", "42"])
+
+    (fork,) = (fly.commands().index(c) for c in made(fly, "volumes", "fork"))
+    assert clock[0] <= 100
+    # About half the wait was left after the first fork, at one reading every five seconds.
+    assert len([i for i in machine_lists(fly) if i > fork]) <= 12
 
 
 def test_a_database_replaying_its_log_says_so_and_how_to_get_a_clean_one(fly: Fly) -> None:
@@ -1006,7 +1073,9 @@ def test_a_database_replaying_its_log_says_so_and_how_to_get_a_clean_one(fly: Fl
     result = run(fly, "claim", "--pr", "42", "--wait", "0")
 
     assert result.returncode not in (0, ALL_TAKEN)
-    assert "replaying" in result.stderr
+    assert "starts up, shuts down or replays its log" in result.stderr
+    assert "running when it was forked" not in result.stderr
+    assert f"fly logs --app {DB_APP} --machine id-preview-02" in result.stderr
     assert "hours" in result.stderr
     assert "release --pr 42" in result.stderr
     assert [m["name"] for m in fly.machines()] == ["template", "preview-02"]

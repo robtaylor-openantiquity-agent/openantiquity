@@ -388,10 +388,11 @@ def wait_until_ready(fly: Fly, machine_id: str, wait_s: int, pr: str) -> None:
             said = (answer.stdout + answer.stderr).strip() or "nothing"
             if REJECTING in answer.stdout:
                 raise SystemExit(
-                    f"The database machine {machine_id} is still starting up after {wait_s} s: "
-                    f"pg_isready said {said}. It is most likely replaying the write-ahead log of a "
-                    "template that was running when it was forked, and may need hours. "
-                    f"`release --pr {pr}` and a new run give a clean one."
+                    f"The database machine {machine_id} didn't pass pg_isready within {wait_s} s: "
+                    f"it said {said}, which Postgres says while it starts up, shuts down or replays "
+                    f"its log. `fly logs --app {fly.settings.db_app} --machine {machine_id} --no-tail` "
+                    "shows which. A replay can take hours when the template wasn't shut down cleanly "
+                    f"before the fork. `release --pr {pr}` and a new run give a new fork."
                 )
             raise SystemExit(
                 f"The database machine {machine_id} didn't pass pg_isready within {wait_s} s. It said: {said}"
@@ -437,7 +438,10 @@ def wait_for_stopped_template(fly: Fly, deadline: float, announced: bool) -> boo
     A fork of a running template's volume holds the log written since its last
     checkpoint, and its Postgres replays all of it before it takes a connection:
     on 2026-12-06 a fork taken mid-copy had 1.8 GB to replay at 0.1 MB a second.
-    A fork of a stopped template starts at once. The template could be woken in
+    A fork of a template that was stopped cleanly starts at once. A template
+    Fly killed at its stop timeout, or one that crashed, also reads `stopped`
+    and leaves log to replay; this can't see that, and the claim then fails if
+    the replay outlasts `ready_wait_s`, saying what pg_isready said. The template could be woken in
     the second or two between this reading and the fork; such a fork has only
     seconds of log to replay, so that race is left.
 
@@ -450,8 +454,12 @@ def wait_for_stopped_template(fly: Fly, deadline: float, announced: bool) -> boo
         if time.monotonic() >= deadline:
             raise SystemExit(
                 f"The template machine {settings.template} in {settings.db_app} is still {state} after "
-                f"{settings.template_wait_s} s, so nothing was made. A nightly copy may be at work, or "
-                "one may have been cut off before it could stop the template. Run the check again."
+                f"{settings.template_wait_s} s, so nothing was made. A nightly copy stops the template "
+                "when it ends, about twenty minutes after it starts: if one may be at work, run this job "
+                "again then. If the template still runs after that, a copy was cut off before it could "
+                'stop it. Run the "Template check" workflow, or `uv run infra/fly_snapshot.py age`: it '
+                "stops a template no copy is using and leaves alone one that a copy is using. Then run "
+                'this job again. infra/README.md, "The nightly copy", says more.'
             )
         if not announced:
             print(

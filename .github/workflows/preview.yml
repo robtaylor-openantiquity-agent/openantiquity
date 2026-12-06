@@ -41,7 +41,7 @@ jobs:
   preview:
     name: Preview the pull request
     runs-on: ubuntu-24.04
-    timeout-minutes: 45
+    timeout-minutes: 60
     if: github.event.pull_request.head.repo.full_name == github.repository
     permissions:
       contents: read

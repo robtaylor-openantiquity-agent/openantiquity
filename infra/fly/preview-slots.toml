@@ -54,6 +54,10 @@ ready_wait_s = 300
 # How long, in seconds, `claim` waits for the template machine to stop
 # before it forks. A fork of a running template replays the log the
 # template wrote since its last checkpoint: on 2026-12-06 a fork taken
-# during the nightly copy had 1.8 GB to replay, which is hours. A copy
-# took nineteen minutes on 2026-12-05, and the workflow's job has 45.
+# during the nightly copy had 1.8 GB to replay, which is hours. A fork of
+# a template that was stopped cleanly has none; one Fly killed or that
+# crashed also reads stopped, and its fork's claim fails when the replay
+# outlasts ready_wait_s.
+# A copy took nineteen minutes on 2026-12-05. This, ready_wait_s and the
+# deploy must fit in the workflow's job, which has 60.
 template_wait_s = 1500
