@@ -23,11 +23,12 @@ rootfs_gb = 12
 time_limit = "90m"
 
 # The machine that holds the template, whose database `site` is the copy. It
-# is `performance-1x` with 2 GB and a 20 GB volume, and it sleeps: its
-# restart policy is `on-failure`, so it stays stopped after a clean stop, and
-# its service on port 5432 has `autostart` on and `autostop` off, so a
-# connection to the app's private address starts it. Its stop timeout is two
-# minutes. infra/README.md, "The nightly copy", has the command that makes it.
+# is `performance-1x` with 2 GB and a 20 GB volume named `template`, and it
+# sleeps: its restart policy is `on-failure`, so it stays stopped after a clean
+# stop, and its service on port 5432 has `autostart` on and `autostop` off, so
+# a connection to the app's private address starts it. Fly stops it with
+# SIGINT and gives it two minutes. infra/README.md, "The nightly copy", has
+# the commands that make it.
 [template]
 app = "openantiquity-previews-db"
 machine = "template"

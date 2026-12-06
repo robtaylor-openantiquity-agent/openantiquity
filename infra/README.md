@@ -521,7 +521,7 @@ Never destroy the machine or volume named `template`, and never destroy an app.
 
 Every preview's database is a fork of the template's volume, and the template holds the live database as the database `site`, copied again each day.
 
-The template is the machine `template` in `openantiquity-previews-db`: `performance-1x` with 2 GB, on a 20 GB volume, with Postgres run with `wal_level=minimal`. It sleeps. Its restart policy is `on-failure`, so it stays stopped after a clean stop, and its stop timeout is two minutes. Its service on port 5432 has `autostart` on and `autostop` off, so a connection to the app's private address, `openantiquity-previews-db.flycast:5432`, starts it through Fly's proxy. The name `template.process.openantiquity-previews-db.internal` reaches the machine itself with no proxy between, and answers only while it runs. A fork of its volume taken while it is stopped starts with no recovery.
+The template is the machine `template` in `openantiquity-previews-db`: `performance-1x` with 2 GB, on a 20 GB volume named `template`, with Postgres run with `wal_level=minimal` and settings for bulk loading. It sleeps. Its restart policy is `on-failure`, so it stays stopped after a clean stop, and Fly stops it with SIGINT and gives it two minutes. Its service on port 5432 has `autostart` on and `autostop` off, so a connection to the app's private address, `openantiquity-previews-db.flycast:5432`, starts it through Fly's proxy. The name `template.process.openantiquity-previews-db.internal` reaches the machine itself with no proxy between, and answers only while it runs. A fork of its volume taken while it is stopped starts with no recovery.
 
 | Path | What it is |
 |---|---|
@@ -533,15 +533,17 @@ The template is the machine `template` in `openantiquity-previews-db`: `performa
 **What runs.** The machine `copy` in `openantiquity-snapshot` is started by Fly once a day, at an hour Fly chooses. It runs `snapshot.sh` under `timeout` with a limit of 90 minutes. The app's two secrets are `DATABASE_URL`, the live cluster's pooled address as a read-only login, and `TEMPLATE_PGPASSWORD`, the template's `postgres` password. GitHub holds no token for this app. The script:
 
 1. refuses a `DATABASE_URL` whose host doesn't start `pgbouncer.`, and works from the same address with `direct.` in its place. The password goes to the tools in `PGPASSWORD`, never on a command line;
-2. opens one `REPEATABLE READ READ ONLY` session on the live database, exports its snapshot, counts the rows of every table in `public` inside it, and from inside the same session dumps the live database with `pg_dump --snapshot`, so the dump holds exactly the rows counted. The dump goes to the machine's own 12 GB disk, `-Fd -j 2 -Z zstd:3`, leaving out Fly's extensions `pg_stat_monitor` and `pgaudit`. A dump piped straight into a restore was cut off by the live server after eight minutes;
-3. knocks on the private address until the template answers by its own name, for three minutes at most, and takes an advisory lock on it in a session held to the end. A copy that doesn't get the lock says another copy is at work, touches nothing and exits;
+2. opens one `REPEATABLE READ READ ONLY` session on the live database, exports its snapshot, counts the rows of every table in `public` inside it, and from inside the same session dumps the live database with `pg_dump --snapshot`, so the dump holds exactly the rows counted. The session waits at most a minute for a lock, and so does `pg_dump`. The dump goes to the machine's own 12 GB disk, `-Fd -j 2 -Z zstd:3`, leaving out Fly's extensions `pg_stat_monitor` and `pgaudit`. A dump piped straight into a restore was cut off by the live server after eight minutes;
+3. knocks on the private address until the template answers by its own name, for three minutes at most, and takes an advisory lock on it in a session held to the end, noting that session's backend. A copy that doesn't get the lock says another copy is at work, touches nothing and exits. One that gets no answer says the lock couldn't be asked for, and does the same;
 4. drops any `incoming` or `site_old` an earlier run left, makes `incoming` and restores into it with `pg_restore -j 2`;
 5. counts `incoming` with the same statements, and goes on only when the two listings are identical;
 6. runs `VACUUM (ANALYZE)` on `incoming` and stamps it with `COMMENT ON DATABASE incoming IS 'dumped <time in UTC>'`;
-7. renames `site` to `site_old` and `incoming` to `site` in one transaction, then drops `site_old`;
-8. stops the template from SQL with `pg_ctl stop -m fast`, a clean stop that writes a checkpoint, so a fork has no log to replay. Postgres answers that the program failed and the session was ended, because the server it asked is the one that stops. The copy takes those two answers as success and logs any other.
+7. renames `site` to `site_old` and `incoming` to `site` in one transaction, then drops `site_old`. The transaction fails unless the noted backend still holds the lock, which a restart of the template would have ended;
+8. stops the template from SQL with `pg_ctl stop -m fast`, a clean stop that writes a checkpoint, so a fork has no log to replay. Postgres answers that the program failed and the session was ended, because the server it asked is the one that stops. The copy takes those two answers as success and logs any other. The stop is sent only when no session but the copy's own holds the lock, so a copy that met another leaves the template to it.
 
-A failed dump or count leaves the template untouched and asleep. Any failure after step 4, the time limit among them, drops `incoming`, leaves `site` as it was and stops the template. A fork taken at any moment gets a whole copy, the last good one or the new one. Each step prints one line with the time in UTC, and the last line of a failed run starts `failed:` and says what failed. What the Postgres tools say passes through a filter that drops any line holding an address.
+A failed dump or count leaves the template untouched and asleep. Every failure after the knock, the time limit among them, sends the stop, so a failed wake or lock doesn't leave the template running. When the stop can't be sent, the log says the template may be left running, and the next morning's age check stops it. Any failure after step 4 also drops `incoming` and leaves `site` as it was. A copy that finds its lock gone at the swap drops nothing more and doesn't stop the template, which may by then be another copy's.
+
+A deploy whose release changes a table during the copy's three minutes on the live database waits on the copy's locks, gives up after its five seconds, and is run again. A fork taken at any moment gets a whole copy, the last good one or the new one. Each step prints one line with the time in UTC, and the last line of a failed run starts `failed:` and says what failed. What the Postgres tools say passes through a filter that drops any line holding an address.
 
 On 2026-12-05 a whole copy took nineteen minutes with the template on `performance-1x`: the dump 2 minutes 52 seconds, the restore 13 minutes 16 seconds, and `VACUUM (ANALYZE)` 1 minute 41 seconds. All 34 tables in `public` counted the same on both sides, and the copy was 5.5 GB against the live database's 7.8 GB. On `shared-cpu-1x` the restore fell from 11 MB a second to 2.5 after four minutes, once the processor's burst was spent.
 
@@ -556,17 +558,17 @@ uv run infra/fly_snapshot.py schedule
 
 **A copy by hand.** `uv run infra/fly_snapshot.py run` starts a machine `copy-by-hand` that runs the copy now and is removed when it exits. It refuses while any machine of the app is running. If Fly starts `copy` on its schedule during a copy by hand, the one that comes second doesn't get the lock and stops without touching the template. Follow a copy with `fly logs --app openantiquity-snapshot`.
 
-**The template's age.** `uv run infra/fly_snapshot.py age` starts the template when it is asleep, waits for Postgres, reads the stamp through `fly ssh console` as the user `postgres`, and prints when the copy was dumped and how many hours ago. It then stops the template, unless `incoming` exists or the copy's lock is held. With `--max-hours 48` it exits 1 when the copy is older, has no stamp, or has one more than an hour ahead of the clock. It exits 2 for anything else, so a fault in the check is never read as an old template. It runs with your own login, or with `FLY_TOKEN_PREVIEWS_DB` as the token when that is set.
+**The template's age.** `uv run infra/fly_snapshot.py age` starts the template when it is asleep, waits for Postgres, reads the stamp through `fly ssh console` as the user `postgres`, and prints when the copy was dumped and how many hours ago. It then stops the template unless a copy holds its lock, whoever started it: a fork needs the volume, not the machine. A copy that wakes the template in the few seconds between the question and the stop would be stopped with it; the check runs at 07:47 UTC and the copy near midnight. With `--max-hours 48` it exits 1 when the copy is older, has no stamp, or has one more than an hour ahead of the clock. It exits 2 for anything else, so a fault in the check is never read as an old template. It runs with your own login, or with `FLY_TOKEN_PREVIEWS_DB` as the token when that is set.
 
 **When the issue is raised.**
 
 1. Run `uv run infra/fly_snapshot.py age` to see the age, and `fly machine list --app openantiquity-snapshot` to see `copy` and when it last ran.
-2. Read the last run's `failed:` line with `fly logs --app openantiquity-snapshot`. A failed dump means the live cluster refused or cut the read. A failed restore or counts that differ mean the copy wasn't swapped in, and `site` is the copy before. "another copy is at work" means two copies met, and the other one's log says how it ended.
+2. Read the last run's `failed:` line with `fly logs --app openantiquity-snapshot`. A failed dump means the live cluster refused or cut the read. A failed restore or counts that differ mean the copy wasn't swapped in, and `site` is the copy before. "another copy is at work" means two copies met, and the other one's log says how it ended. "lost its lock" means the template restarted during the copy.
 3. Check that `fly machine list --app openantiquity-previews-db` shows `template` stopped. A copy cut off before it could stop the template leaves it running, and `fly machine stop <id> --app openantiquity-previews-db` stops it.
 4. Fix the cause, then `uv run infra/fly_snapshot.py run`.
 5. Once `age` shows a fresh copy, run the "Template check" workflow from its page under Actions, or wait for the next morning. It closes the issue.
 
-**Making the template again from nothing.** The app has a private address and no public one. Its password is shared with the copy app, made once and never shown:
+**Making the template again from nothing.** The app has a private address and no public one. Its one secret is `POSTGRES_PASSWORD`, which the image reads when it first makes the database. The copy app holds the same password, made once and never shown:
 
 ```sh
 fly apps create openantiquity-previews-db --org openantiquity
@@ -575,18 +577,21 @@ password="$(openssl rand -hex 24)"
 printf %s "$password" | fly secrets set POSTGRES_PASSWORD=- --app openantiquity-previews-db --stage
 printf %s "$password" | fly secrets set TEMPLATE_PGPASSWORD=- --app openantiquity-snapshot --stage
 unset password
-fly volumes create pgdata --app openantiquity-previews-db --region lhr --size 20 --yes
-fly machine run \
-  postgis/postgis:17-3.6@sha256:5d4c5c5d10b415bec52b0b9cea1ae93ace3a451ff10ab8f8974988e336274452 \
+fly volumes create template --app openantiquity-previews-db --region lhr --size 20 --yes
+fly machine run postgis/postgis:17-3.6@sha256:5d4c5c5d10b415bec52b0b9cea1ae93ace3a451ff10ab8f8974988e336274452 \
   --app openantiquity-previews-db --region lhr --name template \
   --vm-size performance-1x --vm-memory 2048 \
-  --volume pgdata:/var/lib/postgresql/data --env PGDATA=/var/lib/postgresql/data/pgdata \
-  --port 5432/tcp --autostart=true --autostop=off --restart on-failure \
-  --machine-config '{"stop_config": {"timeout": "2m"}}' --detach \
-  -- postgres -c wal_level=minimal -c max_wal_senders=0
+  --volume template:/var/lib/postgresql/data \
+  --env PGDATA=/var/lib/postgresql/data/pgdata \
+  --metadata fly_process_group=template \
+  --port 5432:5432/tcp --autostart --autostop=off --restart on-failure \
+  --machine-config '{"stop_config":{"timeout":"120s","signal":"SIGINT"}}' --detach \
+  -- postgres -c wal_level=minimal -c max_wal_senders=0 -c synchronous_commit=off \
+  -c max_wal_size=4GB -c checkpoint_timeout=30min -c shared_buffers=256MB \
+  -c maintenance_work_mem=256MB
 ```
 
-The image sets itself up on its first start and then restarts, so a connection in the first seconds is refused. Then run a copy by hand. The first copy finds no `site` and only renames `incoming`. The volume holds `site` and `incoming` side by side during a copy, 5.5 GB each on 2026-12-05, so grow it before a copy passes about 9 GB.
+The machine these give was read from Fly on 2026-12-05, but the last two commands are untried as written: that night the volume was made by the first `fly machine run`, not by `fly volumes create`. The image sets itself up on its first start and then restarts, so a connection in the first seconds is refused. Then run a copy by hand. The first copy finds no `site` and only renames `incoming`. The volume holds `site` and `incoming` side by side during a copy, 5.5 GB each on 2026-12-05, so grow it before a copy passes about 9 GB.
 
 ## Google Cloud until the cut-over
 
