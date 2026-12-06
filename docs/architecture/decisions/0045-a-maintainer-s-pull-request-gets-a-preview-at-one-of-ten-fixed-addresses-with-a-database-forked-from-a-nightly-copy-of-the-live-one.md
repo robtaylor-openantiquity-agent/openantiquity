@@ -40,7 +40,7 @@ What a trial on Fly found the same day is in [the spike](spikes/pull-request-pre
 - A fork of the live cluster had to be a Basic cluster, the price of the live database again.
 - A dump of the live database piped straight into a restore lost its connection after eight minutes. A dump to the copying machine's own disk took three minutes, and the restore from it thirteen, with every table's count the same on both sides.
 - A shared processor on Fly was held to a sixteenth of a core after a few minutes of work, so a restore into a small machine would have taken hours. On a machine with a processor of its own it took the thirteen minutes above.
-- Fly's proxy started a stopped machine when a connection came for it on the organisation's private network, in 13 seconds. A fork of a stopped machine's volume gave a database that needed no recovery. A fork taken while the nightly copy was restoring had the copy's log to replay, about 1.8 GB, and wasn't usable for hours.
+- Fly's proxy started a stopped machine when a connection came for it on the organisation's private network, in 13 seconds. A fork of a stopped machine's volume gave a database that needed no recovery. A fork taken while the nightly copy was restoring had the copy's log to replay, about 1.8 GB, at a rate that would have taken hours.
 - An app's name was free for any Fly customer from the moment the app was destroyed.
 
 On that day the live database was 7.8 GB, of which the record index was 7.4 GB. It held two accounts, one email address, 30 findings and no photos. The owner was the only person with write access to the repository.

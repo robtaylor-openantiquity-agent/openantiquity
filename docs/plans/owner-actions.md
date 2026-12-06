@@ -28,7 +28,7 @@ The plan serves [v1-england.md](v1-england.md) and the decisions on accounts ([0
 - WS13 Browser checklist: to do.
 - WS14 to WS18 Legal steps before launch: to do. The operating entity isn't chosen yet, and several steps wait on it.
 - WS19 Courtesy notices: to do.
-- WS20 Pull-request previews: two steps to do, added on 2026-12-06.
+- WS20 Pull-request previews: two steps to do, three grants to confirm and one step with no date, added on 2026-12-06.
 
 ## How to use this plan
 
@@ -1070,7 +1070,7 @@ With thanks,
 
 - The Peak District notice is sent and its date recorded here.
 
-### WS20 — Two steps for pull-request previews
+### WS20 — Pull-request previews: two steps, three grants to confirm, and one step with no date
 
 **Status:** To do. Added on 2026-12-06.
 
@@ -1079,12 +1079,19 @@ A pull request from a branch of the repository gets a preview of the whole site 
 - **Terrain.** In the Tigris console, give the previews' storage key the role ReadOnly on the bucket `openantiquity-elevation`. Until then a preview's terrain tiles answer 500.
 - **Sign-in.** Make one sign-in client at Google and one at OpenStreetMap for previews, each with the ten callbacks the runbook lists. Until then nobody can sign in on a preview.
 
+Three grants of access were made on the night of 2026-12-05 without the owner's word at each step, on a reading of what the owner had said that evening. [The plan](pull-request-previews.md), WS5, says what was said. The owner confirms each or takes it back:
+
+- the login `snapshot_reader` on the live database, which can read every table and write none, held by `openantiquity-snapshot`;
+- the previews' storage key, set on the ten preview apps;
+- the eleven deploy tokens in GitHub's `preview` environment, one for each preview app and one for `openantiquity-previews-db`.
+
 One more step has no date. Before anyone but the owner can push a branch to the repository, the previews' workflow has to change, because it runs the pull request's own script with every preview token. Decision 0045 gives the two ways to do it.
 
 **Deliverables:**
 
 - The role, set
 - The two clients, with their ids in `infra/fly/preview.toml` and their secrets on the ten preview apps
+- A yes or a no to each of the three grants
 
 **Exit criteria:**
 
