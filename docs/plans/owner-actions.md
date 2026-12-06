@@ -28,7 +28,7 @@ The plan serves [v1-england.md](v1-england.md) and the decisions on accounts ([0
 - WS13 Browser checklist: to do.
 - WS14 to WS18 Legal steps before launch: to do. The operating entity isn't chosen yet, and several steps wait on it.
 - WS19 Courtesy notices: to do.
-- WS20 Pull-request previews: one step to do, the sign-in clients, and one step with no date. Added on 2026-12-06, when the owner also confirmed three grants and set the storage key's role.
+- WS20 Pull-request previews: in progress. On 2026-12-06 the owner confirmed three grants, set the storage key's role and made the previews' sign-in clients. One check and one step with no date are left.
 
 ## How to use this plan
 
@@ -1070,18 +1070,19 @@ With thanks,
 
 - The Peak District notice is sent and its date recorded here.
 
-### WS20 — Pull-request previews: the sign-in clients, and one step with no date
+### WS20 — Pull-request previews: one check, and one step with no date
 
-**Status:** To do. Added on 2026-12-06.
+**Status:** In progress. The owner's three steps were taken on 2026-12-06. One check and one step with no date are left.
 
-A pull request from a branch of the repository gets a preview of the whole site ([Decision 0045](../architecture/decisions/0045-a-maintainer-s-pull-request-gets-a-preview-at-one-of-ten-fixed-addresses-with-a-database-forked-from-a-nightly-copy-of-the-live-one.md)). Nobody can sign in on a preview until the owner makes its sign-in clients.
-
-- **Sign-in.** Make one sign-in client at Google and one at OpenStreetMap for previews, each with the ten callbacks. [`infra/README.md`](../../infra/README.md), "What isn't set up yet", gives the steps at each provider and the names to put the four values under. Google's goes in a Google Cloud project of its own, left in Testing. Settle first whether the preview apps move to a Fly network of their own ([the plan](pull-request-previews.md), "Choices the trial left for the owner"), because that means making the apps again.
+A pull request from a branch of the repository gets a preview of the whole site ([Decision 0045](../architecture/decisions/0045-a-maintainer-s-pull-request-gets-a-preview-at-one-of-ten-fixed-addresses-with-a-database-forked-from-a-nightly-copy-of-the-live-one.md)). Three of its steps were the owner's.
 
 Done on 2026-12-06:
 
+- **Sign-in.** The owner made one sign-in client at Google and one at OpenStreetMap for previews, each with the ten callbacks, and put their ids and secrets in `.env`. They were set on the ten preview apps the same day. The owner then signed in on a preview with Google, which opened their own account, and with OpenStreetMap, which made a new one, because the copy of the live database held no account of the owner's by OpenStreetMap. [`infra/README.md`](../../infra/README.md), "The sign-in clients", says how the clients were made and how to check them. The preview apps weren't moved to a Fly network of their own first ([the plan](pull-request-previews.md), "Choices the trial left for the owner").
 - **Terrain.** The owner gave the previews' storage key the role ReadOnly on the bucket `openantiquity-elevation` in the Tigris console, and terrain then drew on two previews.
 - **Three grants, confirmed.** They had been made on the night of 2026-12-05 without the owner's word at each step, on a reading of what the owner had said that evening. [The plan](pull-request-previews.md), WS5, says what was said. The owner confirmed each: the login `snapshot_reader` on the live database, which can read every table and write none, held by `openantiquity-snapshot`; the previews' storage key, set on the ten preview apps; and the eleven deploy tokens in GitHub's `preview` environment, one for each preview app and one for `openantiquity-previews-db`.
+
+One check is left. An OpenStreetMap sign-in on a preview hasn't been seen to open an account that was already on the live site, because the copy held none of the owner's. It can be tried on a preview made after a nightly copy that holds such an account.
 
 One more step has no date. Before anyone but the owner can push a branch to the repository, the previews' workflow has to change, because it runs the pull request's own script with every preview token. Decision 0045 gives the two ways to do it.
 
@@ -1091,7 +1092,7 @@ One more step has no date. Before anyone but the owner can push a branch to the 
 
 **Exit criteria:**
 
-- The owner signs in on a preview with Google and with OpenStreetMap, and lands in their own account.
+- The owner signs in on a preview with Google and with OpenStreetMap, and lands in their own account. Met on 2026-12-06 for Google, and not yet for OpenStreetMap, where the owner signed in to a new account.
 
 ## Phase exit criteria
 

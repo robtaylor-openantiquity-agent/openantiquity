@@ -470,7 +470,7 @@ All of it was made on 2026-12-05, in the organisation `openantiquity` and the re
 
 | What | How it was made | What it holds |
 |---|---|---|
-| The ten apps `openantiquity-preview-01` to `-10` | `fly apps create <app> --org openantiquity`, then `fly ips allocate-v4 --shared --app <app>` and `fly ips allocate-v6 --app <app>` | Four secrets each: `FIELDCLUB_SECRET_KEY`, a session key of its own; `AWS_ACCESS_KEY_ID` and `AWS_SECRET_ACCESS_KEY`, the previews' storage key; and `DATABASE_URL`, which names the slot's database machine and the database `site`. No machine until a pull request takes the slot |
+| The ten apps `openantiquity-preview-01` to `-10` | `fly apps create <app> --org openantiquity`, then `fly ips allocate-v4 --shared --app <app>` and `fly ips allocate-v6 --app <app>` | Eight secrets each. Four were set that day: `FIELDCLUB_SECRET_KEY`, a session key of its own; `AWS_ACCESS_KEY_ID` and `AWS_SECRET_ACCESS_KEY`, the previews' storage key; and `DATABASE_URL`, which names the slot's database machine and the database `site`. The other four were set on 2026-12-06 and are the ids and secrets of the previews' sign-in clients, under "The sign-in clients" below. No machine until a pull request takes the slot |
 | `openantiquity-previews-db` | The commands under "Making the template again from nothing" | The secret `POSTGRES_PASSWORD`, a private address and no public one, the template, and a database machine for each slot in use |
 | `openantiquity-snapshot` | `fly apps create`, then `fly mpg users create d2gznoqz2n8opkm8 --username snapshot_reader --role reader` and `fly mpg attach d2gznoqz2n8opkm8 --app openantiquity-snapshot --username snapshot_reader --database fly-db` | `DATABASE_URL`, the live database as a login that can only read, and `TEMPLATE_PGPASSWORD`. Its one machine is the daily `copy` |
 | The bucket `openantiquity-previews` | `fly storage create --org openantiquity -n openantiquity-previews --yes`, with its output sent to an untracked file under `var/`, because it prints the key | Each pull request's rendered tiles and photos under `pr-N/`. A lifecycle rule, set with `aws s3api put-bucket-lifecycle-configuration`, removes every object 30 days after it was written |
@@ -491,26 +491,42 @@ fly tokens revoke <id of the old token>
 
 On 2026-12-05 a short script took the same steps for all eleven. The pipeline is untried as written. `fly tokens list` has no `--json`.
 
-### What isn't set up yet
+### The sign-in clients
 
-One step is left, and it is the owner's: the previews' sign-in clients.
+A preview offers sign-in with Google and with OpenStreetMap. It sends no mail and has no development sign-in, so those two are the only ways in. Each provider holds one client for previews, which is not the live site's, with ten callbacks. Google's are `https://openantiquity-preview-NN.fly.dev/api/v1/auth/oauth/google/callback` with `NN` from `01` to `10`, and OpenStreetMap's are the same with the ending `osm/callback`. A provider matches a callback exactly, so each of the ten is entered whole.
 
-No sign-in client names the previews' addresses. A preview offers no provider, sends no mail and has no development sign-in, so nobody can sign in there, and nothing that needs an account can be tried. It needs one client at Google and one at OpenStreetMap, each with ten callbacks. Google's are `https://openantiquity-preview-NN.fly.dev/api/v1/auth/oauth/google/callback` with `NN` from `01` to `10`, and OpenStreetMap's are the same with the ending `osm/callback`. A provider matches a callback exactly, so each of the ten is entered whole.
+The owner made both clients by hand on 2026-12-06, and their values were set on the ten apps the same day. Each app holds four secrets for them: `FIELDCLUB_GOOGLE_CLIENT_ID`, `FIELDCLUB_GOOGLE_CLIENT_SECRET`, `FIELDCLUB_OSM_CLIENT_ID` and `FIELDCLUB_OSM_CLIENT_SECRET`. The ids are secrets too, as the live site's are, and not lines in `preview.toml`, because a preview is deployed with its own branch's copy of that file: a secret reaches every pull request's preview, and a line in the file only those whose branch has it.
 
-None of the steps below has been tried, and what they say of each provider's pages was read from the provider's help on 2026-12-06.
+A preview's database is a copy of the live one, so a sign-in on a preview opens the account the same sign-in opens on the live site. An account made since the last nightly copy isn't on a preview.
 
-1. **Google.** Make the client in a Google Cloud project of its own, not the live site's. Google's policy asks for separate projects for testing and production, and says a production client must hold no redirect address of a test environment ([Comply with OAuth 2.0 policies](https://developers.google.com/identity/protocols/oauth2/production-readiness/policy-compliance)). In the new project, under Google Auth Platform:
+What was seen on 2026-12-06:
+
+- On the preview in slot 01 the owner signed in with Google and was in their own account, with no welcome step.
+- The owner signed in there with OpenStreetMap too. The copy of the live database held no account of the owner's by OpenStreetMap, so the preview made a new one, and there was none to compare it with. An OpenStreetMap sign-in that opens an account already on the live site is still to see.
+- Google accepted each of the ten callbacks and refused an eleventh that isn't registered.
+- OpenStreetMap's callbacks for slots 02 to 10 weren't tried.
+
+**Checking the clients without signing in.** Two checks need no account.
+
+- Ask Google for a preview's authorisation address, which `GET /api/v1/auth/oauth/google/start` on a running preview gives in its `Location`, with the callback of the slot in question in `redirect_uri`. Google answers a callback it holds with a redirect to its sign-in page, and one it doesn't hold with a redirect to `/signin/oauth/error` that names `redirect_uri_mismatch`. OpenStreetMap sends anyone who isn't logged in there to its login page whatever the callback, so its callbacks can be checked only by signing in.
+- From inside a preview's machine, send the provider's token endpoint the app's id and secret with a made-up code. Both providers answer `invalid_grant` when the id and the secret belong together, and `invalid_client` when they don't. Run it there so that the secret never leaves the machine but for the provider, and print the provider's answer alone.
+
+**When a sign-in fails.** The preview's log says why: `fly logs --app openantiquity-preview-NN --no-tail`. On 2026-12-06 the Google project held two clients, and the first values set were the id of one and the secret of the other. The preview said "Signing in didn't finish", and its log had Google's token endpoint answering 401 `invalid_client`, "The provided client secret is invalid".
+
+**Making the clients again.** These are steps in Google's console, because its help, read on 2026-12-06, gives no command and no API for a client of this kind or for its consent screen. `gcloud iam oauth-clients` makes clients for Workforce Identity Federation alone ([Manage OAuth application](https://docs.cloud.google.com/iam/docs/workforce-manage-oauth-app)). `gcloud iap oauth-clients` made clients for Identity-Aware Proxy alone, and Google shut its API down on 2026-03-19 ([Programmatically create OAuth clients for IAP](https://docs.cloud.google.com/iap/docs/programmatic-oauth-clients)). What the steps say of each provider's pages was read from the provider's help on 2026-12-06. The owner made the clients that day, and what the pages asked for wasn't recorded.
+
+1. **Google.** Make the client in a Google Cloud project of its own, not the live site's. Google's policy asks for separate projects for testing and production, and says a production client must hold no redirect address of a test environment ([Comply with OAuth 2.0 policies](https://developers.google.com/identity/protocols/oauth2/production-readiness/policy-compliance)). In that project, under Google Auth Platform:
    - on Branding, give an app name and a support address;
    - on Audience, choose External, leave the publishing status at Testing, and add as test users the Google accounts that will sign in on a preview. An app in Testing needs no verification and takes up to 100 test users;
    - on Clients, create a client for a web application, with the ten callbacks as its authorised redirect URIs and no JavaScript origin.
 
-   Google's help says every domain a client names must be listed under Authorised domains on Branding. `fly.dev` is a public suffix, so each preview's host name counts as a domain of its own: if Google refuses a callback until its domain is listed, list that preview's whole host name. Google shows a client's secret in full only once, when the client is made.
+   Google's help says every domain a client names must be listed under Authorised domains on Branding. `fly.dev` is a public suffix, so each preview's host name counts as a domain of its own: if Google refuses a callback until its domain is listed, list that preview's whole host name. Google shows a client's secret in full only once, when the client is made. Keep one client in the project, so that an id can't be paired with another client's secret.
 2. **OpenStreetMap.** Register an application at <https://www.openstreetmap.org/oauth2/applications/new> with the ten callbacks as its redirect URIs, "Confidential application" ticked, and one permission, the one to sign in with OpenStreetMap (`openid`). OpenStreetMap shows the secret once.
-3. **The ten apps.** Each app gets four secrets: `FIELDCLUB_GOOGLE_CLIENT_ID`, `FIELDCLUB_GOOGLE_CLIENT_SECRET`, `FIELDCLUB_OSM_CLIENT_ID` and `FIELDCLUB_OSM_CLIENT_SECRET`. The ids are secrets too, as the live site's are, and not lines in `preview.toml`, because a preview is deployed with its own branch's copy of that file: a secret reaches every pull request's preview, and a line in the file only those whose branch has it. With the four values in an untracked env file under the names `PREVIEW_GOOGLE_CLIENT_ID`, `PREVIEW_GOOGLE_CLIENT_SECRET`, `PREVIEW_OSM_CLIENT_ID` and `PREVIEW_OSM_CLIENT_SECRET`, this stages them on every app without showing them:
+3. **The ten apps.** The owner keeps the four values in `.env` under the names `PREVIEW_GOOGLE_CLIENT_ID`, `PREVIEW_GOOGLE_CLIENT_SECRET`, `PREVIEW_OSM_CLIENT_ID` and `PREVIEW_OSM_CLIENT_SECRET`. This stages them on every app without showing them:
 
    ```sh
    for n in 01 02 03 04 05 06 07 08 09 10; do
-     uv run --with python-dotenv var/handoff/tools/env_to_fly_secrets.py <env file> "openantiquity-preview-$n" \
+     uv run --with python-dotenv var/handoff/tools/env_to_fly_secrets.py .env "openantiquity-preview-$n" \
        PREVIEW_GOOGLE_CLIENT_ID=FIELDCLUB_GOOGLE_CLIENT_ID \
        PREVIEW_GOOGLE_CLIENT_SECRET=FIELDCLUB_GOOGLE_CLIENT_SECRET \
        PREVIEW_OSM_CLIENT_ID=FIELDCLUB_OSM_CLIENT_ID \
@@ -518,13 +534,13 @@ None of the steps below has been tried, and what they say of each provider's pag
    done
    ```
 
-   A staged secret reaches a preview at its next deploy: the next push to its pull request, or `fly secrets deploy --app <app>` for a preview that is running.
-4. **The check.** On a preview, sign in with Google and with OpenStreetMap. Each should land in the account the same sign-in opens on the live site, because the preview's database is a copy of the live one. An account made since the last nightly copy isn't on a preview.
+   A staged secret reaches a preview at its next deploy: the next push to its pull request, or `fly secrets deploy --app <app>` for a preview that has a machine. On 2026-12-06 that command updated a suspended preview's machine in place, and the preview answered with the new values at its next request.
+4. **The check.** Run the two checks above, then sign in on a preview with Google and with OpenStreetMap.
 
 ### Rules for working on previews
 
 - Pass `--app`, or `--org openantiquity`, on every `fly` command, so that none falls on another organisation.
-- Never destroy one of the ten apps, or the machine or the volume named `template`. A destroyed app's name is free for any Fly customer to take, and the ten names are the addresses the sign-in clients will carry.
+- Never destroy one of the ten apps, or the machine or the volume named `template`. A destroyed app's name is free for any Fly customer to take, and the ten names are the addresses the sign-in clients carry.
 - Never run `fly mpg destroy`. Previews have no Managed Postgres cluster of their own, and the organisation's only cluster is the live one.
 - Never show a secret. `fly mpg attach`, `fly storage create` and `fly tokens create` each print one: send the output to an untracked file under `var/`, or straight into the store that needs it. `fly secrets set NAME=- --app <app> --stage` reads a value from standard input.
 - Inside a database machine no password is needed, because the image trusts its own socket: `fly ssh console --app openantiquity-previews-db --machine <id> -C "psql -U postgres -Atc '<sql>'"`. A statement with quotes of its own doesn't survive that command line. Send a script instead, base64-encoded in the command, and run it there.

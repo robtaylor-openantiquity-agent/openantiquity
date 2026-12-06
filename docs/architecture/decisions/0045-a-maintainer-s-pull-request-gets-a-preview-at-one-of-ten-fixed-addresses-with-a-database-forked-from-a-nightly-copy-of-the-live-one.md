@@ -1,6 +1,6 @@
 # Decision 0045 — A maintainer's pull request gets a preview at one of ten fixed addresses, with a database forked from a nightly copy of the live one
 
-**Status:** Accepted (partial) (2026-12-06). Built and running since that day, except sign-in on a preview, which waits for the previews' sign-in clients.
+**Status:** Accepted (2026-12-06).
 
 **Current architecture:** [infra/README.md, "Previews"](../../../infra/README.md#previews).
 

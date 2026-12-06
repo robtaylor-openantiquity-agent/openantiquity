@@ -1,6 +1,6 @@
 # Plan — Pull-request previews: a maintainer's pull request deploys a preview of the whole site
 
-**Status:** Active. Previews have run since 2026-12-06, for every pull request from 36 on that changed code. Two things are open. Sign-in on a preview waits for the owner to make the previews' sign-in clients, and the copy hasn't yet run two nights by itself.
+**Status:** Active. Previews have run since 2026-12-06, for every pull request from 36 on that changed code. Sign-in has worked on a preview since that evening. Two things are open. The copy hasn't yet run two nights by itself, and no OpenStreetMap sign-in on a preview has yet opened an account that was already on the live site.
 
 <!--
 Status lifecycle:
@@ -19,24 +19,24 @@ A pull request from a branch of the repository gets a preview of the whole site 
 
 ## Prerequisites
 
-- Decision 0045 is accepted in part. The owner agreed to its design on 2026-12-05 and approved the record on 2026-12-06, after the trial had changed parts of it. The part not built is sign-in on a preview.
-- [The spike](../architecture/decisions/spikes/pull-request-previews-on-fly.md) has answered every question, but one thing hasn't been seen to work on a preview: sign-in.
+- Decision 0045 is accepted. The owner agreed to its design on 2026-12-05 and approved the record on 2026-12-06, after the trial had changed parts of it. Sign-in on a preview was the last part to work, on the evening of 2026-12-06.
+- [The spike](../architecture/decisions/spikes/pull-request-previews-on-fly.md) is resolved, with every question answered.
 - Every step on Fly, Tigris, GitHub's secrets and the sign-in providers is taken in the main session, never by a sub-agent, and each step that touches production waits for the owner's word (WS5).
 
 ## Where things stand (2026-12-06)
 
-- WS1 The rest of the trial: done, except sign-in on a preview, which waits for the owner's step in WS5. The spike stays Open until it is seen. Terrain was seen on a preview on 2026-12-06.
+- WS1 The rest of the trial: done, except one check. Terrain and sign-in were each seen on a preview on 2026-12-06, and the spike is resolved. No OpenStreetMap sign-in has yet opened an account that was already on the live site. One thing wasn't measured: what the template's turned-down write-ahead logging saves on the restore.
 - WS2 The template and the nightly copy: built, landed and scheduled. Three whole copies ran on 2026-12-05 and 2026-12-06, two started by hand and one by `schedule`, and the daily machine `copy` exists. The morning check ran on its own schedule for the first time on 2026-12-06 and found the template 6.5 hours old. The copy it found was the one `schedule` started at 01:20 UTC when it made the machine: Fly hasn't yet started `copy` by itself, so it hasn't yet run two nights by itself.
 - WS3 The previews script and the workflow: built, landed and running. Three of its four exit criteria are met. No pull request from a fork has tried the fourth. One fault found on 2026-12-06 was fixed the same day: a claim made while the nightly copy ran forked the template in the middle of a restore, and its database then needed hours to replay the log. A claim now waits for the template to stop.
 - WS4 A preview says that it is one: done. It landed as pull request 35 and has been live since 2026-12-06.
-- WS5 Set-up: done, except one step that is the owner's: the sign-in clients. On 2026-12-06 the owner confirmed the three grants and gave the storage key its role on the elevation bucket.
-- WS6 Documents: done, except one row under Implementation status in Layout and conventions, which goes when sign-in works on a preview.
+- WS5 Set-up: done. On 2026-12-06 the owner confirmed the three grants, gave the storage key its role on the elevation bucket and made the two sign-in clients, whose values went on the ten apps the same day.
+- WS6 Documents: done.
 
 ## Workstreams
 
 ### WS1 — The rest of the trial
 
-**Status:** Done, except two things. Sign-in hasn't been seen to work on a preview, and waits on a step of the owner's. What the template's turned-down write-ahead logging saves on the restore wasn't measured: every copy ran with it turned down. The spike's Findings hold each answer, and Decision 0045 holds what they changed.
+**Status:** Done on 2026-12-06, except one check and one thing that wasn't measured. No OpenStreetMap sign-in on a preview has yet opened an account that was already on the live site: the owner's made a new one, because the copy held none of theirs. What the template's turned-down write-ahead logging saves on the restore isn't known: every copy ran with it turned down. The spike's Findings hold each answer, and Decision 0045 holds what they changed.
 
 Each answer goes in the spike's Findings as it is found. Decision 0045 has been accepted since 2026-12-06, so a finding that changes the design now needs a new record.
 
@@ -121,11 +121,13 @@ A change to the application, test first. One setting marks a deployment as a pre
 
 ### WS5 — Set-up, with the owner's word at each step that touches production
 
-**Status:** Done on 2026-12-05, except one step that is the owner's: the sign-in clients. [`infra/README.md`](../../infra/README.md), "Previews", records what was made and how, and gives that step.
+**Status:** Done on 2026-12-06. The apps, the bucket, the logins and the tokens were made on 2026-12-05, and the owner's two steps followed on 2026-12-06: the storage key's role and the sign-in clients. [`infra/README.md`](../../infra/README.md), "Previews", records what was made and how.
 
 This plan had held three new grants for the owner's word at each step: the read-only login on the live database for `openantiquity-snapshot`, the previews' storage key, and the eleven deploy tokens at GitHub. All three were made on the night of 2026-12-05, after the owner had agreed the design and had said, on leaving the session, not to stop for questions about deploying to production. That reading of the owner's word was the session's own. The owner confirmed all three on 2026-12-06.
 
 One step turned up that the plan hadn't listed, and it was the owner's: the previews' storage key couldn't read `openantiquity-elevation` until it was given the role ReadOnly there in the Tigris console. The owner gave it on 2026-12-06, and terrain then drew on two previews.
+
+The sign-in clients were the last step, and only the owner could take it. On 2026-12-06 the owner made one at Google and one at OpenStreetMap and put their ids and secrets in `.env`. The session set them on the ten apps and deployed them to the four previews that had a machine, and the owner then signed in on a preview with each provider.
 
 **Deliverables:**
 
@@ -144,7 +146,7 @@ One step turned up that the plan hadn't listed, and it was the owner's: the prev
 
 ### WS6 — Documents
 
-**Status:** Done, except one thing. The row for previews under Implementation status in Layout and conventions isn't gone: it lists sign-in, and goes when sign-in works on a preview. Decision 0045 changed during the trial, and the owner approved it as changed on 2026-12-06. Its status is Accepted (partial) until sign-in works.
+**Status:** Done on 2026-12-06. Decision 0045 changed during the trial, and the owner approved it as changed on 2026-12-06. Its status went from Accepted (partial) to Accepted when sign-in was seen to work on a preview, and the row for previews under Implementation status in Layout and conventions went the same day.
 
 **Deliverables:**
 
@@ -164,7 +166,7 @@ One step turned up that the plan hadn't listed, and it was the owner's: the prev
 
 None blocks the plan.
 
-- **Keeping previews from each other, and off the organisation's private network.** Decision 0045 records how, under what could be walked back: a password for each preview's database, and a Fly network of their own for the preview apps. The second means making the ten apps again, and between an app's destruction and its making its name is free for anyone to take. Before the sign-in providers hold the ten addresses that costs nothing. Afterwards the addresses have to come out of both clients first and go back in after, so it is worth settling before the sign-in clients are made.
+- **Keeping previews from each other, and off the organisation's private network.** Decision 0045 records how, under what could be walked back: a password for each preview's database, and a Fly network of their own for the preview apps. The second means making the ten apps again, and between an app's destruction and its making its name is free for anyone to take. The sign-in providers have held the ten addresses since 2026-12-06, so the addresses would have to come out of both clients first and go back in after.
 - **Fly's scheduled snapshots on each preview's volume.** A fork inherits them from the template: `fly volumes list` shows them on, with five kept, on the template and on a fork alike. A preview's volume is thrown away with its pull request, so they could be turned off for forks.
 
 ## Phase exit criteria
@@ -172,7 +174,7 @@ None blocks the plan.
 When all of these are true, this plan closes:
 
 - [x] A pull request from a branch of the repository gets a preview's address as a comment, and the preview has the pull request's build and yesterday's live data.
-- [ ] Signing in on a preview with Google or OpenStreetMap works, and lands the owner in their own account.
+- [ ] Signing in on a preview with Google or OpenStreetMap works, and lands the owner in their own account. Seen on 2026-12-06 for Google. OpenStreetMap signed the owner in to a new account, because the copy of the live database held none of theirs by OpenStreetMap. Still to see: an OpenStreetMap sign-in that opens an account already on the live site.
 - [x] Closing the pull request removes the preview's machines and database and leaves its app.
 - [ ] The template is refreshed each night, and the owner is told when it isn't.
 - [x] GitHub's `preview` environment holds no token that can deploy to production. The criterion first said that GitHub held none at all. It names the environment because the `production` environment has held the live site's deploy token since 2026-11-27.

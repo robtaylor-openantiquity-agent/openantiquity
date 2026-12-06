@@ -67,10 +67,10 @@ kill_timeout = 10
   FIELDCLUB_SHUTDOWN_GRACE_S = "5"
   AWS_ENDPOINT_URL_S3 = "https://fly.storage.tigris.dev"
   AWS_REGION = "auto"
-  # The previews' sign-in clients' ids don't go here. Once the clients exist,
-  # each app holds their ids as secrets beside their secrets, so a pull
-  # request's preview has them whatever its branch's copy of this file says
-  # (infra/README.md, "What isn't set up yet").
+  # The previews' sign-in clients' ids don't go here. Each app holds them as
+  # secrets beside the clients' secrets, so a pull request's preview has them
+  # whatever its branch's copy of this file says (infra/README.md, "The
+  # sign-in clients").
 
 [http_service]
   internal_port = 8080
