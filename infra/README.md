@@ -19,6 +19,7 @@ Steps 1 to 11 were carried out on 2026-11-12, and step 12 on 2026-11-27. Each of
 | `fly_previews.py` | Gives a pull request one of the ten preview slots, deploys it there, gives the slot up, and says what holds each (see [Previews](#previews)) |
 | `fly-secrets.sh` | Sets an app's secrets from `.env`, `var/` and a file of other secrets, without showing them |
 | `refresh_issue.py` | Reads the site's report on the nightly refresh and keeps one GitHub issue open while it is behind. Run by `refresh-check.yml`, and by hand with `--help` |
+| `agent_issue.py` | Gates the issue agent's look, writes the issue's text for it to read, checks its answer and posts it. Run by `agent-look.yml` (see [The issue agent](#the-issue-agent)) |
 | `jobs/mirror_shard.py` | Shares of the whole-country elevation copy, run inside the image |
 | `jobs/cache_lifecycle.py` | The tile cache bucket's expiry rule, set through the S3 lifecycle interface, run inside the image |
 | `dns.py`, `dns.toml` | The DNS record sets the project manages at Gandi, and the tool that applies them |
@@ -28,6 +29,7 @@ Steps 1 to 11 were carried out on 2026-11-12, and step 12 on 2026-11-27. Each of
 | `../.github/workflows/deploy.yml` | Run by hand on main: deploys the web app to Fly with a deploy token |
 | `../.github/workflows/preview.yml` | On each pull request from a branch of this repository: claims a preview slot, deploys there, and releases it when the pull request closes. Its tokens are in the `preview` environment |
 | `../.github/workflows/refresh-check.yml` | Every morning at 10:23 UTC: runs `refresh_issue.py` with the workflow's own token. It holds no secret |
+| `../.github/workflows/agent-look.yml` | When a maintainer labels an issue `agent:look`: the issue agent reads it and the code and answers in one comment. Its Claude token is in the `agent` environment |
 
 The scripts' tests are in `backend/tests/infra/`. Each runs its script against a stand-in for the command it drives, so they never reach Fly. `test_fly_config.py` starts the application's settings from each configuration file as a Fly machine would see them.
 
@@ -674,6 +676,31 @@ fly machine run postgis/postgis:17-3.6@sha256:5d4c5c5d10b415bec52b0b9cea1ae93ace
 ```
 
 The machine these give was read from Fly on 2026-12-05, but the last two commands are untried as written: that night the volume was made by the first `fly machine run`, not by `fly volumes create`. The image sets itself up on its first start and then restarts, so a connection in the first seconds is refused. Then run a copy by hand. The first copy finds no `site` and only renames `incoming`. The volume holds `site` and `incoming` side by side during a copy, 5.5 GB each on 2026-12-05, so grow it before a copy passes about 9 GB.
+
+## The issue agent
+
+When a maintainer adds the label `agent:look` to an issue, `.github/workflows/agent-look.yml` has Claude read the issue and the code and answer in one comment. [The area doc](../docs/architecture/issue-agent.md) says how it works and what keeps the credential from strangers' text. This section is what someone running it does: start a run, stop one, and look after the credential.
+
+### Starting and stopping a run
+
+- **To start one**, add the label `agent:look` to the issue, as someone with write access. A label added by anyone else starts nothing. Read the issue first: the agent reads all of it.
+- **To ask again**, add the label again once the run has removed it. A run the gate let through removes it when it finishes, whether it answered or not, and so does a waiting run that a later label cancelled. One look runs at a time: a label added while one is going makes one run wait behind it, and a third label cancels the waiting one.
+- **When the gate says no**, the label stays on: for a label from someone without write access, a re-run, or a run with debug logging on. Take the label off before adding it again, since adding a label the issue already has starts nothing. The run's log says why the gate said no.
+- **Re-running doesn't ask again.** A re-run would use the old event and the old commit's code, so the gate says no. Add the label again instead.
+- **Don't turn on debug logging** for this workflow: the gate says no while it is on.
+- **To stop a run**, cancel it on its page under Actions. The `post` job then says the run gave no answer and removes the label.
+- **To turn the agent off**, disable the workflow "Agent look" on its page under Actions. Labels added meanwhile start nothing.
+
+### The credential
+
+The agent runs on the owner's Claude login token, `CLAUDE_CODE_OAUTH_TOKEN` in the GitHub environment `agent`. Only runs from `main` can use that environment.
+
+- **Making it.** The owner runs `claude setup-token` on their own machine and signs in. It prints a token that lasts a year ([Claude Code GitHub Actions](https://code.claude.com/docs/en/github-actions)).
+- **Setting it.** The value goes in on standard input, so it is never in an argument, a file or the shell's history: `gh secret set CLAUDE_CODE_OAUTH_TOKEN --env agent`, then paste it and press Ctrl-D. From `.env`, `var/handoff/tools/env_to_gh_secret.py` pipes it across unread.
+- **Renewing it.** Before the year ends, make a new one and set it the same way, then end the old one.
+- **Ending it.** On claude.ai, Settings, Claude Code lists the tokens made with `claude setup-token`, and each can be removed there. Settings, Account, "Where you're logged in" has "Log out of all devices", which ends every token at once ([Anthropic's Help Center](https://support.claude.com/en/articles/10310342-how-do-i-log-out-of-all-active-sessions)). Deleting the secret on GitHub doesn't end the token: anyone who copied it can still use it until it is ended on claude.ai.
+
+If a run's answer is withheld for holding text shaped like a credential, the run shows red, and its log names the shape but not the text. Read the issue the agent was given before adding the label again, and end the token if there is any chance it was the token. The area doc says what the check catches and what it doesn't.
 
 ## Google Cloud until the cut-over
 

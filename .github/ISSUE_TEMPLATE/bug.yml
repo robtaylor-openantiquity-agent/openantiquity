@@ -1,0 +1,43 @@
+name: Something isn't working
+description: Tell us about something on openantiquity.org that doesn't work as it should.
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thank you for telling us. A maintainer reads every issue. Once a maintainer has read this one and asked it to, an AI agent (Claude) may answer here. Its comments say that an AI wrote them, and they can be wrong.
+
+        This issue is public. Please don't include personal details, such as a name, an email address or where you live, and don't say exactly where a finding is.
+
+        "Report a problem" on the site fills in the browser, the build and what failed for you. You can use it instead of this form.
+  - type: textarea
+    id: steps
+    attributes:
+      label: What did you do?
+      description: The steps, one per line, from opening the site to the problem.
+      placeholder: |
+        1. Opened the map
+        2. Pressed "Mark a finding"
+        3. Tapped twice on the map
+    validations:
+      required: true
+  - type: textarea
+    id: happened
+    attributes:
+      label: What happened?
+      description: What you saw, and any message the site gave.
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: What did you expect to happen?
+    validations:
+      required: true
+  - type: input
+    id: page
+    attributes:
+      label: Which page were you on?
+      description: Name it in words, such as "the map", "a finding's page" or "my account". Please don't paste its address. An address can say exactly where the map was or which finding you were looking at, and this issue is public.
+    validations:
+      required: true

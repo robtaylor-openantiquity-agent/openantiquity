@@ -1,0 +1,24 @@
+name: An idea
+description: Suggest something new for openantiquity.org, or a change to something it does.
+labels: [enhancement]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thank you for the idea. A maintainer reads every issue. Once a maintainer has read this one and asked it to, an AI agent (Claude) may answer here with a way to build it and the questions it leaves open. Its comments say that an AI wrote them, and they can be wrong. Nothing is built until the approach is agreed here.
+
+        This issue is public. Please don't include personal details, such as a name, an email address or where you live, and don't say exactly where a finding is.
+  - type: textarea
+    id: need
+    attributes:
+      label: What would you like to do that you can't?
+      description: What you were trying to do, and what got in the way.
+    validations:
+      required: true
+  - type: textarea
+    id: idea
+    attributes:
+      label: What would help?
+      description: How you picture it working. A rough idea is fine.
+    validations:
+      required: false

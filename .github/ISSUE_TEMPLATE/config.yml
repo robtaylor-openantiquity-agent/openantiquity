@@ -1,0 +1,7 @@
+# Blank issues stay open: "Report a problem" on the site opens
+# issues/new with the title and body filled in, and that lands in a blank issue.
+blank_issues_enabled: true
+contact_links:
+  - name: A security problem
+    url: https://github.com/robtaylor/openantiquity/security/policy
+    about: Please report a security problem privately, as SECURITY.md says, and not in a public issue.
