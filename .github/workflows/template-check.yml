@@ -48,6 +48,15 @@ jobs:
         with:
           version: "0.5.8"
 
+      # The script runs `fly`; the action may install only `flyctl`.
+      - name: Make flyctl answer to fly
+        run: |
+          if ! command -v fly >/dev/null; then
+            mkdir -p "$RUNNER_TEMP/bin"
+            ln -sf "$(command -v flyctl)" "$RUNNER_TEMP/bin/fly"
+            echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
+          fi
+
       - name: Check the token
         env:
           FLY_TOKEN_PREVIEWS_DB: ${{ secrets.FLY_TOKEN_PREVIEWS_DB }}

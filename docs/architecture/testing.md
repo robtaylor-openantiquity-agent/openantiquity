@@ -162,7 +162,7 @@ The automatic `stubs` fixture answers every request to an outside host with `stu
 | Docs | uv | `uv run docs/scripts/doctool.py lint`, which checks the docs' links, the decision index, statuses, archive placement, forward-links and the handoff count |
 | Deployment code | Terraform, shellcheck, Docker | Terraform format, validate and offline tests in `infra/terraform`, shellcheck on `infra/*.sh`, and a build of `infra/Dockerfile` that is started, must answer `/healthz` and `/`, and must stop within 8 seconds of SIGTERM |
 
-The backend's tests in CI include `tests/infra/`, which test the Python tools in `infra/`, such as `dns.py`, `fly_jobs.py`, `fly_previews.py` and `refresh_issue.py`. CI doesn't run `pnpm shots` or the `live` tests. The deploy and the daily refresh check are other workflows, described in [`infra/README.md`](../../infra/README.md).
+The backend's tests in CI include `tests/infra/`, which test the Python tools in `infra/`, such as `dns.py`, `fly_jobs.py`, `fly_previews.py` and `refresh_issue.py`. `test_workflows.py` there reads the workflows themselves: wherever one installs flyctl, the next step makes it answer to `fly` as well, the name those tools run and GitHub's runners may lack. CI doesn't run `pnpm shots` or the `live` tests. The deploy and the daily refresh check are other workflows, described in [`infra/README.md`](../../infra/README.md).
 
 ## Trying a pull request on a preview
 

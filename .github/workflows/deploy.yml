@@ -45,6 +45,16 @@ jobs:
         with:
           version: "0.5.8"
 
+      # This workflow runs `flyctl` itself. The scripts in infra/ run `fly`, and
+      # the action may install only `flyctl`, so one added here finds both.
+      - name: Make flyctl answer to fly
+        run: |
+          if ! command -v fly >/dev/null; then
+            mkdir -p "$RUNNER_TEMP/bin"
+            ln -sf "$(command -v flyctl)" "$RUNNER_TEMP/bin/fly"
+            echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
+          fi
+
       - name: Check the deploy token
         env:
           FLY_API_TOKEN: ${{ secrets.FLY_API_TOKEN }}
