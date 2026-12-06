@@ -29,6 +29,7 @@ The plan serves [v1-england.md](v1-england.md) and the decisions on accounts ([0
 - WS14 to WS18 Legal steps before launch: to do. The operating entity isn't chosen yet, and several steps wait on it.
 - WS19 Courtesy notices: to do.
 - WS20 Pull-request previews: in progress. On 2026-12-06 the owner confirmed three grants, set the storage key's role and made the previews' sign-in clients. One check and one step with no date are left.
+- WS21 Issue agent: to do. Three settings on GitHub wait for the owner's yes, and the agent needs a token the owner makes.
 
 ## How to use this plan
 
@@ -1084,7 +1085,7 @@ Done on 2026-12-06:
 
 One check is left. An OpenStreetMap sign-in on a preview hasn't been seen to open an account that was already on the live site, because the copy held none of the owner's. It can be tried on a preview made after a nightly copy that holds such an account.
 
-One more step has no date. Before anyone but the owner can push a branch to the repository, the previews' workflow has to change, because it runs the pull request's own script with every preview token. Decision 0045 gives the two ways to do it.
+One more step has no date. Before anyone but the owner can push a branch to the repository, the previews' workflow has to change, because it runs the pull request's own script with every preview token. Decision 0045 gives the two ways to do it. [The issue agent's plan](issue-agent.md), WS2, takes the second way, since an agent that pushes branches is such a day.
 
 **Deliverables:**
 
@@ -1093,6 +1094,26 @@ One more step has no date. Before anyone but the owner can push a branch to the 
 **Exit criteria:**
 
 - The owner signs in on a preview with Google and with OpenStreetMap, and lands in their own account. Met on 2026-12-06 for Google, and not yet for OpenStreetMap, where the owner signed in to a new account.
+
+### WS21 — Issue agent: three settings and a token
+
+**Status:** To do. Nothing is built, and the plan is proposed.
+
+An agent looks at an issue when a maintainer labels it, and pushes a branch for a maintainer to read ([the plan](issue-agent.md)). Four of its steps are the owner's.
+
+- **A ruleset on `main`.** It blocks pushes, force pushes and deletion for everyone but the owner. The main session makes it on the owner's yes.
+- **A limit on the `preview` environment.** Only runs from `main` read its eleven tokens. The main session makes it on the owner's yes.
+- **An environment `agent`**, limited the same way, to hold the agent's token. The main session makes it on the owner's yes.
+- **The token.** The owner runs `claude setup-token` and puts the value in `.env` as `CLAUDE_CODE_OAUTH_TOKEN`, or makes an API key in a Console workspace with a spending limit and puts it there as `ANTHROPIC_API_KEY`. The plan says what each choice risks. The main session pipes the value to the `agent` environment without reading it.
+
+**Deliverables:**
+
+- The three settings, and one token in the `agent` environment
+
+**Exit criteria:**
+
+- A push to `main` from a token other than the owner's is refused.
+- A run from a branch other than `main` that names the `preview` or `agent` environment is refused its secrets.
 
 ## Phase exit criteria
 
