@@ -29,7 +29,7 @@ The plan serves [v1-england.md](v1-england.md) and the decisions on accounts ([0
 - WS14 to WS18 Legal steps before launch: to do. The operating entity isn't chosen yet, and several steps wait on it.
 - WS19 Courtesy notices: to do.
 - WS20 Pull-request previews: in progress. On 2026-12-06 the owner confirmed three grants, set the storage key's role and made the previews' sign-in clients. One check and one step with no date are left.
-- WS21 Issue agent: the owner's steps were taken on 2026-12-06. One setting is made later, with the change to the previews' workflow.
+- WS21 Issue agent: the owner's first steps were taken on 2026-12-06. A security review that day left three questions for the owner.
 
 ## How to use this plan
 
@@ -1095,29 +1095,37 @@ One more step has no date. Before anyone but the owner can push a branch to the 
 
 - The owner signs in on a preview with Google and with OpenStreetMap, and lands in their own account. Met on 2026-12-06 for Google, and not yet for OpenStreetMap, where the owner signed in to a new account.
 
-### WS21 — Issue agent: three settings and a token
+### WS21 — Issue agent: settings, a credential and three questions
 
-**Status:** In progress. The owner said yes to the three settings and made the token on 2026-12-06. One setting and the two checks are left, and neither needs the owner.
+**Status:** In progress. The owner said yes to three settings and made the token on 2026-12-06. A security review that day left three questions.
 
-An agent looks at an issue when a maintainer labels it, and pushes a branch for a maintainer to read ([the plan](issue-agent.md)). Four of its steps were the owner's.
+An agent looks at an issue when a maintainer labels it, and pushes a branch for a maintainer to read ([the plan](issue-agent.md)).
 
 Done on 2026-12-06:
 
 - **A ruleset on `main`.** `main: only the owner updates` refuses an update, a force push or a deletion of `main` from anyone but a repository admin.
 - **An environment `agent`**, which only runs from `main` can use.
-- **The token.** The owner ran `claude setup-token` and put the value in `.env` as `CLAUDE_CODE_OAUTH_TOKEN`. It was piped to the `agent` environment unread. The owner chose the login token over an API key after being told what a leaked token would cost.
+- **The token.** The owner ran `claude setup-token` and put the value in `.env` as `CLAUDE_CODE_OAUTH_TOKEN`. It was piped to the `agent` environment unread. No workflow reads it yet.
 
-Left, with the owner's yes already given:
+Agreed and not yet made:
 
 - **A limit on the `preview` environment**, so that only runs from `main` read its eleven tokens. It is made when the previews' workflow changes ([the plan](issue-agent.md), WS2), since it would stop today's workflow.
 
+The three questions, each set out in [the plan](issue-agent.md) under "Waiting on the owner":
+
+1. **May a policy allow `pull_request_target`?** GitHub blocks the event by default in public repositories. The previews' workflow needs it, or a longer way round.
+2. **May a second ruleset keep the agent to branches under `claude/`?** Without it the agent's token could push over the owner's own branches.
+3. **A login token or an API key for the run that writes code?** The plan recommends an API key in a workspace with a monthly limit for that run. The owner would make the key in the Console and put it in `.env` as `ANTHROPIC_API_KEY`.
+
+If the login token is dropped, the owner removes it on claude.ai, under Settings and then Claude Code. Deleting the secret on GitHub doesn't end it.
+
 **Deliverables:**
 
-- The three settings, and one token in the `agent` environment
+- The settings, and one credential in the `agent` environment for each run that needs one
 
 **Exit criteria:**
 
-- A push to `main` from a token other than the owner's is refused.
+- A push to `main` from a token other than the owner's is refused, and the owner's own push is let through.
 - A run from a branch other than `main` that names the `preview` or `agent` environment is refused its secrets.
 
 ## Phase exit criteria

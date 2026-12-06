@@ -1,6 +1,6 @@
 # Plan — Issue agent: a maintainer's label sends an issue to an agent, and a preview shows the fix before it lands
 
-**Status:** Active. The owner agreed the settings and made the token on 2026-12-06. A ruleset protects `main`, and the token is in an environment only `main` can read. No workflow is built.
+**Status:** Active. The owner agreed three settings and made the token on 2026-12-06. A ruleset protects `main`, and the token is in an environment only `main` can read. A security review that day changed the design, and three of its points wait for the owner. No workflow is built.
 
 <!--
 Status lifecycle:
@@ -24,39 +24,52 @@ No decision record covers this yet. WS0 writes one.
 - Previews run for pull requests from the repository's own branches ([Decision 0045](../architecture/decisions/0045-a-maintainer-s-pull-request-gets-a-preview-at-one-of-ten-fixed-addresses-with-a-database-forked-from-a-nightly-copy-of-the-live-one.md)).
 - Decision 0045 set a condition for the day anyone but the owner can push a branch: the `preview` environment asks for approval before a run reads its tokens, or the workflow runs the previews script from `main` and only builds the pull request's code. An agent that pushes branches is that day. WS2 meets the condition and lands before WS4 is switched on.
 - The owner chose three things on 2026-12-06. A maintainer's label starts the agent writing code. The agent runs Claude models only. The owner's own Claude login pays for the runs, and an API key replaces it if the runs use too much of the plan.
-- The owner agreed to three settings on GitHub on 2026-12-06 and made the login token that day, after being told what a leaked token would cost ("What this design doesn't cover").
-- Every change to GitHub's settings or secrets is made in the main session, on the owner's word, never by a sub-agent.
+- The owner agreed to three settings on GitHub on 2026-12-06 and made the login token that day. The review came after, so the choice between the login token and an API key is open again ("Waiting on the owner").
+- Every change to GitHub's settings or secrets is made in the main session, never by a sub-agent. The owner said on 2026-12-06 that the session may act as them on GitHub through `gh`. A setting that loosens a protection, and any new credential, still waits for a yes of its own.
 
 ## Where things stand (2026-12-06)
 
 - WS0 The decision record: not written.
-- WS1 Settings, labels and forms: two of the three settings were made on 2026-12-06, and the owner's token is in the `agent` environment. The limit on the `preview` environment waits for WS2. Labels and forms aren't made.
-- WS2 Previews run from `main`: not started.
+- WS1 Settings, labels and forms: the ruleset on `main`, the `agent` environment and the three labels are made, and the owner's token is in that environment. The limit on the `preview` environment waits for WS2. Forms aren't made.
+- WS2 Previews run from `main`: the script's change and its tests are written on the branch `previews-from-main` and aren't reviewed. The workflow waits for the owner's answer on the event that starts it.
 - WS3 The look run: not started.
 - WS4 The fix run: not started.
 - WS5 Checks and review on the agent's branch: not started.
+
+## What the review of 2026-12-06 changed
+
+An independent review read the first draft of this plan against GitHub's, Fly's and Anthropic's documents. Each point below was then read on the vendor's own page, unless it says otherwise.
+
+- **GitHub blocks `pull_request_target` in public repositories unless a policy allows it.** Its page on [the event](https://docs.github.com/en/actions/reference/security/securely-using-pull_request_target) says a default policy blocks it and that a workflow which must use it needs a policy that "explicitly allows" it. The repository has no event policy of its own. Whether the block is in force here hasn't been tried. The first draft built WS2 on this event without knowing.
+- **A pull request's `preview.toml` isn't inert.** Fly's tool reads a `[[files]]` entry's `local_path` on "your local machine (where you run `fly deploy`)", which here is the runner, and puts that file in the app ([Fly's reference](https://docs.fly.io/reference/configuration)). The first draft handed the pull request's own file to the tool. The script now always uses `main`'s copy.
+- **A push with `GITHUB_TOKEN` does start something.** When it updates an open pull request, that pull request's workflows are made and wait for a person with write access to approve them ([GitHub's page](https://docs.github.com/en/actions/how-tos/write-workflows/choose-when-workflows-run/trigger-a-workflow)). The first draft said such a push starts nothing and had the fix run start CI itself with `workflow_dispatch`. That couldn't work. CI has no such trigger. The permission to dispatch would also let the agent start a production deploy. The reviewer adds that a dispatched run's checks don't show on a pull request, which wasn't read again. A maintainer approves the waiting runs instead.
+- **A list of allowed commands isn't a wall.** The test commands the fix run may use run code the agent wrote. The action's [security notes](https://github.com/anthropics/claude-code-action/blob/main/docs/security.md) say of their own protections "It is not a sandbox". The fix run is planned as a job in which the agent can run anything, and what that job holds is kept small.
+- **A login token can be revoked.** The review found no way to do it. Anthropic's [Help Center](https://support.claude.com/en/articles/10310342-how-do-i-log-out-of-all-active-sessions) gives one: Settings on claude.ai lists the tokens made with `claude setup-token` and removes one, and "Log out of all devices" ends them all. Deleting the secret on GitHub doesn't end the token.
+- **With a prompt of its own, the action hands the agent nothing about the issue.** The agent then fetches the issue itself, as it stands at that moment and with no hidden text removed. Without a prompt, the action hands over the issue as it stood when the label was added and leaves out comments edited since. This is from the action's code and usage notes, read by a sub-agent. WS3 picks the mode after trying both.
 
 ## How it will work
 
 **Every run starts with a maintainer.** A maintainer puts `agent:look` on an issue to have the agent read it and answer, and `agent:fix` to have it write code. Nothing runs because someone opened an issue or left a comment. There are three reasons.
 
 - **Anthropic's terms.** The owner's plan is a Max plan, which the Consumer Terms govern. Anthropic's documents give the plan's login token for [CI pipelines and scripts](https://code.claude.com/docs/en/authentication) and offer it in the [GitHub Action's own set-up](https://code.claude.com/docs/en/github-actions), so a run the owner starts is a use Anthropic describes. Nothing in the documents covers a run that a stranger starts. The nearest sentences point against it: plan limits "assume ordinary, individual usage" ([legal and compliance](https://code.claude.com/docs/en/legal-and-compliance)), and the [Usage Policy](https://www.anthropic.com/legal/aup) bars services that "route requests through consumer subscriptions". This is a reading of the documents on 2026-12-06 and not legal advice.
-- **The action's own warning.** Letting people without write access start a run needs the input `allowed_non_write_users`, which the action's [security notes](https://github.com/anthropics/claude-code-action/blob/main/docs/security.md) mark as risky and fit only for a job that can do almost nothing.
+- **The action's own warning.** Letting people without write access start a run needs the input `allowed_non_write_users`, which the action's security notes mark as risky and fit only for a job that can do almost nothing.
 - **Spending.** Nobody but a maintainer can spend the owner's plan.
 
-**The agent's GitHub token is the workflow's own `GITHUB_TOKEN`.** No GitHub App is installed and no personal token is made. Three things follow, and WS4's exit criteria check each on a real run. The token can't push a change to a workflow file. A push made with it starts no workflow, so nothing runs on the agent's branch until a person acts. It can't open a pull request, because the repository's setting that lets Actions create pull requests is off, so the agent leaves a link and a maintainer opens the pull request.
+**Only `main`'s workflows read a secret.** The `preview` and `agent` environments are limited to runs from `main`. A run of a pull request's own workflow can't read them, whatever its branch holds and whoever approves it. This is why the previews' workflow has to start from an event that runs `main`'s copy of it.
 
-**A preview is made only when a maintainer asks for one.** `preview.yml` will run on `pull_request_target`, so its steps come from `main` whatever the branch holds. It will run `main`'s copy of `infra/fly_previews.py` and hand it the pull request's tree only as the thing to build. It will deploy when the person who opened, pushed to or labelled the pull request has write access. The owner's own pull requests get previews as they do today. After the agent pushes again, a maintainer puts `preview` on the pull request to deploy the new commit.
+**The agent's GitHub token is the workflow's own `GITHUB_TOKEN`.** No GitHub App is installed and no personal token is made. The token can't push a change to a workflow file. It can't open a pull request, because the repository's setting that lets Actions create pull requests is off, so the agent leaves a link and a maintainer opens the pull request. When it pushes to a branch that already has a pull request, that pull request's workflows wait for a maintainer to approve them. WS4's exit criteria check each of these on a real run. The token could push to any branch but `main`, so a second ruleset would keep it to branches under `claude/` ("Waiting on the owner").
 
-**A maintainer reads the diff before each preview.** A preview runs the branch's code at a public address, beside a copy of the live database and on the organisation's private network. The workflow can't judge that code. The person who opens the pull request or adds `preview` is the check.
+**A preview is made only when a maintainer asks for one.** The previews' workflow runs `main`'s copy of `infra/fly_previews.py` with `main`'s `infra/fly/preview.toml`. It hands Fly the pull request's tree only as a folder to build, with that tree's `infra/Dockerfile`. Nothing from the tree runs on the runner. It deploys when the person who opened, pushed to or labelled the pull request has write access, so the owner's own pull requests get previews as they do today. After the agent pushes, a maintainer puts `preview` on the pull request to deploy the new commit, and the workflow's comment names the commit it deployed. A pull request from a fork gets no preview, as now. A change to `preview.toml` can't be tried on a preview.
+
+**A maintainer reads the diff before each preview.** A preview runs the branch's code at a public address, beside a copy of the live database and on the organisation's private network. Its image is built on Fly's builder, and production's builds may share that builder's cache, which wasn't confirmed. The workflow can't judge the code. The person who opens the pull request or adds `preview` is the check.
 
 **The steps for one bug:**
 
 1. A reporter opens an issue with the bug form.
 2. A maintainer reads it and adds `agent:look`. The agent reads the issue and the code, and answers in one comment: what it thinks is wrong, or what it needs to know. The maintainer adds the label again after the reporter replies.
-3. A maintainer adds `agent:fix`. The agent writes a test that fails for the reason the issue gives. If it can't make one fail, it says so and stops. Otherwise it fixes the code, runs the backend and frontend suites, pushes `claude/issue-N` and leaves a comment with the link that opens the pull request.
+3. A maintainer adds `agent:fix`. The agent writes a test that fails for the reason the issue gives. If it can't make one fail, it says so and stops. Otherwise it fixes the code, runs the backend and frontend suites, pushes a branch under `claude/` and leaves a comment with the link that opens the pull request.
 4. A maintainer reads the diff and opens the pull request. CI runs and the preview deploys. The reporter is asked to check the preview.
-5. If the reporter says it isn't right, a maintainer asks the agent again on the pull request. The agent pushes, CI is started for the new commit, and a maintainer adds `preview` after reading it.
+5. If the reporter says it isn't right, a maintainer asks the agent again on the pull request. The agent pushes. A maintainer reads the new commit, approves the CI run that waits for it and adds `preview`.
 6. A maintainer lands the pull request as now.
 
 An enhancement follows the same steps, with one difference at step 2. The agent proposes an approach and its open questions, and `agent:fix` waits until the reporter and a maintainer have agreed the approach in the issue.
@@ -67,9 +80,16 @@ An enhancement follows the same steps, with one difference at step 2. The agent 
 
 ### What this design doesn't cover
 
-- **A leaked login token.** The fix run holds the owner's login token while it reads an issue's text and runs the repository's tests. A crafted issue could try to make the agent send the token out. The run strips the token from the processes it starts, allows only named commands, and starts only after a maintainer has read the issue. If the token leaked anyway, it would give its holder the owner's plan until it is revoked or its year ends. An API key in a workspace with a spending limit would cap the loss at the limit and can be revoked in the Console. How a login token is revoked isn't known yet. WS1 finds out and writes it in the runbook.
+- **A leaked credential.** The fix run holds Anthropic's credential while it reads an issue's text and runs tests the agent wrote. A crafted issue could try to make the agent read the credential and send it out, in a request or in a commit on its public branch. WS4 strips the credential from the processes the agent starts, hides the agent's own process from them, gives the agent no tool that fetches from the web, and starts only after a maintainer has read the issue. The action's notes call this best effort. A leaked login token gives its holder the owner's plan until the owner removes it in Settings on claude.ai or its year ends, and use by someone else could put the owner's account at risk under Anthropic's terms. A leaked API key in a workspace with a spending limit costs at most the limit and is deleted in the Console.
 - **Reporters signing in on a preview.** Decision 0045's other condition applies before anyone but the owner has an account: the privacy notice says copies are made for testing, or the nightly copy leaves out what the site serves to nobody. Until then a reporter checks a preview without signing in.
+- **One preview reaching another.** A preview's code runs on the private network the other previews' databases are on. Whether one slot's password opens another's database wasn't checked. A network and a password for each slot are ideas the owner hasn't ruled on ([the previews' plan](pull-request-previews.md)).
 - **A first look without a maintainer.** It would need an API key and a job that can only read, comment and label. It is left out until labelling each issue is a chore.
+
+## Waiting on the owner
+
+1. **A policy that allows `pull_request_target`.** It's the event that runs `main`'s copy of a workflow for a pull request, with the pull request's details in hand. GitHub blocks it by default in public repositories because many workflows that use it run the pull request's code beside their secrets. This one wouldn't: it runs `main`'s script and gives the tree to Fly to build. With a policy, any workflow on `main` could use the event, and only the owner can change `main`. Without one, previews need two workflows joined by `workflow_run`, a comment in place of the `preview` label, and a sweep that frees the slots of closed pull requests. The plan recommends the policy.
+2. **A second ruleset.** Only a repository admin creates, updates or deletes a branch outside `claude/`, and any tag. Without it the agent's token could push over the owner's own branches. The owner's pushes pass it as they pass the first.
+3. **A login token or an API key for the fix run.** The reviewer recommends an API key in a workspace with a monthly limit for any run that executes code. One of its reasons, that a login token can't be revoked, turned out wrong. The other stands: the fix run executes code the agent wrote while it holds the credential. The plan recommends an API key for the fix run, at roughly a dollar a run on Sonnet 5.5, and the login token for the look run, which runs no code. If the owner keeps the login token for both, WS4's check that a test can't read the credential has to pass before the first real issue.
 
 ## Workstreams
 
@@ -77,7 +97,7 @@ An enhancement follows the same steps, with one difference at step 2. The agent 
 
 **Status:** Not started.
 
-One record for what was chosen and why: every run starts with a maintainer, the agent pushes with `GITHUB_TOKEN`, previews run from `main`, and the owner's login pays. Pull request 37 holds drafts numbered 0046 to 0071, so the record takes its number after that pull request's fate is known.
+One record for what was chosen and why: every run starts with a maintainer, only `main`'s workflows read a secret, the agent pushes with `GITHUB_TOKEN`, previews run from `main`, and which credential pays. Pull request 37 holds drafts numbered 0046 to 0071, so the record takes its number after that pull request's fate is known.
 
 **Exit criteria:**
 
@@ -86,63 +106,69 @@ One record for what was chosen and why: every run starts with a maintainer, the 
 
 ### WS1 — Settings, labels and forms
 
-**Status:** In flight. Made on 2026-12-06, on the owner's yes: the ruleset `main: only the owner updates`, which refuses an update, a force push or a deletion of `main` from anyone but a repository admin, and the environment `agent`, which only runs from `main` can use and which holds `CLAUDE_CODE_OAUTH_TOKEN`. The limit on the `preview` environment is made when WS2 lands. Today's `preview.yml` runs on `pull_request`, and the limit would refuse every such run, including the one that gives a closed pull request's slot back.
+**Status:** In flight. Made on 2026-12-06, on the owner's yes: the ruleset `main: only the owner updates`, which refuses an update, a force push or a deletion of `main` from anyone but a repository admin, and the environment `agent`, which only runs from `main` can use and which holds `CLAUDE_CODE_OAUTH_TOKEN`. The labels `agent:look`, `agent:fix` and `preview` were made that day too. The limit on the `preview` environment is made when WS2 lands. Today's `preview.yml` runs on `pull_request`, and the limit would refuse every such run, including the one that gives a closed pull request's slot back.
 
 **Deliverables:**
 
 - Three settings: the ruleset on `main`, the `agent` environment limited to `main`, and the same limit on the `preview` environment.
-- The agent's token in the `agent` environment. The owner makes it with `claude setup-token` and keeps it in `.env` as `CLAUDE_CODE_OAUTH_TOKEN`, and `var/handoff/tools/env_to_gh_secret.py` pipes it across unread.
+- The second ruleset and the event policy, if the owner agrees to them.
+- The agent's credential in the `agent` environment. `var/handoff/tools/env_to_gh_secret.py` pipes a value from `.env` across unread.
 - Labels `agent:look` and `agent:fix` for issues and `preview` for pull requests.
-- Issue forms for a bug and an enhancement under `.github/ISSUE_TEMPLATE/`. The bug form asks for the steps, what happened, what was expected and the address of the page. Both say that an AI agent may answer and that a maintainer starts it.
-- A note in `infra/README.md` on how the login token is made, renewed after its year and revoked.
+- Issue forms for a bug and an enhancement under `.github/ISSUE_TEMPLATE/`. The bug form asks for the steps, what happened, what was expected and the address of the page. Both say that an AI agent may answer and that a maintainer starts it. They land with WS3, so they don't promise an agent that isn't there.
+- A note in `infra/README.md` on how the credential is made, renewed and removed.
 
 **Exit criteria:**
 
-- A push to `main` from a token other than the owner's is refused.
+- A push to `main` from a token other than the owner's is refused, and the owner's own push is let through.
 - A run from a branch other than `main` that names the `preview` or `agent` environment is refused its secrets.
 
 ### WS2 — Previews run from `main`
 
-**Status:** Not started.
+**Status:** In flight. The script's change is written and waits for review. The workflow waits for the owner's first answer.
 
-`infra/fly_previews.py deploy` takes the tree to build as an argument, which defaults to the script's own repository. The pull request's own `infra/Dockerfile` and `infra/fly/preview.toml` are still the ones used, since they run on Fly and not on the runner. `preview.yml` moves to `pull_request_target`, checks out `main` for the script and the pull request's head for the build, and adds the `labeled` event for the `preview` label. It deploys only when the person behind the event has write access. A pull request that closes still gives its slot up whoever closed it.
+`infra/fly_previews.py deploy` takes the tree to build as `--source`. The app's settings always come from the script's own `preview.toml`. A tree with a link that leaves it is refused, so the answer to whether Fly's tool follows links doesn't matter. `preview.yml` moves to `pull_request_target`, checks out `main` for the script and the pull request's head for the build, and adds the `labeled` event for the `preview` label. It deploys only when the person behind the event has write access, and it checks the person who re-ran a run as well as the one who first started it. It never puts a title or a branch name into a shell line. A pull request that closes still gives its slot up whoever closed it. The step that deploys holds only its own slot's token.
 
 **Deliverables:**
 
 - The script's new argument, with tests written first.
-- The new `preview.yml`, and `infra/README.md` and `docs/architecture/testing.md` brought into line.
+- The new `preview.yml`, with tests that pin what it must never do: run a file from the pull request's tree, use an action from that tree, or name the tree's `preview.toml`.
+- The limit on the `preview` environment, made in the same step as the workflow lands.
+- `infra/README.md` and `docs/architecture/testing.md` brought into line.
 
 **Exit criteria:**
 
-- A pull request whose branch changes `infra/fly_previews.py` is deployed by `main`'s copy of the script, seen in the run's log.
+- A pull request whose branch changes `infra/fly_previews.py` and `infra/fly/preview.toml` is deployed by `main`'s copies of both, seen in the run's log.
 - The owner's own pull request gets a preview when it opens and after each push, as before.
 - A pull request event from someone without write access deploys nothing and says why in a comment.
-- `preview` on a pull request deploys its head commit.
+- `preview` on a pull request deploys its head commit, and the comment names that commit.
+- A run of a pull request's own workflow that names the `preview` environment is refused its tokens.
 - Decision 0045's condition is met, and the plan for previews says so.
 
 ### WS3 — The look run
 
 **Status:** Not started.
 
-A workflow on `issues: labeled`, for `agent:look` only. The job can read the repository and write to issues, and nothing else. The agent can read and search files and can post one comment through a script that adds the AI notice. It runs Sonnet 5.5, one run at a time, with a limit on turns and a ten-minute limit on the job. It removes `agent:look` when it finishes so the label can be added again.
+A workflow on `issues: labeled`, for `agent:look` only. The agent can read and search files inside the checkout and nothing else: no shell, no edits, no fetching, and file reads outside the working folder are blocked by Claude Code's own setting. The job that runs the agent can only read. The agent's answer leaves that job as plain data, and a second job that holds no credential of Anthropic's posts it as one comment with the AI notice, after refusing an answer that carries anything shaped like a credential. It runs Sonnet 5.5, one run at a time, with a limit on turns and a ten-minute limit on the job. It removes `agent:look` when it finishes so the label can be added again.
 
 **Exit criteria:**
 
 - On a test issue, the label gives one comment that carries the AI notice and names the files it read.
 - The same label from an account without write access starts nothing.
+- An issue edited after the label is answered as it stood when the label was added.
 - A run's log shows no value from the `agent` environment.
 
 ### WS4 — The fix run
 
-**Status:** Not started. Waits for WS1 and WS2.
+**Status:** Not started. Waits for WS1 and WS2, and for the owner's second and third answers.
 
-A workflow on `issues: labeled` for `agent:fix`, and on a maintainer's `@claude` comment on a pull request the agent's branch belongs to. The job has the suites' needs set up before the agent starts: PostGIS as a service, `uv sync` and `pnpm install`. The agent may run the project's test, lint and type-check commands and git, and no other command. Its prompt gives the order: a failing test first for a bug, then the change, then the suites, then the push.
+A workflow on `issues: labeled` for `agent:fix`, and on a maintainer's `@claude` comment on a pull request the agent's branch belongs to. The job has the suites' needs set up before the agent starts: PostGIS as a service, `uv sync` and `pnpm install`. Its prompt gives the order: a failing test first for a bug, then the change, then the suites, then the push. The job's token can write the repository's contents and issues and nothing else. It can't start or re-run a workflow. The credential is stripped from the processes the agent starts, and those processes can't see the agent's own. The agent has no tool that fetches from the web.
 
 **Exit criteria:**
 
 - A test bug gets a branch whose first commit is a failing test and whose head passes the suites.
-- A push from the run that changes a file under `.github/workflows/` is refused.
-- The run's push starts no workflow.
+- A test the agent is told to write that looks for the credential in its own environment and in other processes' finds nothing.
+- A push from the run that changes a file under `.github/workflows/` is refused, and so is a push to a branch outside `claude/`.
+- The run's push to a branch with an open pull request leaves that pull request's CI waiting for approval and starts nothing else.
 - The run can't open a pull request, and its comment carries the link that does.
 - An issue the agent can't reproduce gets a comment that says so, and no branch.
 
@@ -150,11 +176,11 @@ A workflow on `issues: labeled` for `agent:fix`, and on a maintainer's `@claude`
 
 **Status:** Not started.
 
-The agent's later pushes start no workflow, so the fix run starts CI for the new commit itself with `workflow_dispatch`, which a workflow's own token may do. CI holds no secret. A review by Opus 5.5 runs when the pull request opens and leaves its findings as comments.
+CI for the agent's later pushes waits for a maintainer to approve it, which GitHub offers on the pull request. Nothing has to be built for that. A review by Opus 5.5 runs when the pull request opens and leaves its findings as comments. It reads the diff and runs none of it.
 
 **Exit criteria:**
 
-- After the agent's second push to an open pull request, CI's result for the new commit shows on the pull request.
+- After the agent's second push to an open pull request and a maintainer's approval, CI's result for the new commit shows on the pull request.
 - The review's comments appear on a test pull request and carry the AI notice.
 
 ## Phase exit criteria
@@ -173,4 +199,5 @@ When all of these are true, this plan closes:
 - [Pull-request previews](pull-request-previews.md) — the plan that built previews
 - [Owner actions](owner-actions.md) — the owner's list
 - [Claude Code GitHub Actions](https://code.claude.com/docs/en/github-actions) and the action's [security notes](https://github.com/anthropics/claude-code-action/blob/main/docs/security.md) — who can start a run, and what the action does with other people's text
+- GitHub on [`pull_request_target`](https://docs.github.com/en/actions/reference/security/securely-using-pull_request_target) and on [what a workflow's own token starts](https://docs.github.com/en/actions/how-tos/write-workflows/choose-when-workflows-run/trigger-a-workflow)
 - [Anthropic's Consumer Terms](https://www.anthropic.com/legal/consumer-terms) and [Usage Policy](https://www.anthropic.com/legal/aup) — read on 2026-12-06
