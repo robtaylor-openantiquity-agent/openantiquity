@@ -1,6 +1,6 @@
 # Decision 0045 — A maintainer's pull request gets a preview at one of ten fixed addresses, with a database forked from a nightly copy of the live one
 
-**Status:** Proposed. Built and running since 2026-12-06, except sign-in and terrain on a preview, which wait on steps of the owner's. The trial changed parts of this record, and it stays Proposed until the owner has read them.
+**Status:** Accepted (partial) (2026-12-06). Built and running since that day, except sign-in on a preview, which waits for the previews' sign-in clients.
 
 **Current architecture:** [infra/README.md, "Previews"](../../../infra/README.md#previews).
 

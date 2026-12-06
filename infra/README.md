@@ -476,6 +476,8 @@ All of it was made on 2026-12-05, in the organisation `openantiquity` and the re
 | The bucket `openantiquity-previews` | `fly storage create --org openantiquity -n openantiquity-previews --yes`, with its output sent to an untracked file under `var/`, because it prints the key | Each pull request's rendered tiles and photos under `pr-N/`. A lifecycle rule, set with `aws s3api put-bucket-lifecycle-configuration`, removes every object 30 days after it was written |
 | The GitHub environment `preview` | `fly tokens create deploy --app <app> --name github-preview --expiry 2160h` for each of the eleven apps, each sent straight into `gh secret set <NAME> --env preview` | `FLY_TOKEN_PREVIEWS_DB` and `FLY_TOKEN_PREVIEW_01` to `_10`. Each is a deploy token for one app. The trial's token for `openantiquity-previews-db` was refused by `openantiquity`, `openantiquity-jobs` and `openantiquity-snapshot`. The environment has no protection rule and no branch rule |
 
+The previews' storage key also reads the bucket `openantiquity-elevation`, which holds the elevation every preview's terrain is drawn from. The owner gave it the role ReadOnly there in the Tigris console on 2026-12-06, which Fly's command line can't do. Until then a preview's terrain tiles answered 500. Afterwards two previews gave the same tiles as the live site.
+
 A fork carries its source's roles, so every preview's Postgres has the template's `postgres` password, and each app's `DATABASE_URL` holds it. Decision 0045 records what follows: a preview can reach the other previews' databases over the organisation's private network.
 
 **Renewing the tokens.** The eleven tokens expire on 2027-03-05. For each app, put a new token in place of the old one without showing it, then revoke the old one by its id:
@@ -491,10 +493,33 @@ On 2026-12-05 a short script took the same steps for all eleven. The pipeline is
 
 ### What isn't set up yet
 
-Two steps are the owner's, and a preview lacks something until each is taken.
+One step is left, and it is the owner's: the previews' sign-in clients.
 
-- **Terrain.** The previews' storage key can't read the bucket `openantiquity-elevation`, so a terrain tile on a preview answers 500. The key is the one `fly storage create` made with the bucket `openantiquity-previews`, which each preview app holds as `AWS_ACCESS_KEY_ID`. In the Tigris console, for the organisation `openantiquity`, give it the role ReadOnly on `openantiquity-elevation`.
-- **Sign-in.** No sign-in client names the previews' addresses. A preview offers no provider, sends no mail and has no development sign-in, so nobody can sign in there, and nothing that needs an account can be tried. It needs one client at Google and one at OpenStreetMap, each with the ten callbacks `https://openantiquity-preview-NN.fly.dev/api/v1/auth/oauth/google/callback`, or the same ending `osm/callback`. Their ids then go in `infra/fly/preview.toml`, where two commented lines wait for them, and their secrets on each of the ten apps as `FIELDCLUB_GOOGLE_CLIENT_SECRET` and `FIELDCLUB_OSM_CLIENT_SECRET`.
+No sign-in client names the previews' addresses. A preview offers no provider, sends no mail and has no development sign-in, so nobody can sign in there, and nothing that needs an account can be tried. It needs one client at Google and one at OpenStreetMap, each with ten callbacks. Google's are `https://openantiquity-preview-NN.fly.dev/api/v1/auth/oauth/google/callback` with `NN` from `01` to `10`, and OpenStreetMap's are the same with the ending `osm/callback`. A provider matches a callback exactly, so each of the ten is entered whole.
+
+None of the steps below has been tried, and what they say of each provider's pages was read from the provider's help on 2026-12-06.
+
+1. **Google.** Make the client in a Google Cloud project of its own, not the live site's. Google's policy asks for separate projects for testing and production, and says a production client must hold no redirect address of a test environment ([Comply with OAuth 2.0 policies](https://developers.google.com/identity/protocols/oauth2/production-readiness/policy-compliance)). In the new project, under Google Auth Platform:
+   - on Branding, give an app name and a support address;
+   - on Audience, choose External, leave the publishing status at Testing, and add as test users the Google accounts that will sign in on a preview. An app in Testing needs no verification and takes up to 100 test users;
+   - on Clients, create a client for a web application, with the ten callbacks as its authorised redirect URIs and no JavaScript origin.
+
+   Google's help says every domain a client names must be listed under Authorised domains on Branding. `fly.dev` is a public suffix, so each preview's host name counts as a domain of its own: if Google refuses a callback until its domain is listed, list that preview's whole host name. Google shows a client's secret in full only once, when the client is made.
+2. **OpenStreetMap.** Register an application at <https://www.openstreetmap.org/oauth2/applications/new> with the ten callbacks as its redirect URIs, "Confidential application" ticked, and one permission, the one to sign in with OpenStreetMap (`openid`). OpenStreetMap shows the secret once.
+3. **The ten apps.** Each app gets four secrets: `FIELDCLUB_GOOGLE_CLIENT_ID`, `FIELDCLUB_GOOGLE_CLIENT_SECRET`, `FIELDCLUB_OSM_CLIENT_ID` and `FIELDCLUB_OSM_CLIENT_SECRET`. The ids are secrets too, as the live site's are, and not lines in `preview.toml`, because a preview is deployed with its own branch's copy of that file: a secret reaches every pull request's preview, and a line in the file only those whose branch has it. With the four values in an untracked env file under the names `PREVIEW_GOOGLE_CLIENT_ID`, `PREVIEW_GOOGLE_CLIENT_SECRET`, `PREVIEW_OSM_CLIENT_ID` and `PREVIEW_OSM_CLIENT_SECRET`, this stages them on every app without showing them:
+
+   ```sh
+   for n in 01 02 03 04 05 06 07 08 09 10; do
+     uv run --with python-dotenv var/handoff/tools/env_to_fly_secrets.py <env file> "openantiquity-preview-$n" \
+       PREVIEW_GOOGLE_CLIENT_ID=FIELDCLUB_GOOGLE_CLIENT_ID \
+       PREVIEW_GOOGLE_CLIENT_SECRET=FIELDCLUB_GOOGLE_CLIENT_SECRET \
+       PREVIEW_OSM_CLIENT_ID=FIELDCLUB_OSM_CLIENT_ID \
+       PREVIEW_OSM_CLIENT_SECRET=FIELDCLUB_OSM_CLIENT_SECRET
+   done
+   ```
+
+   A staged secret reaches a preview at its next deploy: the next push to its pull request, or `fly secrets deploy --app <app>` for a preview that is running.
+4. **The check.** On a preview, sign in with Google and with OpenStreetMap. Each should land in the account the same sign-in opens on the live site, because the preview's database is a copy of the live one. An account made since the last nightly copy isn't on a preview.
 
 ### Rules for working on previews
 

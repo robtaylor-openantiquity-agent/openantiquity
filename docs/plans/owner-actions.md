@@ -28,7 +28,7 @@ The plan serves [v1-england.md](v1-england.md) and the decisions on accounts ([0
 - WS13 Browser checklist: to do.
 - WS14 to WS18 Legal steps before launch: to do. The operating entity isn't chosen yet, and several steps wait on it.
 - WS19 Courtesy notices: to do.
-- WS20 Pull-request previews: two steps to do, three grants to confirm and one step with no date, added on 2026-12-06.
+- WS20 Pull-request previews: one step to do, the sign-in clients, and one step with no date. Added on 2026-12-06, when the owner also confirmed three grants and set the storage key's role.
 
 ## How to use this plan
 
@@ -1070,32 +1070,27 @@ With thanks,
 
 - The Peak District notice is sent and its date recorded here.
 
-### WS20 — Pull-request previews: two steps, three grants to confirm, and one step with no date
+### WS20 — Pull-request previews: the sign-in clients, and one step with no date
 
 **Status:** To do. Added on 2026-12-06.
 
-A pull request from a branch of the repository gets a preview of the whole site ([Decision 0045](../architecture/decisions/0045-a-maintainer-s-pull-request-gets-a-preview-at-one-of-ten-fixed-addresses-with-a-database-forked-from-a-nightly-copy-of-the-live-one.md)). Two things don't work on a preview until the owner takes a step for each. [`infra/README.md`](../../infra/README.md), "What isn't set up yet", gives the details.
+A pull request from a branch of the repository gets a preview of the whole site ([Decision 0045](../architecture/decisions/0045-a-maintainer-s-pull-request-gets-a-preview-at-one-of-ten-fixed-addresses-with-a-database-forked-from-a-nightly-copy-of-the-live-one.md)). Nobody can sign in on a preview until the owner makes its sign-in clients.
 
-- **Terrain.** In the Tigris console, give the previews' storage key the role ReadOnly on the bucket `openantiquity-elevation`. Until then a preview's terrain tiles answer 500.
-- **Sign-in.** Make one sign-in client at Google and one at OpenStreetMap for previews, each with the ten callbacks the runbook lists. Until then nobody can sign in on a preview.
+- **Sign-in.** Make one sign-in client at Google and one at OpenStreetMap for previews, each with the ten callbacks. [`infra/README.md`](../../infra/README.md), "What isn't set up yet", gives the steps at each provider and the names to put the four values under. Google's goes in a Google Cloud project of its own, left in Testing. Settle first whether the preview apps move to a Fly network of their own ([the plan](pull-request-previews.md), "Choices the trial left for the owner"), because that means making the apps again.
 
-Three grants of access were made on the night of 2026-12-05 without the owner's word at each step, on a reading of what the owner had said that evening. [The plan](pull-request-previews.md), WS5, says what was said. The owner confirms each or takes it back:
+Done on 2026-12-06:
 
-- the login `snapshot_reader` on the live database, which can read every table and write none, held by `openantiquity-snapshot`;
-- the previews' storage key, set on the ten preview apps;
-- the eleven deploy tokens in GitHub's `preview` environment, one for each preview app and one for `openantiquity-previews-db`.
+- **Terrain.** The owner gave the previews' storage key the role ReadOnly on the bucket `openantiquity-elevation` in the Tigris console, and terrain then drew on two previews.
+- **Three grants, confirmed.** They had been made on the night of 2026-12-05 without the owner's word at each step, on a reading of what the owner had said that evening. [The plan](pull-request-previews.md), WS5, says what was said. The owner confirmed each: the login `snapshot_reader` on the live database, which can read every table and write none, held by `openantiquity-snapshot`; the previews' storage key, set on the ten preview apps; and the eleven deploy tokens in GitHub's `preview` environment, one for each preview app and one for `openantiquity-previews-db`.
 
 One more step has no date. Before anyone but the owner can push a branch to the repository, the previews' workflow has to change, because it runs the pull request's own script with every preview token. Decision 0045 gives the two ways to do it.
 
 **Deliverables:**
 
-- The role, set
-- The two clients, with their ids in `infra/fly/preview.toml` and their secrets on the ten preview apps
-- A yes or a no to each of the three grants
+- The two clients, with the id and the secret of each set on the ten preview apps
 
 **Exit criteria:**
 
-- A preview draws terrain.
 - The owner signs in on a preview with Google and with OpenStreetMap, and lands in their own account.
 
 ## Phase exit criteria
