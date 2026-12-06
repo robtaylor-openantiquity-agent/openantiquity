@@ -26,7 +26,7 @@ git status --short && git log --oneline -1
 cd backend && uv run pytest -q tests/infra tests/test_config.py tests/test_storage.py
 # Expect: all pass. tests/infra/test_fly_config.py starts the application with fly.toml's settings
 fly apps list --org openantiquity
-# Expect: openantiquity and openantiquity-jobs alone
+# Expect: openantiquity and openantiquity-jobs, and the twelve made for previews: openantiquity-previews-db, openantiquity-snapshot and openantiquity-preview-01 to -10
 fly machine list --app openantiquity
 # Expect: three machines in lhr, shared-cpu-2x with 2 GB, stopped, suspended or started, on the image of commit b5055db or later
 fly ips list --app openantiquity
@@ -40,8 +40,8 @@ gh issue list --label refresh-failed --state open
 fly mpg list --org openantiquity
 # Expect: the cluster openantiquity, d2gznoqz2n8opkm8, ready, attached to both apps
 fly storage list --org openantiquity
-# Expect: openantiquity-elevation, openantiquity-cache and openantiquity-photos
-uv run infra/fly_jobs.py --commit a3f5eed60af06e4794d5ede9b7316ef9497ec250 run fieldclub-terrain info
+# Expect: openantiquity-elevation, openantiquity-cache, openantiquity-photos and openantiquity-previews
+uv run infra/fly_jobs.py --commit b5055db14b7bb8a1de723c1472a03d9f5e3fcdd5 run fieldclub-terrain info
 fly logs --app openantiquity-jobs --no-tail | grep -e mirrored -e overview
 # Expect: mirrored 5877 tiles (100.00%), and overview c2a8a0e49f2f, 5877 tiles
 ```
@@ -120,7 +120,7 @@ Also seen in the runs of 2026-11-13 to 2026-11-25:
 - A night that refreshes `he-aim-detailed-mapping` is a long one. On 2026-11-25 the refresh ran from 03:41 to 05:52 UTC, about an hour and a half of it on that source and half an hour on `he-nhle-listed-buildings-points`. The machine's command allows six hours.
 - One empty `.part.json` note is left on the volume, in `he-nhle-protected-wreck-sites`, from the nights that failed. That source was run on 2026-11-24 on a machine of its own, to try the new image, so its folder on the volume wasn't touched. An empty note holds no room and is read as no note, and the source's next refresh on the volume removes it.
 
-To run a source by hand: `uv run infra/fly_jobs.py --commit a3f5eed60af06e4794d5ede9b7316ef9497ec250 ingest <key>`, which downloads afresh on a disk of its own and doesn't touch the volume.
+To run a source by hand: `uv run infra/fly_jobs.py --commit b5055db14b7bb8a1de723c1472a03d9f5e3fcdd5 ingest <key>`, which downloads afresh on a disk of its own and doesn't touch the volume.
 
 The hourly machine `due` wasn't started by its schedule at 22:41 or 23:41 on 2026-11-12, after it was first moved to a new image. That was seen once and the reason isn't known, so `schedule` now starts it once after updating it, and it has run every hour since. After the move to `53493cf` its schedule started it at 22:41 UTC on 2026-11-24, the first hour after. Starting it by hand to read the volume, at 06:18 UTC on 2026-11-25, didn't put the schedule off: it started again at 06:41. After the move to `a3f5eed`, at 10:44 UTC on 2026-11-29, its schedule started it at 11:41, and the run exited 0 with nothing due.
 

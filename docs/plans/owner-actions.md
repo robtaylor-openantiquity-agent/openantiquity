@@ -1079,6 +1079,8 @@ A pull request from a branch of the repository gets a preview of the whole site 
 - **Terrain.** In the Tigris console, give the previews' storage key the role ReadOnly on the bucket `openantiquity-elevation`. Until then a preview's terrain tiles answer 500.
 - **Sign-in.** Make one sign-in client at Google and one at OpenStreetMap for previews, each with the ten callbacks the runbook lists. Until then nobody can sign in on a preview.
 
+One more step has no date. Before anyone but the owner can push a branch to the repository, the previews' workflow has to change, because it runs the pull request's own script with every preview token. Decision 0045 gives the two ways to do it.
+
 **Deliverables:**
 
 - The role, set

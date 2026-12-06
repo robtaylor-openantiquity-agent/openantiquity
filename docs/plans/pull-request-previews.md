@@ -1,6 +1,6 @@
 # Plan — Pull-request previews: a maintainer's pull request deploys a preview of the whole site
 
-**Status:** Active. Previews have run since 2026-12-06: pull requests 36, 38 and 39 each got one. Two things are open. Sign-in on a preview waits for the owner's sign-in clients, and the nightly copy hasn't yet run two nights by itself.
+**Status:** Active. Previews have run since 2026-12-06, for every pull request from 36 on that changed code. Four things are open. Sign-in and terrain on a preview each wait on a step of the owner's, a claim made during the nightly copy fails until the fix on the branch `claim-waits` lands, and the copy hasn't yet run two nights by itself.
 
 <!--
 Status lifecycle:
@@ -20,12 +20,12 @@ A pull request from a branch of the repository gets a preview of the whole site 
 ## Prerequisites
 
 - Decision 0045 is Proposed. The owner agreed to its design on 2026-12-05. The trial changed parts of the record that night and the next, and the owner hasn't read those yet.
-- [The spike](../architecture/decisions/spikes/pull-request-previews-on-fly.md) has answered every question but one: sign-in on a preview.
+- [The spike](../architecture/decisions/spikes/pull-request-previews-on-fly.md) has answered every question, but two things haven't been seen to work on a preview: sign-in and terrain.
 - Every step on Fly, Tigris, GitHub's secrets and the sign-in providers is taken in the main session, never by a sub-agent, and each step that touches production waits for the owner's word (WS5).
 
 ## Where things stand (2026-12-06)
 
-- WS1 The rest of the trial: done, except sign-in on a preview, which waits for the sign-in clients in WS5. The spike stays Open on that question.
+- WS1 The rest of the trial: done, except sign-in and terrain on a preview, which wait for the owner's two steps in WS5. The spike stays Open until both are seen.
 - WS2 The template and the nightly copy: built, landed and scheduled. Three whole copies ran on 2026-12-05 and 2026-12-06, two started by hand and one by `schedule`, and the daily machine `copy` exists. It hasn't yet run two nights by itself.
 - WS3 The previews script and the workflow: built, landed and running. Three of its four exit criteria are met. No pull request from a fork has tried the fourth. One fault found on 2026-12-06 is being fixed on the branch `claim-waits`: a claim made while the nightly copy runs forks the template in the middle of a restore, and its database then needs hours to replay the log.
 - WS4 A preview says that it is one: done. It landed as pull request 35 and has been live since 2026-12-06.
@@ -36,7 +36,7 @@ A pull request from a branch of the repository gets a preview of the whole site 
 
 ### WS1 — The rest of the trial
 
-**Status:** Done, except sign-in on a preview, which waits for the sign-in clients. The spike's Findings hold each answer, and Decision 0045 holds what they changed.
+**Status:** Done, except two things. Sign-in and terrain haven't been seen to work on a preview, and each waits on a step of the owner's. What the template's turned-down write-ahead logging saves on the restore wasn't measured: every copy ran with it turned down. The spike's Findings hold each answer, and Decision 0045 holds what they changed.
 
 Each answer goes in the spike's Findings as it is found. Decision 0045 is still Proposed, so a finding that changes the design changes the record.
 
@@ -66,7 +66,7 @@ Each answer goes in the spike's Findings as it is found. Decision 0045 is still 
 
 - The nightly copy as a scheduled machine in `openantiquity-snapshot`, made and kept up to date by a script in `infra/`, in the manner of `infra/fly_jobs.py`: settings in a file under `infra/fly/`, `--dry-run`, and no secret read by the script.
 - The image pinned by its digest. The trial ran `postgis/postgis:17-3.6`, which Fly's mirror gave as `sha256:5d4c5c5d10b415bec52b0b9cea1ae93ace3a451ff10ab8f8974988e336274452`.
-- A copy that either replaces the template whole or leaves the last good one in place. A fork taken while a copy runs gets the last good one, but only after replaying the copy's log, which took hours when it happened on 2026-12-06. So a claim is to wait for the copy to end (WS3).
+- A copy that either replaces the template whole or leaves the last good one in place. A fork taken while a copy runs has the copy's log to replay, which was on course to take hours when it happened on 2026-12-06. So a claim is to wait for the template to stop (WS3).
 - A way to see the template's age, and something that tells the owner when it is more than two days old, as `refresh-check.yml` does for the source refresh.
 - Tests in `backend/tests/infra/`, each against a stand-in for the command it drives.
 
@@ -121,9 +121,9 @@ A change to the application, test first. One setting marks a deployment as a pre
 
 ### WS5 — Set-up, with the owner's word at each step that touches production
 
-**Status:** Done on 2026-12-05, except the sign-in clients. [`infra/README.md`](../../infra/README.md), "Previews", records what was made, how, and the two steps that are left.
+**Status:** Done on 2026-12-05, except two steps that are the owner's: the sign-in clients, and the storage key's role on the elevation bucket. [`infra/README.md`](../../infra/README.md), "Previews", records what was made, how, and those two steps.
 
-The owner agreed to the design on 2026-12-05, and before leaving the session for the night said not to stop for questions about deploying to production. The three new grants this plan had held for the owner's word were made that night on it: the read-only login on the live database for `openantiquity-snapshot`, the previews' storage key, and the eleven deploy tokens at GitHub. The owner can take any of them back.
+This plan had held three new grants for the owner's word at each step: the read-only login on the live database for `openantiquity-snapshot`, the previews' storage key, and the eleven deploy tokens at GitHub. All three were made on the night of 2026-12-05, after the owner had agreed the design and had said, on leaving the session, not to stop for questions about deploying to production. That reading of the owner's word is the session's own. The owner is asked to confirm the three or take them back.
 
 One step turned up that the plan hadn't listed, and it is the owner's: the previews' storage key can't read `openantiquity-elevation` until it is given the role ReadOnly there in the Tigris console. Until then a preview's terrain tiles answer 500.
 
@@ -144,7 +144,7 @@ One step turned up that the plan hadn't listed, and it is the owner's: the previ
 
 ### WS6 — Documents
 
-**Status:** Done, except Decision 0045's status. The record changed during the trial, so it stays Proposed until the owner has read what changed. Then its status is set from what the code does.
+**Status:** Done, except two things. Decision 0045 changed during the trial, so it stays Proposed until the owner has read what changed, and its status is then set from what the code does. And the row for previews under Implementation status in Layout and conventions isn't gone: it now lists sign-in and terrain, and goes when both work on a preview.
 
 **Deliverables:**
 
@@ -162,10 +162,9 @@ One step turned up that the plan hadn't listed, and it is the owner's: the previ
 
 ## Choices the trial left for the owner
 
-Decision 0045 records the first two as things that can be done later. The third turned up when the forks were listed. None blocks the plan.
+None blocks the plan.
 
-- **A password for each preview's database.** Every preview's Postgres has the template's password, so one preview can read another's database. A password set when a fork starts would end that.
-- **A Fly network of their own for the preview apps.** Previews share the organisation's private network with the live site. When tried, the live app refused a preview's connection to its private port. A network of their own means making the ten apps again, which is cheap only until the sign-in providers hold their addresses.
+- **Keeping previews from each other, and off the organisation's private network.** Decision 0045 records how, under what could be walked back: a password for each preview's database, and a Fly network of their own for the preview apps. The second is cheap only until the sign-in providers hold the ten addresses, so it is worth settling before the sign-in clients are made.
 - **Fly's scheduled snapshots on each preview's volume.** A fork inherits them from the template: `fly volumes list` shows them on, with five kept, on the template and on a fork alike. A preview's volume is thrown away with its pull request, so they could be turned off for forks.
 
 ## Phase exit criteria
@@ -176,7 +175,7 @@ When all of these are true, this plan closes:
 - [ ] Signing in on a preview with Google or OpenStreetMap works, and lands the owner in their own account.
 - [x] Closing the pull request removes the preview's machines and database and leaves its app.
 - [ ] The template is refreshed each night, and the owner is told when it isn't.
-- [x] GitHub's `preview` environment holds no token that can deploy to production.
+- [x] GitHub's `preview` environment holds no token that can deploy to production. The criterion first said that GitHub held none at all. It names the environment because the `production` environment has held the live site's deploy token since 2026-11-27.
 - [ ] All workstreams shipped or explicitly deferred to a successor plan.
 
 ## References
