@@ -16,7 +16,7 @@ See docs/handoff-discipline.md for the migration table.
 
 **Goal of this thread:** move the deployment from Google Cloud to Fly.io (Decision 0018). On 2026-11-12 steps 1 to 11 of the runbook were carried out. The web app runs on Fly and answers on `openantiquity.org`, with Managed Postgres, the whole elevation mirror and the national overview, and it draws terrain. The hourly machine runs, and its first nightly refresh, on 2026-11-13, loaded every bulk source but two. From 2026-11-21 to 2026-11-24 the nightly refresh failed, because the machine's volume was full. The fix is on the hourly machine since 2026-11-24, and the refresh of 2026-11-25 completed on it: all 13 sources that were due refreshed, and the volume went from 9,437 MB used to 5,237. Since 2026-11-27 the site reports how the refresh is going, and a scheduled workflow raises a GitHub issue when it is behind (Decision 0044). The refresh of 2026-11-29 was the first to be written down, and that morning's check closed the one issue raised, a false alarm. Every source is refreshed weekly since the same morning. The deploy workflow has its token since 2026-11-27 and has deployed the web app three times (step 12). OpenStreetMap and Google sign-in are on, and the owner has signed in the whole way with each.
 
-**Next session should pick up:** a deploy of `main`, which holds a privacy fix that isn't live yet (the last row of "Done so far"). Then the one read in follow-up 1 that hasn't been made, of the weekly sources coming due again, which takes minutes. Then 2 and 3, which wait on the owner. Do every cloud step in the main session: sub-agents and workflow agents don't touch Fly, Google or Gandi and don't read `.env`.
+**Next session should pick up:** the one read in follow-up 1 that hasn't been made, of the weekly sources coming due again, which takes minutes. Then 2 and 3, which wait on the owner. Do every cloud step in the main session: sub-agents and workflow agents don't touch Fly, Google or Gandi and don't read `.env`.
 
 **Verification command:**
 
@@ -28,11 +28,11 @@ cd backend && uv run pytest -q tests/infra tests/test_config.py tests/test_stora
 fly apps list --org openantiquity
 # Expect: openantiquity and openantiquity-jobs alone
 fly machine list --app openantiquity
-# Expect: three machines in lhr, shared-cpu-2x with 2 GB, stopped, suspended or started, on the image of commit a3f5eed or later
+# Expect: three machines in lhr, shared-cpu-2x with 2 GB, stopped, suspended or started, on the image of commit b5055db or later
 fly ips list --app openantiquity
 # Expect: the private address, the shared IPv4 address 66.241.124.216 and the IPv6 address 2a09:8280:1::1fe:8e38:0
 fly machine list --app openantiquity-jobs
-# Expect: one machine, `due`, stopped, on the image of commit a3f5eed, with the schedule hourly and the volume jobs_var at /data
+# Expect: one machine, `due`, stopped, on the image of commit b5055db, with the schedule hourly and the volume jobs_var at /data
 curl -s https://openantiquity.org/api/v1/sources/refresh-state
 # Expect: the refresh `current` and every source `current`
 gh issue list --label refresh-failed --state open
@@ -87,8 +87,9 @@ The last pair names the jobs image that exists. `fly_jobs.py` looks for the imag
 | `3ef1c7f` | Step 12 is recorded: the deploy workflow's environment and token | Made on 2026-11-27 at the owner's word: the environment `production`, limited to `main`, and a 90-day deploy token for the web app alone, which expires on 2027-02-25. The workflow's first run deployed `73f6f46`, and every step passed, the last one that wakes a machine among them |
 | `32f62d6` | The refresh writes down each of its runs, the site reports how it is going, and a scheduled workflow raises an issue when it is behind | Decision 0044, at the owner's asking. The commit the web app ran from 2026-11-27 and the hourly machine from 19:05 UTC on 2026-11-28, both until 2026-11-29. Its release added the table `refresh_runs`. The deploy workflow deployed it |
 | `56dd185` | Wave f3: the interface reads from the API what it kept copies of | The interface and documents only. Released with the next row. `CHANGELOG.md` and WS7 of [`v1-england.md`](../plans/v1-england.md) say what changed |
-| `a3f5eed` | Every source is refreshed weekly | The commit the web app and the hourly machine run since 2026-11-29. The deploy workflow deployed it between 10:41 and 10:44 UTC, and the hourly machine was moved at 10:44. Its release changed nothing in the schema. It was merged only after that night's refresh was seen written down and the scheduled check had closed issue 23 |
-| `5232567` | A position written in an evidence item's organisation is hidden from a reader who sees only the square | On `main` since 2026-12-01 and not yet deployed: the web app and the hourly machine still run `a3f5eed`. It changes what a finding's page sends and nothing in the schema. The commits after it on `main` change documents and comments only |
+| `a3f5eed` | Every source is refreshed weekly | The commit the web app and the hourly machine ran from 2026-11-29 to 2026-12-05. The deploy workflow deployed it between 10:41 and 10:44 UTC, and the hourly machine was moved at 10:44. Its release changed nothing in the schema. It was merged only after that night's refresh was seen written down and the scheduled check had closed issue 23 |
+| `5232567` | A position written in an evidence item's organisation is hidden from a reader who sees only the square | On `main` since 2026-12-01, and live since 2026-12-05, when the deploy workflow deployed `06fb9fb` between 23:12 and 23:16 UTC and the hourly machine was moved after it. It changes what a finding's page sends and nothing in the schema. The commits after it on `main` change documents and comments only |
+| `b5055db` | Pull-request previews: the script, the workflow, and a preview that says it is one | The commit the web app and the hourly machine run since 2026-12-06. The deploy workflow deployed it between 01:07 and 01:10 UTC and the hourly machine was moved at 01:11. Its own schedule started it at 01:41, and it exited after eight seconds. With `FIELDCLUB_PREVIEW` unset, the live site sends nothing new. The commits after it on `main` that day change deployment scripts, tests and documents only |
 
 ## Open follow-ups (priority-ordered)
 
