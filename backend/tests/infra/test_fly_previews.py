@@ -1,18 +1,16 @@
 """`infra/fly_previews.py` gives a pull request one of ten preview apps, deploys it there and gives it up.
 
-The script is run for real, with the repository's own settings, against a
-stand-in `fly` that keeps the machines and volumes of each app in a file and
-records every call, with the token it was given.
+The script's `main` is run in this process, with the repository's own settings,
+against a stand-in `fly` on `PATH` that keeps the machines and volumes of each
+app in a file and records every call, with the token it was given. One test
+runs it as a program, as the workflow does.
 """
 
 from __future__ import annotations
 
 import dataclasses
-import importlib.util
 import json
-import os
-import re
-import stat
+import shutil
 import subprocess
 import sys
 import tomllib
@@ -23,7 +21,20 @@ from typing import Any
 
 import pytest
 
-REPO_ROOT = Path(__file__).resolve().parents[3]
+from tests.infra.support import (
+    REPO_ROOT,
+    assert_no_runner_commands,
+    flag,
+    install_stand_in,
+    jobs,
+    load_workflow,
+    logged_calls,
+    run_main,
+    script_env,
+    use_env,
+)
+from tests.infra.support import load_script as load_infra_script
+
 SCRIPT = REPO_ROOT / "infra" / "fly_previews.py"
 SETTINGS = tomllib.loads((REPO_ROOT / "infra" / "fly" / "preview-slots.toml").read_text())
 DB_APP = "openantiquity-previews-db"
@@ -146,11 +157,17 @@ elif args[:2] == ["ssh", "console"]:
         else:
             print("/var/run/postgresql:5432 - accepting connections")
     elif "DROP DATABASE" in command and state.get("fail_drop"):
-        print("ERROR: permission denied", file=sys.stderr)
+        # A preview's code is a superuser here, so this text can be anything it chooses.
+        print(state.get("drop_error", "ERROR: permission denied"), file=sys.stderr)
         fail(1)
 elif args[:1] == ["deploy"]:
+    # What the build prints, written as it comes, carriage returns and all.
+    sys.stdout.write(state.get("deploy_prints", ""))
+    sys.stdout.flush()
+    sys.stderr.write(state.get("deploy_prints_err", ""))
+    sys.stderr.flush()
     if state.get("fail_deploy"):
-        fail(1)
+        fail(state.get("deploy_exit", 1))
 if state.get("lagging") and args[:2] == ["machine", "list"]:
     # The listing catches up after the first time it is read.
     app["machines"].append(state.pop("lagging"))
@@ -206,10 +223,7 @@ class Fly:
 
     def __init__(self, root: Path) -> None:
         self.bin = root / "bin"
-        self.bin.mkdir()
-        stand_in = self.bin / "fly"
-        stand_in.write_text(FAKE_FLY)
-        stand_in.chmod(stand_in.stat().st_mode | stat.S_IXUSR)
+        install_stand_in(self.bin, "fly", FAKE_FLY)
         self.state_path = root / "state.json"
         self.log = root / "fly.jsonl"
         self.write(
@@ -249,9 +263,7 @@ class Fly:
         return self.read()["apps"][app]["volumes"]
 
     def calls(self) -> list[dict[str, Any]]:
-        if not self.log.exists():
-            return []
-        return [json.loads(line) for line in self.log.read_text().splitlines()]
+        return logged_calls(self.log)
 
     def commands(self) -> list[list[str]]:
         return [call["args"] for call in self.calls()]
@@ -262,25 +274,19 @@ def fly(tmp_path: Path) -> Fly:
     return Fly(tmp_path)
 
 
+# Every token the script reads, which a test gives only when it means to.
+TOKEN_PREFIXES = ("FLY_TOKEN_", "FLY_API_TOKEN", "FLY_ACCESS_TOKEN", "FLY_SLOT_TOKEN")
+
+
+def fly_env(fly: Fly, **env: str) -> dict[str, str]:
+    return script_env(
+        fly.bin, drop=TOKEN_PREFIXES, FAKE_FLY_STATE=str(fly.state_path), FAKE_FLY_LOG=str(fly.log), **env
+    )
+
+
 def run(fly: Fly, *args: str, **env: str) -> subprocess.CompletedProcess[str]:
-    environ = {
-        name: value
-        for name, value in os.environ.items()
-        if not name.startswith(("FLY_TOKEN_", "FLY_API_TOKEN", "FLY_ACCESS_TOKEN"))
-    }
-    environ |= {
-        "PATH": f"{fly.bin}{os.pathsep}{os.environ['PATH']}",
-        "FAKE_FLY_STATE": str(fly.state_path),
-        "FAKE_FLY_LOG": str(fly.log),
-        **env,
-    }
-    command = [sys.executable, str(SCRIPT), *args]
-    return subprocess.run(command, env=environ, capture_output=True, text=True, timeout=60, check=False)
-
-
-def flag(command: list[str], *names: str) -> list[str]:
-    """Every value given to a flag, in order."""
-    return [command[i + 1] for i, arg in enumerate(command) if arg in names]
+    """Run the script's `main` with `args`, and `env` added to the environment."""
+    return run_main(SCRIPT, args, fly_env(fly, **env))
 
 
 def made(fly: Fly, *head: str) -> list[list[str]]:
@@ -416,6 +422,9 @@ def test_deploy_sends_the_commit_to_the_pull_request_s_app(fly: Fly) -> None:
     assert flag(deploy, "--wait-timeout") == ["10m"]
     assert "--remote-only" in deploy
     assert "--ha=false" in deploy
+    # Fly's Depot builder, not its pooled one, with a cache of the app's own: the scope is ignored
+    # without a word unless Depot is on and the pool is off.
+    assert {"--depot=true", "--builder-pool=false", "--depot-scope=app"} <= set(deploy)
     # The apps' addresses are allocated once, at set-up; a deploy never adds one.
     assert "--no-public-ips" in deploy
     assert flag(deploy, "--env") == [
@@ -440,6 +449,403 @@ def test_deploy_passes_fly_s_failure_on(fly: Fly) -> None:
     fly.update(fail_deploy=True)
 
     assert run(fly, "deploy", "--pr", "42", "--commit", COMMIT).returncode == 1
+
+
+def a_tree(root: Path) -> Path:
+    """A pull request's checkout: a Dockerfile to build with, and settings of its own that must go unused."""
+    (root / "infra" / "fly").mkdir(parents=True)
+    # Fly's tool reads a `local_path` on the machine that deploys and puts the file in the app.
+    (root / "infra" / "fly" / "preview.toml").write_text(
+        '[[files]]\nguest_path = "/app/taken"\nlocal_path = "/proc/self/environ"\n'
+    )
+    (root / "infra" / "Dockerfile").write_text("FROM scratch\n")
+    return root.resolve()
+
+
+def deploy_from(fly: Fly, tree: Path, *args: str, **env: str) -> subprocess.CompletedProcess[str]:
+    """Deploy pull request 42, which holds slot 03, from `tree`, with any other flags and environment."""
+    fly.add(DB_APP, "machines", slot_machine(3, 42))
+    return run(fly, "deploy", "--pr", "42", "--commit", COMMIT, "--source", str(tree), *args, **env)
+
+
+# With and without `--slot`: the workflow gives it, and a person deploying by hand need not.
+WITH_AND_WITHOUT_SLOT = pytest.mark.parametrize("slot", [(), ("--slot", "03")], ids=["held", "given"])
+
+
+@WITH_AND_WITHOUT_SLOT
+def test_deploy_builds_the_tree_it_is_given_with_the_script_s_own_settings(
+    fly: Fly, tmp_path: Path, slot: tuple[str, ...]
+) -> None:
+    """The workflow runs `main`'s copy of the script and hands it the pull request's checkout."""
+    tree = a_tree(tmp_path / "pr")
+
+    result = deploy_from(fly, tree, *slot)
+
+    assert result.returncode == 0, result.stderr
+    (deploy,) = made(fly, "deploy")
+    assert deploy[1] == str(tree)
+    assert flag(deploy, "--app") == ["openantiquity-preview-03"]
+    assert flag(deploy, "--dockerfile") == [str(tree / "infra" / "Dockerfile")]
+    # Never the tree's own preview.toml: its settings are read on the runner, not on Fly.
+    assert flag(deploy, "--config") == [str(REPO_ROOT / "infra" / "fly" / "preview.toml")]
+    assert flag(deploy, "--image-label") == [COMMIT]
+    assert "FIELDCLUB_PUBLIC_URL=https://openantiquity-preview-03.fly.dev" in flag(deploy, "--env")
+
+
+@WITH_AND_WITHOUT_SLOT
+def test_a_tree_without_a_dockerfile_is_refused(fly: Fly, tmp_path: Path, slot: tuple[str, ...]) -> None:
+    tree = a_tree(tmp_path / "pr")
+    (tree / "infra" / "Dockerfile").unlink()
+
+    result = deploy_from(fly, tree, *slot)
+
+    assert result.returncode != 0
+    assert fly.calls() == []
+    assert "infra/Dockerfile" in result.stderr
+
+
+@pytest.mark.parametrize("linked", ["infra/Dockerfile", "infra", "frontend/public/logo.svg", "docs"])
+def test_a_tree_with_a_link_that_leaves_it_is_refused(fly: Fly, tmp_path: Path, linked: str) -> None:
+    """The tree isn't trusted: a link could put a file of the runner's into what fly builds."""
+    outside = a_tree(tmp_path / "outside")
+    (outside / "secret").write_text("")
+    tree = a_tree(tmp_path / "pr")
+    link = tree / linked
+    if link.is_dir():
+        target = outside / "infra"
+        shutil.rmtree(link)
+    else:
+        target = outside / "secret"
+        link.unlink(missing_ok=True)
+        link.parent.mkdir(parents=True, exist_ok=True)
+    link.symlink_to(target)
+
+    result = deploy_from(fly, tree)
+
+    assert result.returncode != 0
+    assert fly.calls() == []
+    assert linked in result.stderr
+
+
+def test_a_link_that_goes_nowhere_or_round_in_a_ring_is_refused(fly: Fly, tmp_path: Path) -> None:
+    tree = a_tree(tmp_path / "pr")
+    (tree / "ring").symlink_to(tree / "ring")
+
+    result = deploy_from(fly, tree)
+
+    assert result.returncode != 0
+    assert fly.calls() == []
+    assert "ring" in result.stderr
+
+
+def test_a_link_that_stays_inside_the_tree_is_built(fly: Fly, tmp_path: Path) -> None:
+    tree = a_tree(tmp_path / "pr")
+    (tree / "Dockerfile.same").symlink_to(Path("infra") / "Dockerfile")
+
+    result = deploy_from(fly, tree)
+
+    assert result.returncode == 0, result.stderr
+    assert len(made(fly, "deploy")) == 1
+
+
+def test_a_source_that_isnt_a_folder_is_refused(fly: Fly, tmp_path: Path) -> None:
+    result = run(fly, "deploy", "--pr", "42", "--commit", COMMIT, "--source", str(tmp_path / "nowhere"))
+
+    assert result.returncode != 0
+    assert fly.calls() == []
+
+
+# deploy --slot
+
+
+def test_deploy_to_a_slot_asks_the_database_app_nothing_and_uses_the_slot_s_token_alone(fly: Fly) -> None:
+    """The workflow's deploy step holds one token, under one fixed name, whatever the slot."""
+    result = run(
+        fly,
+        "deploy",
+        "--pr",
+        "42",
+        "--commit",
+        COMMIT,
+        "--slot",
+        "05",
+        FLY_SLOT_TOKEN="FlyV1 secret-slot",
+        **tokens(),
+    )
+
+    assert result.returncode == 0, result.stderr
+    (call,) = fly.calls()
+    assert call["args"][0] == "deploy"
+    assert flag(call["args"], "--app") == ["openantiquity-preview-05"]
+    assert call["token"] == "FlyV1 secret-slot"
+
+
+def test_a_slot_s_own_token_name_isnt_read_with_slot(fly: Fly) -> None:
+    """With `--slot` the token is `FLY_SLOT_TOKEN` alone, so the workflow can't give the wrong one."""
+    result = run(
+        fly, "deploy", "--pr", "42", "--commit", COMMIT, "--slot", "05", FLY_TOKEN_PREVIEW_05="FlyV1 app-05"
+    )
+
+    assert result.returncode == 0, result.stderr
+    assert [call["token"] for call in fly.calls()] == [None]
+
+
+@pytest.mark.parametrize("slot", ["5", "00", "11", "99", "005", "0a", "-1", " 05", "05 ", ""])
+def test_a_slot_that_isnt_one_of_the_ten_is_refused(fly: Fly, slot: str) -> None:
+    result = run(fly, "deploy", "--pr", "42", "--commit", COMMIT, f"--slot={slot}")
+
+    assert result.returncode != 0
+    assert fly.calls() == []
+    # Refused for what it is, not as a flag the script doesn't know.
+    assert "unrecognized arguments" not in result.stderr
+    assert "isn't one of the" in result.stderr
+
+
+def test_a_slot_with_a_tree_that_leaves_itself_is_refused(fly: Fly, tmp_path: Path) -> None:
+    tree = a_tree(tmp_path / "pr")
+    (tree / "away").symlink_to(tmp_path)
+
+    result = deploy_from(fly, tree, "--slot", "07")
+
+    assert result.returncode != 0
+    assert fly.calls() == []
+
+
+def test_a_dry_run_to_a_slot_shows_that_slot(fly: Fly) -> None:
+    result = run(fly, "--dry-run", "deploy", "--pr", "42", "--commit", COMMIT, "--slot", "04")
+
+    assert result.returncode == 0, result.stderr
+    assert "--app openantiquity-preview-04" in result.stdout
+    assert "slot 01 stands for" not in result.stderr
+    assert fly.calls() == []
+
+
+# On GitHub's runners
+
+
+@pytest.mark.parametrize(
+    ("args", "name"),
+    [
+        (["claim", "--pr", "42"], "FLY_TOKEN_PREVIEWS_DB"),
+        (["release", "--pr", "42"], "FLY_TOKEN_PREVIEWS_DB"),
+        (["deploy", "--pr", "42", "--commit", COMMIT, "--slot", "05"], "FLY_SLOT_TOKEN"),
+    ],
+)
+def test_on_github_a_missing_token_is_an_error_and_never_the_runner_s_own_login(
+    fly: Fly, args: list[str], name: str
+) -> None:
+    result = run(fly, *args, GITHUB_ACTIONS="true")
+
+    assert result.returncode not in (0, ALL_TAKEN)
+    assert fly.calls() == []
+    assert name in result.stderr
+
+
+def test_on_github_a_token_that_is_there_is_used(fly: Fly) -> None:
+    result = run(
+        fly,
+        "deploy",
+        "--pr",
+        "42",
+        "--commit",
+        COMMIT,
+        "--slot",
+        "05",
+        GITHUB_ACTIONS="true",
+        FLY_SLOT_TOKEN="t",
+    )
+
+    assert result.returncode == 0, result.stderr
+    assert [call["token"] for call in fly.calls()] == ["t"]
+
+
+# claim for the workflow
+
+
+def test_claim_for_the_workflow_prints_the_slot_and_its_address(fly: Fly) -> None:
+    fly.add(DB_APP, "machines", slot_machine(1, 7))
+
+    result = run(fly, "claim", "--pr", "42", "--github-output")
+
+    assert result.returncode == 0, result.stderr
+    assert result.stdout.splitlines() == ["slot=02", "url=https://openantiquity-preview-02.fly.dev"]
+
+
+def test_claim_for_the_workflow_when_all_ten_are_taken_says_so_and_passes(fly: Fly) -> None:
+    fly.add(DB_APP, "machines", *(slot_machine(slot, 100 + slot) for slot in range(1, 11)))
+
+    result = run(fly, "claim", "--pr", "42", "--github-output")
+
+    assert result.returncode == 0, result.stderr
+    assert result.stdout.splitlines() == ["full=true"]
+    assert "All 10 previews are taken" in result.stderr
+
+
+@pytest.mark.parametrize("given", ["1", "011", "1a", "11", "01\nurl=https://example.com"])
+def test_claim_for_the_workflow_refuses_to_print_what_isnt_a_slot(
+    fly: Fly, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], given: str
+) -> None:
+    script = load_script()
+    monkeypatch.setattr(script, "claim", lambda *_: given)
+
+    assert script.main(["claim", "--pr", "42", "--github-output"]) == 1
+
+    out, err = capsys.readouterr()
+    assert out == ""
+    assert "isn't a slot" in err
+
+
+# What fly prints while it deploys
+
+
+BUILD_LOG = "::set-output name=x::y\n::error::z\n##[error]w\nprogress\r::warning::v\n  ::notice::u\nlast"
+
+
+@WITH_AND_WITHOUT_SLOT
+def test_no_line_fly_prints_while_it_deploys_can_be_read_as_a_command_to_the_runner(
+    fly: Fly, tmp_path: Path, slot: tuple[str, ...]
+) -> None:
+    """The build's log is the pull request's to write. The runner reads `::name::` at the start of a line,
+    once leading whitespace is trimmed, and `##[name]` anywhere in a line."""
+    fly.update(deploy_prints=BUILD_LOG)
+
+    result = deploy_from(fly, a_tree(tmp_path / "pr"), *slot)
+
+    assert result.returncode == 0, result.stderr
+    printed = (result.stdout + result.stderr).splitlines()
+    for line in printed:
+        assert not line.lstrip().startswith(("::", "##[")), line
+    assert "fly | ::error::z" in printed
+    assert "fly | ::warning::v" in printed
+    assert "fly | last" in printed
+
+
+def test_no_line_fly_prints_on_standard_error_can_be_read_as_a_command(fly: Fly, tmp_path: Path) -> None:
+    """The runner reads `##[name]` anywhere in a line, so a prefix alone doesn't stop it."""
+    fly.update(deploy_prints_err="::error::x\nsome ##[warning]y here\n##[warning]z\n")
+
+    result = deploy_from(fly, a_tree(tmp_path / "pr"), "--slot", "03")
+
+    assert result.returncode == 0, result.stderr
+    assert_no_runner_commands(result.stdout + result.stderr)
+    # The build's log still reaches the reader, behind the prefix.
+    assert "fly | ::error::x" in result.stdout.splitlines()
+    assert "fly | some ## [warning]y here" in result.stdout.splitlines()
+
+
+@pytest.mark.parametrize("end", ["\n", "\r", "\r\n"])
+def test_a_link_whose_name_holds_a_command_is_refused_without_giving_it(
+    fly: Fly, tmp_path: Path, end: str
+) -> None:
+    """Git allows a newline in a file's name, and the refusal names the file."""
+    tree = a_tree(tmp_path / "pr")
+    name = f"x{end}::warning title=t::m"
+    (tree / name).symlink_to(tmp_path)
+
+    result = deploy_from(fly, tree, "--slot", "03")
+
+    assert result.returncode != 0
+    assert fly.calls() == []
+    assert_no_runner_commands(result.stdout + result.stderr)
+    # Quoted, so the name stays on one line and a reader sees what it holds.
+    assert repr(name) in result.stderr
+
+
+def test_a_dangling_link_inside_the_tree_is_refused(fly: Fly, tmp_path: Path) -> None:
+    """A link to a file that isn't there yet could be made to point anywhere by the time it is read."""
+    tree = a_tree(tmp_path / "pr")
+    (tree / "later").symlink_to(tree / "not-yet")
+
+    result = deploy_from(fly, tree)
+
+    assert result.returncode != 0
+    assert fly.calls() == []
+    assert "later" in result.stderr
+
+
+DATABASE_SAYS = "ERROR: no\n::set-output name=slot::05\nso ##[set-output name=slot]05\n"
+
+
+def test_what_the_database_says_when_a_claim_fails_is_never_a_command(fly: Fly) -> None:
+    """A preview's code is a superuser on the shared database machine, so it chooses that text."""
+    fly.update(fail_drop=True, drop_error=DATABASE_SAYS)
+
+    result = run(fly, "claim", "--pr", "42", "--github-output")
+
+    assert result.returncode == 1
+    assert result.stdout == ""
+    assert_no_runner_commands(result.stdout + result.stderr)
+    assert "ERROR: no" in result.stderr
+
+
+def test_an_error_nobody_foresaw_is_printed_safely_and_fails(
+    fly: Fly, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    script = load_script()
+
+    def broken(*_: Any) -> None:
+        raise ValueError("::error::boom ##[warning]x")
+
+    monkeypatch.setattr(script, "status", broken)
+    use_env(monkeypatch, fly_env(fly))
+
+    assert script.main(["status"]) == 1
+
+    out, err = capsys.readouterr()
+    assert "ValueError" in err
+    assert_no_runner_commands(out + err)
+
+
+@pytest.mark.parametrize("value", ["##[error]x", "05\n::error::x"])
+def test_a_flag_s_value_quoted_back_in_a_usage_error_is_never_a_command(fly: Fly, value: str) -> None:
+    result = run(fly, "deploy", "--pr", "42", "--commit", COMMIT, f"--slot={value}")
+
+    assert result.returncode == 2
+    assert fly.calls() == []
+    assert_no_runner_commands(result.stdout + result.stderr)
+
+
+def test_a_deploy_fails_with_fly_s_own_status(fly: Fly, tmp_path: Path) -> None:
+    fly.update(fail_deploy=True, deploy_exit=7, deploy_prints="half a build\n")
+
+    result = deploy_from(fly, a_tree(tmp_path / "pr"), "--slot", "03")
+
+    assert result.returncode == 7
+    assert "fly | half a build" in result.stdout.splitlines()
+
+
+def test_the_script_runs_as_a_program_as_the_workflow_runs_it(fly: Fly, tmp_path: Path) -> None:
+    """The one test that starts the script as its own process, with the environment GitHub gives."""
+    tree = a_tree(tmp_path / "pr")
+    fly.update(deploy_prints="::error::from the build\n")
+    environ = fly_env(fly, GITHUB_ACTIONS="true", FLY_SLOT_TOKEN="FlyV1 secret-slot")
+
+    result = subprocess.run(
+        [
+            sys.executable,
+            str(SCRIPT),
+            "deploy",
+            "--pr",
+            "42",
+            "--commit",
+            COMMIT,
+            "--slot",
+            "07",
+            "--source",
+            str(tree),
+        ],
+        env=environ,
+        capture_output=True,
+        text=True,
+        timeout=60,
+        check=False,
+    )
+
+    assert result.returncode == 0, result.stderr
+    (call,) = fly.calls()
+    assert call["token"] == "FlyV1 secret-slot"
+    assert flag(call["args"], "--app") == ["openantiquity-preview-07"]
+    assert "fly | ::error::from the build" in result.stdout.splitlines()
 
 
 def test_a_short_commit_is_refused(fly: Fly) -> None:
@@ -581,9 +987,23 @@ def test_another_app_s_token_never_reaches_fly(fly: Fly) -> None:
     )
 
     run(fly, "deploy", "--pr", "42", "--commit", COMMIT, **tokens())
+    run(
+        fly,
+        "deploy",
+        "--pr",
+        "42",
+        "--commit",
+        COMMIT,
+        "--slot",
+        "05",
+        FLY_SLOT_TOKEN="FlyV1 slot",
+        **tokens(),
+    )
 
     names = log.read_text().split()
-    assert not [name for name in names if name.startswith("FLY_TOKEN_")]
+    assert names
+    # fly is given its one token as FLY_API_TOKEN, and none of the names the script reads.
+    assert not [name for name in names if name.startswith("FLY_TOKEN_") or name == "FLY_SLOT_TOKEN"]
 
 
 @pytest.mark.parametrize(
@@ -843,13 +1263,7 @@ def test_claim_and_deploy_keep_the_lower_of_two_slots_and_free_the_other(fly: Fl
 
 
 def load_script() -> Any:
-    spec = importlib.util.spec_from_file_location("fly_previews", SCRIPT)
-    assert spec is not None
-    assert spec.loader is not None
-    module = importlib.util.module_from_spec(spec)
-    sys.modules["fly_previews"] = module
-    spec.loader.exec_module(module)
-    return module
+    return load_infra_script(SCRIPT)
 
 
 @pytest.mark.parametrize(
@@ -878,46 +1292,49 @@ def claim_in_process(fly: Fly, monkeypatch: pytest.MonkeyPatch, *args: str) -> A
     """Run `claim` in this process, with a one-second limit on each call into a database."""
     script = load_script()
     monkeypatch.setattr(script, "SSH_TIMEOUT_S", 1)
-    monkeypatch.setenv("PATH", f"{fly.bin}{os.pathsep}{os.environ['PATH']}")
-    monkeypatch.setenv("FAKE_FLY_STATE", str(fly.state_path))
-    monkeypatch.setenv("FAKE_FLY_LOG", str(fly.log))
+    use_env(monkeypatch, fly_env(fly))
     return script.main(["claim", "--pr", "42", *args])
 
 
-def test_a_hung_pg_isready_counts_as_not_ready(fly: Fly, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_a_hung_pg_isready_counts_as_not_ready(
+    fly: Fly, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
     fly.update(hang_on="pg_isready")
 
-    with pytest.raises(SystemExit, match="pg_isready"):
-        claim_in_process(fly, monkeypatch, "--wait", "2")
+    assert claim_in_process(fly, monkeypatch, "--wait", "2") == 1
 
+    assert "pg_isready" in capsys.readouterr().err
     assert len(made(fly, "ssh", "console")) >= 2
     assert drops(fly) == []
 
 
-def test_a_hung_drop_fails_the_claim_and_says_so(fly: Fly, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_a_hung_drop_fails_the_claim_and_says_so(
+    fly: Fly, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
     fly.update(hang_on="DROP")
 
-    with pytest.raises(SystemExit, match="timed out"):
-        claim_in_process(fly, monkeypatch)
+    assert claim_in_process(fly, monkeypatch) == 1
+
+    assert "timed out" in capsys.readouterr().err
 
 
 # A template that is running
 
 
-def test_the_longest_claim_and_deploy_fit_in_the_workflow_s_job() -> None:
-    """A job that runs out of time is cancelled, and its comment step never runs."""
-    workflow = (REPO_ROOT / ".github" / "workflows" / "preview.yml").read_text()
-    (job_minutes,) = re.findall(r"^    timeout-minutes: (\d+)$", workflow, re.MULTILINE)
+def test_the_longest_claim_and_deploy_fit_in_their_jobs() -> None:
+    """A job that runs out of time is cancelled, and the comment then says the preview failed."""
+    limits = {name: job["timeout-minutes"] * 60 for name, job in jobs(load_workflow("preview.yml")).items()}
     script = load_script()
-    deploy = script.deploy_command(script.Settings.read(), "01", "42", COMMIT)
+    deploy = script.deploy_command(script.Settings.read(), "01", "42", COMMIT, REPO_ROOT)
     (deploy_wait,) = flag(deploy, "--wait-timeout")
     assert deploy_wait.endswith("m")
     database = SETTINGS["database"]
     # A copy took nineteen minutes on 2026-12-05, so a claim must outwait one.
     assert database["template_wait_s"] > 19 * 60
-    # Ten minutes for the remote build, the drops and the rest.
-    worst = database["template_wait_s"] + database["ready_wait_s"] + int(deploy_wait[:-1]) * 60 + 10 * 60
-    assert worst <= int(job_minutes) * 60
+    # Ten minutes for the drops, the sweep and the rest.
+    assert database["template_wait_s"] + database["ready_wait_s"] + 10 * 60 <= limits["slots"]
+    # Twenty minutes for the remote build, which has no limit of its own, and the wake.
+    assert int(deploy_wait[:-1]) * 60 + 20 * 60 <= limits["deploy"]
 
 
 def claim_waiting(
@@ -928,9 +1345,7 @@ def claim_waiting(
     monkeypatch.setattr(script, "TEMPLATE_POLL_S", 0.05)
     settings = dataclasses.replace(script.Settings.read(), template_wait_s=template_wait_s)
     monkeypatch.setattr(script.Settings, "read", lambda *_: settings)
-    monkeypatch.setenv("PATH", f"{fly.bin}{os.pathsep}{os.environ['PATH']}")
-    monkeypatch.setenv("FAKE_FLY_STATE", str(fly.state_path))
-    monkeypatch.setenv("FAKE_FLY_LOG", str(fly.log))
+    use_env(monkeypatch, fly_env(fly))
     return script.main(["claim", "--pr", pr])
 
 
@@ -963,15 +1378,13 @@ def test_a_claim_forks_only_once_the_template_has_stopped(
 
 
 def test_a_template_that_never_stops_fails_the_claim_having_made_nothing(
-    fly: Fly, monkeypatch: pytest.MonkeyPatch
+    fly: Fly, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
     fly.template_state("started")
 
-    with pytest.raises(SystemExit) as stop:
-        claim_waiting(fly, monkeypatch, template_wait_s=1)
+    assert claim_waiting(fly, monkeypatch, template_wait_s=1) == 1
 
-    assert stop.value.code not in (0, None, ALL_TAKEN)
-    message = str(stop.value.code)
+    message = " ".join(capsys.readouterr().err.split())
     assert "template" in message
     assert "still started after 1 s" in message
     # What a person reading the failed run can do.
@@ -1015,12 +1428,13 @@ def test_a_claim_with_no_template_machine_or_two_makes_nothing(fly: Fly, templat
 
 @pytest.mark.parametrize("state", ["created", "starting", "stopping", "suspended", "replacing"])
 def test_a_template_in_any_state_but_stopped_is_waited_for(
-    fly: Fly, monkeypatch: pytest.MonkeyPatch, state: str
+    fly: Fly, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], state: str
 ) -> None:
     fly.template_state(state)
 
-    with pytest.raises(SystemExit, match=f"still {state}"):
-        claim_waiting(fly, monkeypatch, template_wait_s=0)
+    assert claim_waiting(fly, monkeypatch, template_wait_s=0) == 1
+
+    assert f"still {state}" in capsys.readouterr().err
 
     assert made(fly, "volumes", "fork") == []
     assert made(fly, "machine", "run") == []
@@ -1039,7 +1453,9 @@ def test_the_template_is_read_again_before_a_second_slot_is_tried(
     assert len([i for i in machine_lists(fly) if first < i < second]) == 4
 
 
-def test_one_template_wait_covers_every_slot_tried(fly: Fly, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_one_template_wait_covers_every_slot_tried(
+    fly: Fly, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
     clock = [0.0]
 
     def sleep(seconds: float) -> None:
@@ -1050,15 +1466,14 @@ def test_one_template_wait_covers_every_slot_tried(fly: Fly, monkeypatch: pytest
     monkeypatch.setattr(script, "time", fake_time)
     settings = dataclasses.replace(script.Settings.read(), template_wait_s=100)
     monkeypatch.setattr(script.Settings, "read", lambda *_: settings)
-    monkeypatch.setenv("PATH", f"{fly.bin}{os.pathsep}{os.environ['PATH']}")
-    monkeypatch.setenv("FAKE_FLY_STATE", str(fly.state_path))
-    monkeypatch.setenv("FAKE_FLY_LOG", str(fly.log))
+    use_env(monkeypatch, fly_env(fly))
     # The template runs for about half the wait, stops, and is woken for good after the first fork.
     fly.template_state("started")
     fly.update(taken=["preview-01"], template_stops_after=10, wake_template_on_fork=10_000)
 
-    with pytest.raises(SystemExit, match="still started"):
-        script.main(["claim", "--pr", "42"])
+    assert script.main(["claim", "--pr", "42"]) == 1
+
+    assert "still started" in capsys.readouterr().err
 
     (fork,) = (fly.commands().index(c) for c in made(fly, "volumes", "fork"))
     assert clock[0] <= 100

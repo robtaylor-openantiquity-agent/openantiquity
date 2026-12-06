@@ -16,6 +16,7 @@ OpenAntiquity has been live at openantiquity.org since 12 November 2026. This is
 - A new issue on GitHub offers two short forms, one for something that isn't working and one for an idea. Once a maintainer has read an issue, they may ask an AI agent (Claude) to read it and the code and answer there. Its comment says an AI wrote it and that it can be wrong. "Report a problem" on the site still opens a filled-in issue as before.
 - A test copy of the site made for a proposed change says so in a strip across the top of every page, and that anything made there is thrown away. Search engines are told not to list it, and it sends no email. The live site is unchanged.
 - If you want to work on the code, each part of it now has a page that says what it does today, under `docs/architecture/` in the repository. Start at its `README.md`.
+- A pull request from an agent's branch, or one opened by someone without write access to the repository, gets its test copy of the site only once a maintainer has read it. A comment names the commit in full, and the maintainer adds the label `preview` to make the copy.
 - It is called OpenAntiquity, at openantiquity.org. While it was being built it was called Field Club, and two early letters to record holders carry that name.
 - You can look at England's LIDAR as slope, sky-view, relief and other views made for spotting earthworks, and light it from any direction you like. You don't need an account to look at anything.
 - Designated sites and other heritage records sit on the same map, each with who published it and under what licence. Where a record office doesn't let us keep its records, the map asks it directly or links to its own site.
@@ -156,6 +157,9 @@ For whoever runs the service, as it moves to Fly.io (Decision 0018):
 
 ### Security
 
+- Pull-request previews run from `main`. `.github/workflows/preview.yml` runs on `pull_request_target`, runs only `main`'s scripts, and splits the work into four jobs, so that the one that sees the pull request's code holds one slot's token and the ones that hold all eleven never see it. The pull request's head is checked out as files that Fly builds and the runner never runs, and no line of the build's log can act as a command to the runner. A preview deploys on its own only for a branch outside `claude/` whose author and pusher have write access, and otherwise when a maintainer adds the `preview` label. Before, the workflow ran the pull request's own copy of the previews script with all eleven tokens.
+- Preview builds and the live site's builds ask Fly for a build cache of each app's own: each deploy passes `--depot=true --builder-pool=false --depot-scope=app`, because flyctl ignores the scope unless the other two are set.
+- No line of a build's log, a file's name from a pull request or another program's error can act as a command to GitHub's runner: the previews' scripts print each such line behind a prefix, with `##[` broken up.
 - The organisation named on a piece of evidence goes through the same check as its title and note: a position written in it is hidden from anyone who sees only a protected finding's square. Before, it was sent as typed.
 - Every page and answer is sent with a Content-Security-Policy, and no other site may show OpenAntiquity in a frame.
 - A request body over 1 MB is refused before it is read, except a photo, which may be 15 MB.

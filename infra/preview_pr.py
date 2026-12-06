@@ -1,0 +1,431 @@
+#!/usr/bin/env -S uv run --script
+# /// script
+# requires-python = ">=3.12"
+# dependencies = []
+# ///
+# ruff: noqa: T201 - a command-line tool: what it prints is its output
+"""Decide what a previews run does for a pull request, and write the run's comment.
+
+    python3 infra/preview_pr.py plan --action=A --sender=L --actor=L --author=L --head-ref=B --head=SHA --pr=N
+    python3 infra/preview_pr.py comment --pr=N --head=SHA --action=A --plan=P --slots-result=R
+                                        --deploy-result=R [--full=true] [--url=URL]
+    python3 infra/preview_pr.py unlabel --pr=N
+
+    plan      print one line for `$GITHUB_OUTPUT`: plan=deploy, release, ask
+              or none, with the reasons on standard error. Releasing is always
+              safe, so a run in doubt releases. In this order:
+              closed            release, whoever closed it
+              not open, or a base that isn't `main`
+                                release, read from the pull request as
+                                GitHub has it now
+              a head in another repository, or a head that has moved on
+                                none: a later run speaks for it
+              only documents    release, whoever is behind the event
+              opened, reopened, synchronize
+                                deploy when the sender, whoever ran the run
+                                and the author all have write access and the
+                                head branch isn't under `claude/` in any case;
+                                otherwise ask
+              labeled           deploy when the sender and whoever ran the run
+                                have write access; otherwise ask
+    comment   write the one comment that says where the preview stands, or
+              edit it when it is there. It names the commit in full, as a link.
+              It writes nothing for `none`, or when the pull request has moved
+              on since the run began, since a later run speaks for it. A
+              release says why from the pull request as it is then
+    unlabel   take the `preview` label off the pull request. A label that is
+              already gone is not an error
+
+Only the owner can create or update a branch outside `claude/`, by the
+repository's rulesets. A branch under `claude/` may hold commits nobody with
+write access has read, so it never deploys on its own. The branch's name is
+text the pusher chose: it is compared with `claude/` and never printed.
+
+Documents are what's under `docs/` and `.github/`, and `.md` files outside the
+folders the Dockerfile copies whole: `frontend/src/`, `frontend/public/`,
+`backend/src/` and `infra/jobs/`.
+
+`.github/workflows/preview.yml` runs `main`'s copy of this script, never a pull
+request's. It asks GitHub through `gh api` with the workflow's own token from
+`GH_TOKEN`, and reads the repository and the run from `GITHUB_REPOSITORY`,
+`GITHUB_SERVER_URL` and `GITHUB_RUN_ID`. It reads no file of the pull
+request's, runs nothing from it, and holds no Fly token.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import re
+import subprocess
+import sys
+import traceback
+from collections.abc import Sequence
+from typing import Any, NoReturn
+
+REPOSITORY = re.compile(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+")
+SERVER = re.compile(r"https://[A-Za-z0-9.-]+")
+RUN_ID = re.compile(r"[0-9]+")
+# GitHub's own rule for a user's login: letters, digits and single hyphens, 39 at most.
+LOGIN = re.compile(r"[A-Za-z0-9](?:[A-Za-z0-9]|-(?=[A-Za-z0-9])){0,38}")
+COMMIT = re.compile(r"[0-9a-f]{40}")
+PREVIEW_URL = re.compile(r"https://openantiquity-preview-[0-9]{2}\.fly\.dev")
+# The legacy `permission` field gives `maintain` as `write` and `triage` as `read`.
+MAY_DEPLOY = frozenset({"admin", "write"})
+AUTOMATIC = frozenset({"opened", "reopened", "synchronize"})
+# Branches an agent may push to. Everything else only the owner can create or update.
+AGENT_BRANCHES = "claude/"
+BASE = "main"
+DOCUMENT_FOLDERS = ("docs/", ".github/")
+# The Dockerfile copies these whole, so a `.md` file in them is part of the build.
+BUILT_FOLDERS = ("frontend/src/", "frontend/public/", "backend/src/", "infra/jobs/")
+PER_PAGE = 100
+# GitHub lists at most 3000 of a pull request's files, 30 pages of 100.
+FILES_PAGES = 30
+COMMENT_PAGES = 100
+PLANS = ("deploy", "release", "ask", "none")
+LABEL = "preview"
+MARKER = "<!-- openantiquity-preview -->"
+COMMENTER = "github-actions[bot]"
+# GitHub's runner reads `::name::` at the start of a line, once leading whitespace is trimmed, and
+# `##[name]` anywhere in a line, as commands to it (actions/runner, ActionCommand.cs and
+# ActionCommandManager.cs). So every line this script prints to its log goes through `say`, which
+# splits text where the runner would, puts a prefix that isn't blank before each line, and breaks
+# every `##[` into `## [`. Standard output carries only the `plan=` line the script writes itself.
+MESSAGE_PREFIX = "preview_pr: "
+LINE_END = re.compile(r"\r\n|\r|\n")
+NIGHTLY = (
+    "It has the data of the live site's last nightly copy before the preview was first made. "
+    "What is made on it is thrown away when this pull request closes."
+)
+
+
+class GhError(SystemExit):
+    """gh failed; what it said is in the message."""
+
+
+def gh(*args: str) -> str:
+    done = subprocess.run(["gh", "api", *args], capture_output=True, text=True, check=False)
+    if done.returncode != 0:
+        raise GhError(f"gh api {' '.join(args[:3])} failed: {done.stderr.strip() or 'gh said nothing'}")
+    return done.stdout
+
+
+def say(text: str) -> None:
+    """Print text to standard error so that no line of it is a command to the runner. It may hold
+    what someone else wrote, such as gh's own error."""
+    for line in LINE_END.split(text):
+        print(MESSAGE_PREFIX + line.replace("##[", "## ["), file=sys.stderr, flush=True)
+
+
+def repository() -> str:
+    repo = os.environ.get("GITHUB_REPOSITORY", "")
+    if not REPOSITORY.fullmatch(repo) or ".." in repo:
+        raise SystemExit(f"GITHUB_REPOSITORY is {repo!r}, not owner/name.")
+    return repo
+
+
+def run_url(repo: str) -> str:
+    server = os.environ.get("GITHUB_SERVER_URL", "")
+    run_id = os.environ.get("GITHUB_RUN_ID", "")
+    if not SERVER.fullmatch(server) or not RUN_ID.fullmatch(run_id):
+        raise SystemExit(
+            f"GITHUB_SERVER_URL {server!r} and GITHUB_RUN_ID {run_id!r} don't make a run's address."
+        )
+    return f"{server}/{repo}/actions/runs/{run_id}"
+
+
+def pull_request(value: str) -> str:
+    if not re.fullmatch(r"[1-9][0-9]{0,8}", value):
+        raise argparse.ArgumentTypeError(f"{value!r} isn't a pull request's number")
+    return value
+
+
+def commit(value: str) -> str:
+    if not COMMIT.fullmatch(value):
+        raise argparse.ArgumentTypeError(f"{value!r} isn't a whole commit id")
+    return value
+
+
+def pages(path: str, limit: int) -> tuple[list[Any], bool]:
+    """Every entry of a list GitHub gives a page at a time, reading no more than `limit` pages,
+    and whether it stopped at the limit with more perhaps to come."""
+    found: list[Any] = []
+    for page in range(1, limit + 1):
+        entries = json.loads(gh(f"{path}?per_page={PER_PAGE}&page={page}"))
+        if not isinstance(entries, list):
+            raise SystemExit(f"GitHub gave {type(entries).__name__} for {path}, not a list.")
+        found.extend(entries)
+        if len(entries) < PER_PAGE:
+            return found, False
+    return found, True
+
+
+def may_deploy(repo: str, login: str) -> bool:
+    """Whether GitHub says `login` is a person with write or admin access. Any doubt is a no."""
+    if not LOGIN.fullmatch(login):
+        # A bot's login ends in `[bot]`, which no person's can.
+        say(f"{login!r} isn't a person's login, so it can't start a preview.")
+        return False
+    try:
+        answer = json.loads(gh(f"repos/{repo}/collaborators/{login}/permission"))
+    except (GhError, json.JSONDecodeError) as failed:
+        say(f"GitHub didn't say what {login} may do, so it is a no: {failed}")
+        return False
+    if not isinstance(answer, dict):
+        answer = {}
+    user = answer.get("user")
+    level = answer.get("permission")
+    if (
+        not isinstance(user, dict)
+        or str(user.get("login", "")).lower() != login.lower()
+        or user.get("type") != "User"
+    ):
+        say(f"GitHub's answer for {login} isn't about that person, so it is a no.")
+        return False
+    if level not in MAY_DEPLOY:
+        say(f"{login} has {level!r} access, not write, so can't start a preview.")
+        return False
+    return True
+
+
+def everyone_may_deploy(repo: str, logins: Sequence[str]) -> bool:
+    # Each is asked about once, even after a no, so the log says why for each.
+    assert logins, "a deploy is always someone's"
+    answers = [may_deploy(repo, login) for login in dict.fromkeys(logins)]
+    return all(answers)
+
+
+def is_document(name: str) -> bool:
+    if name.startswith(DOCUMENT_FOLDERS):
+        return True
+    return name.endswith(".md") and not name.startswith(BUILT_FOLDERS)
+
+
+def more_than_documents(repo: str, pr: str) -> bool:
+    entries, cut_off = pages(f"repos/{repo}/pulls/{pr}/files", FILES_PAGES)
+    names: list[str] = []
+    for entry in entries:
+        if not isinstance(entry, dict) or not isinstance(entry.get("filename"), str):
+            raise SystemExit("GitHub listed something among the changed files that isn't a file.")
+        names.append(entry["filename"])
+        # A rename counts under its old name as well: a file moved into docs/ left the code.
+        if isinstance(entry.get("previous_filename"), str):
+            names.append(entry["previous_filename"])
+    if cut_off:
+        say(f"GitHub lists {FILES_PAGES * PER_PAGE} files at most, so the list may be cut off.")
+        return True
+    return any(not is_document(name) for name in names)
+
+
+def current(repo: str, pr: str) -> dict[str, Any]:
+    found = json.loads(gh(f"repos/{repo}/pulls/{pr}"))
+    if not isinstance(found, dict):
+        raise SystemExit(f"GitHub gave {type(found).__name__} for pull request {pr}, not one.")
+    return found
+
+
+def nested(entry: Any, *keys: str) -> Any:
+    """The value under `keys` in turn, or None when any of them is missing."""
+    for key in keys:
+        if not isinstance(entry, dict):
+            return None
+        entry = entry.get(key)
+    return entry
+
+
+def gone_from_main(now: dict[str, Any]) -> str | None:
+    """Why the pull request as GitHub has it now should have no preview at all, or None."""
+    if now.get("state") != "open":
+        return "it isn't open"
+    if nested(now, "base", "ref") != BASE:
+        return f"its base isn't {BASE}"
+    return None
+
+
+def stale(repo: str, now: dict[str, Any], head: str) -> str | None:
+    """Why a later run speaks for the pull request rather than this one, or None."""
+    if nested(now, "head", "repo", "full_name") != repo:
+        return "its head isn't in this repository"
+    if nested(now, "head", "sha") != head:
+        return "its head has moved on"
+    return None
+
+
+def plan(repo: str, args: argparse.Namespace) -> str:
+    """What the run does. Releasing is always safe, so a run in doubt releases."""
+    if args.action == "closed":
+        say("The pull request is closed, so its preview is released.")
+        return "release"
+    if args.action not in AUTOMATIC and args.action != "labeled":
+        say(f"A run for {args.action!r} does nothing.")
+        return "none"
+    now = current(repo, args.pr)
+    gone = gone_from_main(now)
+    if gone is not None:
+        say(f"The pull request has no preview now: {gone}, so its preview is released.")
+        return "release"
+    why = stale(repo, now, args.head)
+    if why is not None:
+        say(f"This run is stale: {why}, so it does nothing and a later run speaks for the pull request.")
+        return "none"
+    if not more_than_documents(repo, args.pr):
+        say("Only documents changed, so there is no preview.")
+        return "release"
+    if args.action == "labeled":
+        may = everyone_may_deploy(repo, [args.sender, args.actor])
+    else:
+        # Lower case, so it holds whether or not the ruleset's pattern minds the case of a name.
+        agent = args.head_ref.lower().startswith(AGENT_BRANCHES)
+        if agent:
+            say(f"The head branch is under {AGENT_BRANCHES}, so a preview waits for the {LABEL} label.")
+        may = everyone_may_deploy(repo, [args.sender, args.actor, args.author]) and not agent
+    return "deploy" if may else "ask"
+
+
+def comment_text(args: argparse.Namespace, now: dict[str, Any], run: str, link: str) -> tuple[str, bool]:
+    """What the comment says, and whether to make one when the pull request has none yet.
+
+    `now` is the pull request as GitHub has it when the comment is written. A `release` says why from it.
+    """
+    if args.plan == "release":
+        if args.slots_result != "success":
+            text = (
+                f"Removing the preview failed, so its slot is still held. The run for {link} says why: {run}"
+            )
+            return text, True
+        if now.get("state") != "open":
+            return f"This pull request is closed, and has no preview now. Its last commit was {link}.", False
+        if nested(now, "base", "ref") != BASE:
+            return (
+                f"This pull request's base isn't `{BASE}`, so it has no preview. Its head is {link}.",
+                False,
+            )
+        return f"At {link} this pull request changes only documents, so it has no preview.", False
+    if args.plan == "ask":
+        text = (
+            f"A preview of {link} waits for a maintainer. Someone with write access to the repository "
+            f"adds the `{LABEL}` label once they have read that commit and, for an agent's branch, once "
+            "the agent's run has finished."
+        )
+        return text, True
+    if args.plan == "deploy":
+        if args.slots_result == "success" and args.full == "true":
+            text = (
+                f"All ten previews are taken, so {link} has none. Once another pull request closes, a "
+                f"push by a maintainer or the `{LABEL}` label gives it one."
+            )
+            return text, True
+        if args.slots_result == "success" and args.deploy_result == "success" and args.url:
+            return f"Preview of {link}: {args.url}\n\n{NIGHTLY}", True
+        return f"The preview of {link} failed. The run says why: {run}", True
+    return f"The run for {link} couldn't decide what to do. The run says why: {run}", True
+
+
+def comment(repo: str, args: argparse.Namespace) -> None:
+    run = run_url(repo)
+    if args.url and not PREVIEW_URL.fullmatch(args.url):
+        raise SystemExit(f"{args.url!r} isn't a preview's address.")
+    if args.plan == "none":
+        say("A later run speaks for this pull request, so this one writes no comment.")
+        return
+    now = current(repo, args.pr)
+    moved_on = nested(now, "head", "sha") != args.head
+    if moved_on or (args.plan in ("deploy", "ask") and now.get("state") != "open"):
+        say("The pull request has moved on since this run began, so a later run writes its comment.")
+        return
+    server = run.split(f"/{repo}/", 1)[0]
+    text, create = comment_text(args, now, run, f"[{args.head}]({server}/{repo}/commit/{args.head})")
+    body = f"{MARKER}\n{text}"
+    entries, _ = pages(f"repos/{repo}/issues/{args.pr}/comments", COMMENT_PAGES)
+    existing = [
+        entry["id"]
+        for entry in entries
+        if isinstance(entry, dict)
+        and nested(entry, "user", "login") == COMMENTER
+        and str(entry.get("body", "")).startswith(MARKER)
+        and isinstance(entry.get("id"), int)
+    ]
+    if existing:
+        gh("--method", "PATCH", f"repos/{repo}/issues/comments/{existing[0]}", "-f", f"body={body}")
+    elif create:
+        gh("--method", "POST", f"repos/{repo}/issues/{args.pr}/comments", "-f", f"body={body}")
+
+
+def unlabel(repo: str, pr: str) -> None:
+    try:
+        gh("--method", "DELETE", f"repos/{repo}/issues/{pr}/labels/{LABEL}")
+    except GhError as failed:
+        if "HTTP 404" not in str(failed.code):
+            raise
+        say(f"The {LABEL} label was already off pull request {pr}.")
+
+
+class Parser(argparse.ArgumentParser):
+    """argparse, with its errors said through `say`: an error quotes back the value it refused."""
+
+    def error(self, message: str) -> NoReturn:
+        say(self.format_usage().strip())
+        say(f"{self.prog}: error: {message}")
+        raise SystemExit(2)
+
+
+def build_parser() -> argparse.ArgumentParser:
+    parser = Parser(
+        prog="preview_pr.py", description="Decide what a previews run does, and write its comment."
+    )
+    commands = parser.add_subparsers(dest="command", required=True)
+    plan_parser = commands.add_parser("plan", help="what the run does: deploy, release, ask or none")
+    plan_parser.add_argument("--action", required=True, help="the pull request event's action")
+    plan_parser.add_argument("--sender", required=True, help="who sent the event")
+    plan_parser.add_argument("--actor", required=True, help="who started this run, or re-ran it")
+    plan_parser.add_argument("--author", required=True, help="who opened the pull request")
+    plan_parser.add_argument("--head-ref", required=True, help="the head branch's name, never printed")
+    plan_parser.add_argument("--head", type=commit, required=True, help="the event's head commit, in full")
+    plan_parser.add_argument("--pr", type=pull_request, required=True)
+    comment_parser = commands.add_parser("comment", help="write or edit the preview's comment")
+    comment_parser.add_argument("--pr", type=pull_request, required=True)
+    comment_parser.add_argument("--head", type=commit, required=True, help="the event's head commit, in full")
+    comment_parser.add_argument("--action", required=True, help="the pull request event's action")
+    comment_parser.add_argument("--plan", default="", help="what `plan` printed, if it ran")
+    for name in ("slots-result", "deploy-result"):
+        comment_parser.add_argument(f"--{name}", default="", help="that job's result, as GitHub gives it")
+    comment_parser.add_argument("--full", default="", help="true when all ten slots were taken")
+    comment_parser.add_argument("--url", default="", help="the preview's address")
+    commands.add_parser("unlabel", help=f"take the {LABEL} label off").add_argument(
+        "--pr", type=pull_request, required=True
+    )
+    return parser
+
+
+def main(argv: Sequence[str] | None = None) -> int:
+    """Run one command. A failure's message goes out through `say`, and exits 1. A usage error exits 2."""
+    try:
+        return dispatch(argv)
+    except SystemExit as stop:
+        if stop.code is None or isinstance(stop.code, int):
+            raise
+        say(str(stop.code))
+        return 1
+    except Exception:
+        say(traceback.format_exc())
+        return 1
+
+
+def dispatch(argv: Sequence[str] | None) -> int:
+    args = build_parser().parse_args(argv)
+    repo = repository()
+    if args.command == "plan":
+        chosen = plan(repo, args)
+        assert chosen in PLANS, chosen
+        print(f"plan={chosen}")
+    elif args.command == "comment":
+        comment(repo, args)
+    else:
+        unlabel(repo, args.pr)
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

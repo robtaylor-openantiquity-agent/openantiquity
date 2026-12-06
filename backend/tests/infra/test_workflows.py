@@ -13,8 +13,10 @@ import re
 from pathlib import Path
 
 import pytest
+import yaml
 
-REPO_ROOT = Path(__file__).resolve().parents[3]
+from tests.infra.support import REPO_ROOT, is_code
+
 GITHUB_DIR = REPO_ROOT / ".github"
 # The workflows, and any action of the repository's own, whose steps are written the same way.
 WORKFLOWS = sorted(
@@ -30,10 +32,6 @@ ON_THE_PATH = 'echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"'
 
 def indent_of(line: str) -> int:
     return len(line) - len(line.lstrip())
-
-
-def is_code(line: str) -> bool:
-    return bool(line.strip()) and not line.strip().startswith("#")
 
 
 def installs(text: str) -> list[tuple[list[str], list[str]]]:
@@ -255,3 +253,40 @@ def test_some_workflow_installs_flyctl() -> None:
 @pytest.mark.parametrize("path", WORKFLOWS, ids=lambda path: path.name)
 def test_every_install_of_flyctl_is_followed_by_the_step_that_links_fly(path: Path) -> None:
     assert faults(path.read_text()) == [], path.name
+
+
+# Rules for every workflow
+
+
+# An action pinned by a whole commit id, with the version that commit is as a comment.
+PINNED = re.compile(r"\s*-?\s*uses:\s*[\w.-]+/[\w./-]+@[0-9a-f]{40} # v?[0-9]+(?:\.[0-9]+)*\s*")
+
+
+@pytest.mark.parametrize("path", WORKFLOWS, ids=lambda path: path.name)
+def test_every_action_is_pinned_by_a_whole_commit_with_its_version_beside_it(path: Path) -> None:
+    """A tag can be moved to other code. A commit id can't, and the comment says what it is."""
+    text = path.read_text().splitlines()
+    lines = [line for line in text if is_code(line) and re.match(r"\s*-?\s*uses:", line)]
+    for line in lines:
+        assert PINNED.fullmatch(line), line
+
+
+@pytest.mark.parametrize("path", WORKFLOWS, ids=lambda path: path.name)
+def test_no_run_block_holds_an_expression(path: Path) -> None:
+    """A value from the event reaches a script through `env`, so it is never read as shell."""
+    workflow = yaml.safe_load(path.read_text())
+    for job in (workflow.get("jobs") or {}).values():
+        for step in job.get("steps", []):
+            assert "${{" not in str(step.get("run", "")), (path.name, step.get("name"))
+    action_steps = (workflow.get("runs") or {}).get("steps", [])
+    for step in action_steps:
+        assert "${{" not in str(step.get("run", "")), (path.name, step.get("name"))
+
+
+def test_production_asks_for_a_build_cache_of_its_own() -> None:
+    """flyctl 0.5.8 uses `--depot-scope` only when Depot is on and Fly's pooled builder is off, and
+    otherwise ignores it without a word. Both of those default to a choice made on Fly's side."""
+    workflow = yaml.safe_load((GITHUB_DIR / "workflows" / "deploy.yml").read_text())
+    runs = [str(step.get("run", "")) for job in workflow["jobs"].values() for step in job.get("steps", [])]
+    (line,) = [run for run in runs if run.startswith("flyctl deploy")]
+    assert {"--depot=true", "--builder-pool=false", "--depot-scope=app"} <= set(line.split())

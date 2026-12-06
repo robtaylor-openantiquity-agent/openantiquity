@@ -1,0 +1,999 @@
+"""`infra/preview_pr.py` decides what a previews run does, and writes the run's comment.
+
+The script's `main` is run in this process against a stand-in `gh` on `PATH`,
+which answers `gh api` from a file and records every call. One test runs the
+script as a program. Nothing here reaches GitHub.
+"""
+
+from __future__ import annotations
+
+import json
+import subprocess
+import sys
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+from tests.infra.support import (
+    REPO_ROOT,
+    assert_no_runner_commands,
+    install_stand_in,
+    load_script,
+    logged_calls,
+    run_main,
+    script_env,
+    use_env,
+)
+
+SCRIPT = REPO_ROOT / "infra" / "preview_pr.py"
+REPO = "example/site"
+HEAD = "abcdef0" + "1" * 33
+OTHER = "0" * 40
+MARKER = "<!-- openantiquity-preview -->"
+URL = "https://openantiquity-preview-04.fly.dev"
+SERVER = "https://github.com"
+RUN_URL = f"{SERVER}/{REPO}/actions/runs/123"
+COMMIT_LINK = f"[{HEAD}]({SERVER}/{REPO}/commit/{HEAD})"
+
+FAKE_GH = r"""#!/usr/bin/env python3
+import json, os, sys
+from urllib.parse import parse_qs, urlsplit
+args = sys.argv[1:]
+with open(os.environ["FAKE_GH_LOG"], "a") as out:
+    out.write(json.dumps({"args": args}) + "\n")
+with open(os.environ["FAKE_GH_STATE"]) as f:
+    state = json.load(f)
+assert args[0] == "api", args
+method = args[args.index("--method") + 1] if "--method" in args else "GET"
+(path,) = [arg for arg in args[1:] if arg.startswith("repos/")]
+parts = urlsplit(path)
+answer = state.get(f"{method} {parts.path}")
+if answer is None:
+    sys.exit("gh: Not Found (HTTP 404)")
+if "fail" in answer:
+    sys.exit(answer["fail"])
+if "pages" in answer:
+    query = parse_qs(parts.query)
+    assert query.get("per_page") == ["100"], path
+    page = int(query["page"][0])
+    pages = answer["pages"]
+    print(json.dumps(pages[page - 1] if page <= len(pages) else []))
+elif "text" in answer:
+    print(answer["text"])
+else:
+    print(json.dumps(answer.get("json", {})))
+"""
+
+
+class Gh:
+    """The stand-in's answers, and what it was asked."""
+
+    def __init__(self, root: Path) -> None:
+        self.bin = root / "bin"
+        install_stand_in(self.bin, "gh", FAKE_GH)
+        self.state_path = root / "gh-state.json"
+        self.log = root / "gh.jsonl"
+        self.answers: dict[str, Any] = {}
+        self.save()
+
+    def save(self) -> None:
+        self.state_path.write_text(json.dumps(self.answers))
+
+    def answer(self, method: str, path: str, **answer: Any) -> None:
+        self.answers[f"{method} {path}"] = answer
+        self.save()
+
+    def calls(self) -> list[list[str]]:
+        return [call["args"] for call in logged_calls(self.log)]
+
+    def writes(self) -> list[list[str]]:
+        return [call for call in self.calls() if "--method" in call]
+
+    def asked(self, path: str) -> int:
+        return sum(1 for call in self.calls() if call[1].split("?")[0] == path)
+
+
+@pytest.fixture
+def gh(tmp_path: Path) -> Gh:
+    return Gh(tmp_path)
+
+
+def gh_env(gh: Gh, repo: str = REPO, **extra: str) -> dict[str, str]:
+    """The environment GitHub gives a step, with `extra` in place of any of it."""
+    given = {
+        "FAKE_GH_STATE": str(gh.state_path),
+        "FAKE_GH_LOG": str(gh.log),
+        "GITHUB_REPOSITORY": repo,
+        "GITHUB_SERVER_URL": SERVER,
+        "GITHUB_RUN_ID": "123",
+    }
+    return script_env(gh.bin, drop=("GH_", "GITHUB_", "FLY_"), **(given | extra))
+
+
+def run(gh: Gh, *args: str, repo: str = REPO, **extra: str) -> subprocess.CompletedProcess[str]:
+    return run_main(SCRIPT, args, gh_env(gh, repo, **extra))
+
+
+def outputs(result: subprocess.CompletedProcess[str]) -> dict[str, str]:
+    """What the script printed for `$GITHUB_OUTPUT`."""
+    return dict(line.split("=", 1) for line in result.stdout.splitlines())
+
+
+def permission(gh: Gh, login: str, level: str, kind: str = "User", named: str | None = None) -> None:
+    gh.answer(
+        "GET",
+        f"repos/{REPO}/collaborators/{login}/permission",
+        json={"permission": level, "role_name": level, "user": {"login": named or login, "type": kind}},
+    )
+
+
+def files(*names: str | tuple[str, str]) -> list[dict[str, Any]]:
+    """Entries of `GET /pulls/N/files`. A pair is a rename, from its first name to its second."""
+    found: list[dict[str, Any]] = []
+    for name in names:
+        if isinstance(name, tuple):
+            found.append({"filename": name[1], "previous_filename": name[0], "status": "renamed"})
+        else:
+            found.append({"filename": name, "status": "modified"})
+    return found
+
+
+def changed(gh: Gh, *pages: list[dict[str, Any]]) -> None:
+    gh.answer("GET", f"repos/{REPO}/pulls/7/files", pages=list(pages))
+
+
+def pull(
+    gh: Gh, *, state: str = "open", head: str = HEAD, base: str = "main", head_repo: str | None = REPO
+) -> None:
+    """What `GET /pulls/7` says of the pull request now."""
+    gh.answer(
+        "GET",
+        f"repos/{REPO}/pulls/7",
+        json={
+            "state": state,
+            "head": {"sha": head, "repo": {"full_name": head_repo} if head_repo else None},
+            "base": {"ref": base},
+        },
+    )
+
+
+CODE = files("backend/src/fieldclub/main.py")
+DOCS = files("docs/DESIGN.md")
+
+
+def ready(gh: Gh, *writers: str, changes: list[dict[str, Any]] = CODE) -> None:
+    """An open pull request at HEAD, changing `changes`, with each of `writers` given write access."""
+    pull(gh)
+    changed(gh, changes)
+    for login in writers:
+        permission(gh, login, "write")
+
+
+def plan(gh: Gh, **given: str) -> subprocess.CompletedProcess[str]:
+    """Run `plan` as the workflow does, for an automatic run by and for alice unless told otherwise."""
+    values = {
+        "action": "synchronize",
+        "sender": "alice",
+        "actor": "alice",
+        "author": "alice",
+        "head-ref": "feature",
+        "head": HEAD,
+        "pr": "7",
+    } | {name.replace("_", "-"): value for name, value in given.items()}
+    # Each joined to its flag, as the workflow gives it, so a value that starts with a hyphen is a value.
+    return run(gh, "plan", *(f"--{name}={value}" for name, value in values.items()))
+
+
+def labelled(gh: Gh, **given: str) -> subprocess.CompletedProcess[str]:
+    return plan(gh, action="labeled", **given)
+
+
+# plan: closing
+
+
+def test_closing_releases_whoever_closes_and_asks_github_nothing(gh: Gh) -> None:
+    result = plan(gh, action="closed", sender="dependabot[bot]", head_ref="claude/x")
+
+    assert result.returncode == 0, result.stderr
+    assert outputs(result) == {"plan": "release"}
+    assert gh.calls() == []
+
+
+# plan: an automatic run
+
+
+@pytest.mark.parametrize("action", ["opened", "reopened", "synchronize"])
+def test_a_maintainer_s_own_branch_deploys_on_its_own(gh: Gh, action: str) -> None:
+    ready(gh, "alice")
+
+    result = plan(gh, action=action)
+
+    assert result.returncode == 0, result.stderr
+    assert outputs(result) == {"plan": "deploy"}
+    assert gh.asked(f"repos/{REPO}/pulls/7") == 1
+
+
+def test_a_maintainer_s_change_to_documents_alone_releases(gh: Gh) -> None:
+    ready(gh, "alice", changes=DOCS)
+
+    assert outputs(plan(gh)) == {"plan": "release"}
+
+
+@pytest.mark.parametrize("head_ref", ["claude/fix-the-map", "claude/", "claude/a/b"])
+def test_an_agent_s_branch_always_waits_for_the_label(gh: Gh, head_ref: str) -> None:
+    """Only the owner can push outside `claude/`, so a branch under it may hold commits nobody has read."""
+    ready(gh, "alice")
+
+    result = plan(gh, head_ref=head_ref)
+
+    assert outputs(result) == {"plan": "ask"}
+
+
+@pytest.mark.parametrize("head_ref", ["Claude/fix", "CLAUDE/fix", "cLaUdE/x"])
+def test_an_agent_s_branch_in_any_case_waits_for_the_label(gh: Gh, head_ref: str) -> None:
+    """Safe whether or not the ruleset's pattern minds the case of a branch's name."""
+    ready(gh, "alice")
+
+    assert outputs(plan(gh, head_ref=head_ref)) == {"plan": "ask"}
+
+
+@pytest.mark.parametrize("head_ref", ["claude/docs", "feature"])
+@pytest.mark.parametrize("who", ["alice", "bob"])
+def test_a_change_to_documents_alone_releases_whoever_is_behind_it(gh: Gh, head_ref: str, who: str) -> None:
+    """Releasing is always safe, and a slot held for a documents-only pull request is wasted."""
+    ready(gh, "alice", changes=DOCS)
+    permission(gh, "bob", "read")
+
+    result = plan(gh, head_ref=head_ref, sender=who, actor=who, author=who)
+
+    assert outputs(result) == {"plan": "release"}
+    assert gh.asked(f"repos/{REPO}/collaborators/bob/permission") == 0
+
+
+@pytest.mark.parametrize("head_ref", ["claudex/fix", "feature/claude/x"])
+def test_a_branch_merely_like_an_agent_s_is_a_maintainer_s(gh: Gh, head_ref: str) -> None:
+    ready(gh, "alice")
+
+    assert outputs(plan(gh, head_ref=head_ref)) == {"plan": "deploy"}
+
+
+@pytest.mark.parametrize("who", ["sender", "actor", "author"])
+def test_an_automatic_deploy_needs_write_access_from_everyone_behind_it(gh: Gh, who: str) -> None:
+    """A maintainer who reopens, updates or pushes to someone else's pull request deploys nothing unread."""
+    ready(gh, "alice")
+    permission(gh, "bob", "read")
+
+    result = plan(gh, **{who: "bob"})
+
+    assert outputs(result) == {"plan": "ask"}
+    assert "bob" in result.stderr
+
+
+def test_a_bot_s_pull_request_waits_for_the_label(gh: Gh) -> None:
+    ready(gh, "alice")
+
+    assert outputs(plan(gh, author="an-agent[bot]")) == {"plan": "ask"}
+
+
+def test_the_branch_s_name_is_never_printed(gh: Gh) -> None:
+    """The pusher chose it, so it goes nowhere a runner or a reader might take it for something else."""
+    ready(gh, "alice")
+    name = "claude/::error::boom$(id)"
+
+    result = plan(gh, head_ref=name)
+
+    assert outputs(result) == {"plan": "ask"}
+    assert "::error::" not in result.stdout + result.stderr
+    assert "$(id)" not in result.stdout + result.stderr
+
+
+# plan: the label
+
+
+def test_the_label_deploys_whatever_the_branch_and_author(gh: Gh) -> None:
+    ready(gh, "carol")
+
+    result = labelled(gh, sender="carol", actor="carol", author="an-agent[bot]", head_ref="claude/x")
+
+    assert result.returncode == 0, result.stderr
+    assert outputs(result) == {"plan": "deploy"}
+
+
+def test_the_label_on_a_change_to_documents_alone_releases(gh: Gh) -> None:
+    ready(gh, "carol", changes=DOCS)
+
+    assert outputs(labelled(gh, sender="carol", actor="carol", author="x")) == {"plan": "release"}
+
+
+@pytest.mark.parametrize("who", ["sender", "actor"])
+def test_the_label_needs_write_access_from_whoever_added_it_and_ran_it(gh: Gh, who: str) -> None:
+    ready(gh, "carol")
+    permission(gh, "bob", "triage")
+
+    given = {"sender": "carol", "actor": "carol", "author": "x"} | {who: "bob"}
+
+    assert outputs(labelled(gh, **given)) == {"plan": "ask"}
+
+
+# plan: the pull request as GitHub has it now
+
+
+@pytest.mark.parametrize(
+    "now",
+    [{"state": "closed"}, {"base": "develop"}, {"state": "closed", "head": OTHER}],
+    ids=["closed", "retargeted", "closed-and-moved-on"],
+)
+@pytest.mark.parametrize("action", ["synchronize", "labeled"])
+def test_a_pull_request_closed_or_moved_off_main_since_the_event_is_released(
+    gh: Gh, now: dict[str, Any], action: str
+) -> None:
+    """A label on a closed pull request, or a run after its base was changed, gives its slot up."""
+    ready(gh, "alice")
+    pull(gh, **now)
+
+    result = plan(gh, action=action)
+
+    assert result.returncode == 0, result.stderr
+    assert outputs(result) == {"plan": "release"}
+    assert gh.asked(f"repos/{REPO}/pulls/7/files") == 0
+
+
+@pytest.mark.parametrize(
+    "now",
+    [{"head": OTHER}, {"head_repo": "someone/fork"}, {"head_repo": None}],
+    ids=["moved-on", "fork", "no-head-repo"],
+)
+@pytest.mark.parametrize("action", ["synchronize", "labeled"])
+def test_a_run_a_later_one_speaks_for_does_nothing(gh: Gh, now: dict[str, Any], action: str) -> None:
+    """A re-run of an old event, or one whose head has moved on, leaves the pull request to the newest run."""
+    ready(gh, "alice")
+    pull(gh, **now)
+
+    result = plan(gh, action=action)
+
+    assert result.returncode == 0, result.stderr
+    assert outputs(result) == {"plan": "none"}
+    assert "stale" in result.stderr
+    assert gh.asked(f"repos/{REPO}/pulls/7/files") == 0
+
+
+def test_another_action_does_nothing(gh: Gh) -> None:
+    ready(gh, "alice")
+
+    assert outputs(plan(gh, action="edited")) == {"plan": "none"}
+
+
+def test_a_pull_request_github_wont_describe_fails_and_says_nothing(gh: Gh) -> None:
+    gh.answer("GET", f"repos/{REPO}/pulls/7", fail="gh: Server Error (HTTP 502)")
+
+    result = plan(gh)
+
+    assert result.returncode != 0
+    assert result.stdout == ""
+
+
+@pytest.mark.parametrize("head", ["abc123", HEAD[:7], HEAD[:39], HEAD + "0", HEAD.upper(), ""])
+def test_a_head_that_isnt_a_whole_commit_is_refused(gh: Gh, head: str) -> None:
+    result = plan(gh, head=head)
+
+    assert result.returncode != 0
+    assert result.stdout == ""
+    assert gh.calls() == []
+
+
+@pytest.mark.parametrize("pr", ["0", "7; true", "-1", "07", ""])
+def test_a_pull_request_that_isnt_a_number_is_refused(gh: Gh, pr: str) -> None:
+    result = plan(gh, pr=pr)
+
+    assert result.returncode != 0
+    assert gh.calls() == []
+
+
+@pytest.mark.parametrize("repo", ["example/site/../other", "example", ""])
+def test_a_repository_that_isnt_one_is_refused(gh: Gh, repo: str) -> None:
+    result = run(
+        gh,
+        "plan",
+        "--action=closed",
+        "--sender=a",
+        "--actor=a",
+        "--author=a",
+        "--head-ref=f",
+        f"--head={HEAD}",
+        "--pr=7",
+        repo=repo,
+    )
+
+    assert result.returncode != 0
+    assert result.stdout == ""
+    assert gh.calls() == []
+
+
+# plan: who has write access
+
+
+@pytest.mark.parametrize("level", ["write", "admin"])
+def test_someone_with_write_access_may_deploy(gh: Gh, level: str) -> None:
+    ready(gh)
+    permission(gh, "alice", level)
+
+    assert outputs(plan(gh)) == {"plan": "deploy"}
+    assert gh.asked(f"repos/{REPO}/collaborators/alice/permission") == 1
+
+
+@pytest.mark.parametrize("level", ["read", "triage", "none", "maintain", ""])
+def test_anyone_else_may_not(gh: Gh, level: str) -> None:
+    """GitHub gives `maintain` as `write` in this field, so a `maintain` here is something new: no."""
+    ready(gh)
+    permission(gh, "alice", level)
+
+    assert outputs(plan(gh)) == {"plan": "ask"}
+
+
+def test_a_login_github_doesnt_know_may_not(gh: Gh) -> None:
+    ready(gh)
+
+    assert outputs(plan(gh)) == {"plan": "ask"}
+
+
+@pytest.mark.parametrize("answer", [{"text": "not json"}, {"json": []}, {"json": {"permission": "write"}}])
+def test_an_answer_that_cant_be_read_means_no(gh: Gh, answer: dict[str, Any]) -> None:
+    ready(gh)
+    gh.answer("GET", f"repos/{REPO}/collaborators/alice/permission", **answer)
+
+    assert outputs(plan(gh)) == {"plan": "ask"}
+
+
+def test_a_failing_call_means_no(gh: Gh) -> None:
+    ready(gh)
+    gh.answer("GET", f"repos/{REPO}/collaborators/alice/permission", fail="gh: Server Error (HTTP 502)")
+
+    assert outputs(plan(gh)) == {"plan": "ask"}
+
+
+@pytest.mark.parametrize("login", ["github-actions[bot]", "dependabot[bot]", "an-agent[bot]"])
+def test_a_bot_may_not_and_github_isnt_asked_about_it(gh: Gh, login: str) -> None:
+    ready(gh)
+
+    assert outputs(labelled(gh, sender=login, actor=login)) == {"plan": "ask"}
+    assert gh.asked(f"repos/{REPO}/collaborators/{login}/permission") == 0
+
+
+def test_an_account_github_calls_a_bot_may_not(gh: Gh) -> None:
+    ready(gh)
+    permission(gh, "alice", "write", kind="Bot")
+
+    assert outputs(plan(gh)) == {"plan": "ask"}
+
+
+def test_an_answer_about_someone_else_means_no(gh: Gh) -> None:
+    ready(gh)
+    permission(gh, "alice", "write", named="mallory")
+
+    assert outputs(plan(gh)) == {"plan": "ask"}
+
+
+def test_the_login_is_matched_without_regard_to_case(gh: Gh) -> None:
+    ready(gh)
+    permission(gh, "Alice", "write", named="alice")
+
+    assert outputs(plan(gh, sender="Alice", actor="Alice", author="Alice")) == {"plan": "deploy"}
+
+
+@pytest.mark.parametrize("login", ["", "a/../b", "-alice", "alice bob", "a" * 40, "alice\n"])
+def test_a_login_that_isnt_one_may_not_and_github_isnt_asked_about_it(gh: Gh, login: str) -> None:
+    ready(gh, "alice")
+
+    assert outputs(plan(gh, actor=login)) == {"plan": "ask"}
+    asked = {call[1] for call in gh.calls() if "/collaborators/" in call[1]}
+    assert asked == {f"repos/{REPO}/collaborators/alice/permission"}
+
+
+def test_one_person_named_three_times_is_asked_about_once(gh: Gh) -> None:
+    ready(gh, "alice")
+
+    plan(gh)
+
+    assert gh.asked(f"repos/{REPO}/collaborators/alice/permission") == 1
+
+
+# plan: whether more than documents changed
+
+
+@pytest.mark.parametrize(
+    "names",
+    [
+        ["backend/src/fieldclub/main.py"],
+        ["docs/DESIGN.md", "frontend/src/app.ts"],
+        ["infra/fly/preview.toml"],
+        ["infra/Dockerfile"],
+        ["README.markdown"],
+        # The Dockerfile copies these folders whole, so a `.md` in them is part of the build.
+        ["frontend/src/content/guide.md"],
+        ["frontend/public/notes.md"],
+        ["backend/src/fieldclub/templates/mail.md"],
+    ],
+)
+def test_a_change_outside_the_documents_is_more_than_documents(gh: Gh, names: list[str]) -> None:
+    ready(gh, "alice", changes=files(*names))
+
+    assert outputs(plan(gh)) == {"plan": "deploy"}
+
+
+@pytest.mark.parametrize(
+    "names",
+    [
+        ["docs/DESIGN.md"],
+        ["README.md", "backend/NOTES.md", "frontend/README.md"],
+        [".github/workflows/ci.yml"],
+        # A branch's copy of the previews' workflow never runs, so it is a document like the others.
+        [".github/workflows/preview.yml"],
+        [],
+    ],
+)
+def test_a_change_to_documents_alone_is_documents(gh: Gh, names: list[str]) -> None:
+    ready(gh, "alice", changes=files(*names))
+
+    assert outputs(plan(gh)) == {"plan": "release"}
+
+
+@pytest.mark.parametrize(
+    "rename",
+    [("backend/src/fieldclub/old.py", "docs/old.py"), ("docs/new.py", "backend/src/fieldclub/new.py")],
+)
+def test_a_renamed_file_counts_under_both_its_names(gh: Gh, rename: tuple[str, str]) -> None:
+    ready(gh, "alice", changes=files(rename))
+
+    assert outputs(plan(gh)) == {"plan": "deploy"}
+
+
+def test_every_page_of_the_list_is_read(gh: Gh) -> None:
+    ready(gh, "alice")
+    changed(gh, files(*(f"docs/page-{n}.md" for n in range(100))), files("docs/last.md", "infra/Dockerfile"))
+
+    assert outputs(plan(gh)) == {"plan": "deploy"}
+    assert gh.asked(f"repos/{REPO}/pulls/7/files") == 2
+
+
+def test_a_full_last_page_asks_for_the_next(gh: Gh) -> None:
+    ready(gh, "alice")
+    changed(gh, files(*(f"docs/page-{n}.md" for n in range(100))))
+
+    assert outputs(plan(gh)) == {"plan": "release"}
+    assert gh.asked(f"repos/{REPO}/pulls/7/files") == 2
+
+
+def test_a_list_cut_off_at_github_s_limit_is_more_than_documents(gh: Gh) -> None:
+    """GitHub lists 3000 files at most, 30 pages of 100. What it leaves out could be anything."""
+    ready(gh, "alice")
+    changed(gh, *[files(*(f"docs/{page}-{n}.md" for n in range(100))) for page in range(30)])
+
+    assert outputs(plan(gh)) == {"plan": "deploy"}
+    assert gh.asked(f"repos/{REPO}/pulls/7/files") == 30
+
+
+def test_a_failing_list_fails_and_says_nothing(gh: Gh) -> None:
+    ready(gh, "alice")
+    gh.answer("GET", f"repos/{REPO}/pulls/7/files", fail="gh: Server Error (HTTP 502)")
+
+    result = plan(gh)
+
+    assert result.returncode != 0
+    assert result.stdout == ""
+
+
+@pytest.mark.parametrize("page", [{"not": "a list"}, [{"filename": 3}], ["docs/a.md"]])
+def test_a_list_that_cant_be_read_fails(gh: Gh, page: Any) -> None:
+    ready(gh, "alice")
+    gh.answer("GET", f"repos/{REPO}/pulls/7/files", pages=[page])
+
+    result = plan(gh)
+
+    assert result.returncode != 0
+    assert result.stdout == ""
+
+
+def test_the_script_runs_as_a_program_as_the_workflow_runs_it(gh: Gh) -> None:
+    """The one test that starts the script as its own process."""
+    ready(gh, "alice")
+    command = [sys.executable, str(SCRIPT), "plan", "--action=synchronize", "--sender=alice", "--actor=alice"]
+    command += ["--author=alice", "--head-ref=feature", f"--head={HEAD}", "--pr=7"]
+
+    result = subprocess.run(command, env=gh_env(gh), capture_output=True, text=True, timeout=60, check=False)
+
+    assert result.returncode == 0, result.stderr
+    assert result.stdout == "plan=deploy\n"
+
+
+# comment
+
+
+CLOSED = {"action": "closed", "plan": "release", "slots_result": "success", "deploy_result": "skipped"}
+
+
+def comment(gh: Gh, **given: str) -> subprocess.CompletedProcess[str]:
+    """Run `comment` as the workflow does: for a run that deployed and woke its preview, unless told not."""
+    values = {
+        "pr": "7",
+        "head": HEAD,
+        "action": "synchronize",
+        "plan": "deploy",
+        "slots-result": "success",
+        "deploy-result": "success",
+        "full": "",
+        "url": URL,
+    } | {name.replace("_", "-"): value for name, value in given.items()}
+    return run(gh, "comment", *(f"--{name}={value}" for name, value in values.items()))
+
+
+def comments(
+    gh: Gh,
+    *existing: dict[str, Any],
+    state: str = "open",
+    head: str = HEAD,
+    base: str = "main",
+    before: int = 0,
+) -> None:
+    """The pull request as it is now, and its comments: `before` of other people's, then `existing`."""
+    pull(gh, state=state, head=head, base=base)
+    others = [{"id": 1000 + n, "user": {"login": "someone"}, "body": "hello"} for n in range(before)]
+    every = [*others, *existing]
+    gh.answer(
+        "GET",
+        f"repos/{REPO}/issues/7/comments",
+        pages=[every[i : i + 100] for i in range(0, len(every) + 1, 100)],
+    )
+    gh.answer("POST", f"repos/{REPO}/issues/7/comments", json={})
+    for found in existing:
+        gh.answer("PATCH", f"repos/{REPO}/issues/comments/{found['id']}", json={})
+
+
+def ours(comment_id: int, body: str = f"{MARKER}\nold") -> dict[str, Any]:
+    return {"id": comment_id, "user": {"login": "github-actions[bot]"}, "body": body}
+
+
+def body_of(call: list[str]) -> str:
+    (body,) = [call[i + 1].removeprefix("body=") for i, arg in enumerate(call) if arg == "-f"]
+    return body
+
+
+def written(gh: Gh) -> str:
+    """The one comment the run wrote, made or edited."""
+    (write,) = gh.writes()
+    body = body_of(write)
+    assert body.startswith(MARKER + "\n")
+    return body
+
+
+def test_a_preview_that_answers_is_given_with_its_whole_commit_and_address(gh: Gh) -> None:
+    comments(gh)
+
+    result = comment(gh)
+
+    assert result.returncode == 0, result.stderr
+    (post,) = gh.writes()
+    assert post[:4] == ["api", "--method", "POST", f"repos/{REPO}/issues/7/comments"]
+    body = written(gh)
+    assert f"Preview of {COMMIT_LINK}: {URL}" in body
+    assert "live site's last nightly copy" in body
+
+
+def test_the_comment_already_made_is_edited(gh: Gh) -> None:
+    someone = {"id": 5, "user": {"login": "mallory"}, "body": f"{MARKER}\nfake"}
+    comments(gh, someone, ours(9), ours(11))
+
+    result = comment(gh)
+
+    assert result.returncode == 0, result.stderr
+    (patch,) = gh.writes()
+    assert patch[:4] == ["api", "--method", "PATCH", f"repos/{REPO}/issues/comments/9"]
+
+
+def test_another_comment_of_the_bot_s_isnt_taken_for_it(gh: Gh) -> None:
+    comments(gh, ours(9, body="Something else"))
+
+    comment(gh)
+
+    (post,) = gh.writes()
+    assert post[2] == "POST"
+
+
+def test_a_run_that_may_not_deploy_asks_for_a_maintainer_s_reading_and_the_label(gh: Gh) -> None:
+    comments(gh)
+
+    result = comment(gh, plan="ask", slots_result="skipped", deploy_result="skipped", url="")
+
+    assert result.returncode == 0, result.stderr
+    body = written(gh)
+    assert COMMIT_LINK in body
+    assert "waits for a maintainer" in body
+    assert "`preview` label" in body
+    assert "agent's run has finished" in body
+
+
+@pytest.mark.parametrize("action", ["synchronize", "labeled"])
+def test_a_change_to_documents_alone_makes_no_new_comment(gh: Gh, action: str) -> None:
+    comments(gh)
+
+    comment(gh, action=action, plan="release", slots_result="success", deploy_result="skipped", url="")
+
+    assert gh.writes() == []
+
+
+def test_a_change_to_documents_alone_says_so_in_the_comment_there_is_and_never_asks_for_the_label(
+    gh: Gh,
+) -> None:
+    comments(gh, ours(9))
+
+    comment(gh, plan="release", slots_result="success", deploy_result="skipped", url="")
+
+    body = written(gh)
+    assert "changes only documents, so it has no preview" in body
+    assert COMMIT_LINK in body
+    assert "label" not in body
+
+
+@pytest.mark.parametrize("action", ["synchronize", "labeled", "closed"])
+def test_a_run_a_later_one_speaks_for_writes_no_comment(gh: Gh, action: str) -> None:
+    """`none` means one thing: a later run speaks for the pull request."""
+    comments(gh, ours(9))
+
+    result = comment(gh, action=action, plan="none", slots_result="skipped", deploy_result="skipped", url="")
+
+    assert result.returncode == 0, result.stderr
+    assert gh.writes() == []
+
+
+def test_a_release_for_a_label_on_a_closed_pull_request_says_it_is_closed(gh: Gh) -> None:
+    comments(gh, ours(9), state="closed")
+
+    comment(gh, url="", **(CLOSED | {"action": "labeled"}))
+
+    assert "This pull request is closed, and has no preview now." in written(gh)
+
+
+def test_a_release_for_a_pull_request_whose_base_isnt_main_says_so(gh: Gh) -> None:
+    comments(gh, ours(9), base="develop")
+
+    comment(gh, url="", **(CLOSED | {"action": "synchronize"}))
+
+    body = written(gh)
+    assert "This pull request's base isn't `main`, so it has no preview." in body
+    assert "documents" not in body
+
+
+def test_the_comment_is_found_on_a_later_page(gh: Gh) -> None:
+    comments(gh, ours(9), before=150)
+
+    comment(gh)
+
+    (patch,) = gh.writes()
+    assert patch[:4] == ["api", "--method", "PATCH", f"repos/{REPO}/issues/comments/9"]
+
+
+def test_a_closed_pull_request_without_a_comment_gets_none(gh: Gh) -> None:
+    comments(gh, state="closed")
+
+    result = comment(gh, url="", **CLOSED)
+
+    assert result.returncode == 0, result.stderr
+    assert gh.writes() == []
+
+
+def test_a_closed_pull_request_s_comment_says_so(gh: Gh) -> None:
+    comments(gh, ours(9), state="closed")
+
+    comment(gh, url="", **CLOSED)
+
+    body = written(gh)
+    assert "This pull request is closed, and has no preview now." in body
+    assert COMMIT_LINK in body
+
+
+@pytest.mark.parametrize("action", ["closed", "synchronize"])
+def test_a_release_that_failed_says_so(gh: Gh, action: str) -> None:
+    comments(gh, state="closed" if action == "closed" else "open")
+
+    comment(gh, url="", **(CLOSED | {"action": action, "slots_result": "failure"}))
+
+    body = written(gh)
+    assert "Removing the preview failed, so its slot is still held." in body
+    assert RUN_URL in body
+    assert COMMIT_LINK in body
+
+
+def test_all_ten_taken_says_so(gh: Gh) -> None:
+    comments(gh)
+
+    comment(gh, full="true", url="", deploy_result="skipped")
+
+    body = written(gh)
+    assert "All ten previews are taken" in body
+    assert COMMIT_LINK in body
+
+
+@pytest.mark.parametrize(
+    ("slots", "deploy"),
+    [("failure", "skipped"), ("success", "failure"), ("success", "skipped"), ("success", "cancelled")],
+)
+def test_a_preview_that_failed_says_so_with_the_run(gh: Gh, slots: str, deploy: str) -> None:
+    comments(gh)
+
+    comment(gh, slots_result=slots, deploy_result=deploy)
+
+    assert f"The preview of {COMMIT_LINK} failed. The run says why: {RUN_URL}" in written(gh)
+
+
+@pytest.mark.parametrize("plan_given", ["", "something"])
+def test_a_run_that_couldnt_decide_says_so_with_the_run(gh: Gh, plan_given: str) -> None:
+    comments(gh)
+
+    comment(gh, plan=plan_given, slots_result="skipped", deploy_result="skipped", url="")
+
+    body = written(gh)
+    assert COMMIT_LINK in body
+    assert RUN_URL in body
+    assert "label" not in body
+
+
+@pytest.mark.parametrize("now", [{"head": OTHER}, {"state": "closed"}], ids=["moved-on", "closed"])
+def test_a_run_for_a_pull_request_as_it_no_longer_is_writes_nothing(gh: Gh, now: dict[str, Any]) -> None:
+    """A later run speaks for the pull request now, so this one doesn't write over it."""
+    comments(gh, ours(9), **now)
+
+    result = comment(gh)
+
+    assert result.returncode == 0, result.stderr
+    assert gh.writes() == []
+
+
+@pytest.mark.parametrize(
+    ("name", "value"),
+    [
+        ("head", "abc123"),
+        ("head", HEAD.upper()),
+        ("url", "https://example.com"),
+        ("url", "https://openantiquity-preview-04.fly.dev/x"),
+        ("pr", "x"),
+    ],
+)
+def test_a_value_that_isnt_what_it_should_be_is_refused(gh: Gh, name: str, value: str) -> None:
+    comments(gh)
+
+    result = comment(gh, **{name: value})
+
+    assert result.returncode != 0
+    assert gh.calls() == []
+
+
+@pytest.mark.parametrize(
+    "environ",
+    [{"GITHUB_SERVER_URL": "javascript:alert(1)"}, {"GITHUB_RUN_ID": "1 2"}, {"GITHUB_RUN_ID": ""}],
+)
+def test_a_run_address_that_isnt_one_is_refused(gh: Gh, environ: dict[str, str]) -> None:
+    comments(gh)
+
+    result = run(gh, "comment", "--pr=7", f"--head={HEAD}", "--action=closed", "--plan=release", **environ)
+
+    assert result.returncode != 0
+    assert gh.calls() == []
+
+
+# unlabel
+
+
+def test_the_preview_label_is_taken_off(gh: Gh) -> None:
+    gh.answer("DELETE", f"repos/{REPO}/issues/7/labels/preview", json=[])
+
+    result = run(gh, "unlabel", "--pr", "7")
+
+    assert result.returncode == 0, result.stderr
+    assert gh.calls() == [["api", "--method", "DELETE", f"repos/{REPO}/issues/7/labels/preview"]]
+
+
+def test_a_label_already_gone_is_not_an_error(gh: Gh) -> None:
+    result = run(gh, "unlabel", "--pr", "7")
+
+    assert result.returncode == 0, result.stderr
+
+
+def test_any_other_failure_to_take_it_off_fails(gh: Gh) -> None:
+    gh.answer("DELETE", f"repos/{REPO}/issues/7/labels/preview", fail="gh: Forbidden (HTTP 403)")
+
+    result = run(gh, "unlabel", "--pr", "7")
+
+    assert result.returncode != 0
+    assert "403" in result.stderr
+
+
+# What reaches the runner's log
+
+
+GH_SAYS = "gh: boom\n::set-output name=plan::deploy\nnow ##[set-output name=plan]deploy"
+
+
+def test_what_gh_says_when_it_fails_is_never_a_command(gh: Gh) -> None:
+    """A line on standard error that the runner took for set-output would set `plan`."""
+    gh.answer("GET", f"repos/{REPO}/pulls/7", fail=GH_SAYS)
+
+    result = plan(gh)
+
+    assert result.returncode == 1
+    assert result.stdout == ""
+    assert_no_runner_commands(result.stdout + result.stderr)
+    assert "boom" in result.stderr
+
+
+def test_what_gh_says_when_a_permission_call_fails_is_never_a_command(gh: Gh) -> None:
+    ready(gh)
+    gh.answer("GET", f"repos/{REPO}/collaborators/alice/permission", fail=GH_SAYS)
+
+    result = plan(gh)
+
+    assert outputs(result) == {"plan": "ask"}
+    assert_no_runner_commands(result.stdout + result.stderr)
+
+
+def test_what_gh_says_when_a_comment_fails_is_never_a_command(gh: Gh) -> None:
+    comments(gh)
+    gh.answer("POST", f"repos/{REPO}/issues/7/comments", fail=GH_SAYS)
+
+    result = comment(gh)
+
+    assert result.returncode == 1
+    assert_no_runner_commands(result.stdout + result.stderr)
+
+
+@pytest.mark.parametrize("value", ["##[error]x", "7\n::error::x"])
+def test_a_value_quoted_back_in_a_usage_error_is_never_a_command(gh: Gh, value: str) -> None:
+    result = plan(gh, pr=value)
+
+    assert result.returncode == 2
+    assert gh.calls() == []
+    assert_no_runner_commands(result.stdout + result.stderr)
+
+
+def test_an_error_nobody_foresaw_is_printed_safely_and_fails(
+    gh: Gh, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    script = load_script(SCRIPT)
+
+    def broken(*_: Any) -> None:
+        raise ValueError("::error::boom ##[warning]x")
+
+    monkeypatch.setattr(script, "unlabel", broken)
+    use_env(monkeypatch, gh_env(gh))
+
+    assert script.main(["unlabel", "--pr=7"]) == 1
+
+    out, err = capsys.readouterr()
+    assert "ValueError" in err
+    assert_no_runner_commands(out + err)
+
+
+# Strings spelled in two places
+
+
+def copied_whole() -> set[str]:
+    """Every folder of the repository the Dockerfile copies whole, from its `COPY` lines."""
+    found: set[str] = set()
+    for line in (REPO_ROOT / "infra" / "Dockerfile").read_text().splitlines():
+        words = line.split()
+        if not words or words[0] != "COPY":
+            continue
+        sources = [word for word in words[1:] if not word.startswith("--")][:-1]
+        found |= {source.rstrip("/") + "/" for source in sources if (REPO_ROOT / source).is_dir()}
+    return found
+
+
+def test_every_folder_the_dockerfile_copies_whole_is_built_not_documents() -> None:
+    folders = copied_whole()
+    assert "backend/src/" in folders
+    assert folders <= set(load_script(SCRIPT).BUILT_FOLDERS)
+
+
+def test_a_markdown_file_the_jobs_image_carries_is_more_than_documents(gh: Gh) -> None:
+    ready(gh, "alice", changes=files("infra/jobs/README.md"))
+
+    assert outputs(plan(gh)) == {"plan": "deploy"}

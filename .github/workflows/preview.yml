@@ -1,69 +1,143 @@
 # A preview of each pull request from a branch of this repository, at one of
 # ten fixed addresses, https://openantiquity-preview-NN.fly.dev (Decision 0045;
-# infra/README.md, "Previews"). infra/fly_previews.py does the work:
+# infra/README.md, "Previews"). infra/preview_pr.py decides what a run does and
+# writes the comment, and infra/fly_previews.py does the work on Fly.
 #
-#   opened, reopened, synchronize   claim a slot, deploy the head commit there,
-#                                   and wake it
-#   closed                          release the slot: its machines, its
-#                                   database and its volume go, the app stays
+# GitHub runs `main`'s copy of this workflow on pull_request_target, never a
+# branch's, and every script that runs is `main`'s, checked out into
+# trusted/. Four jobs split the work by what each may hold:
 #
-# A pull request that changes only documents gets no preview, and gives up
-# the one it had. One comment on the pull request gives the address, and is
-# edited after. When all ten are taken the comment says so and the run passes.
+#   decide   no environment and no secret. Reads from GitHub who is behind
+#            the event and what the pull request changes, and gives a plan:
+#            deploy, release, ask or none
+#   slots    the `preview` environment, and the eleven tokens in the two
+#            steps that release or claim a slot. Never checks out the pull
+#            request
+#   deploy   the `preview` environment, and the claimed slot's token alone.
+#            Checks the pull request's head out into pr/ as data, hands that
+#            folder to Fly's builder, and wakes the preview
+#   report   no secret. Takes the `preview` label off and writes the comment
 #
-# The `preview` environment holds eleven deploy tokens, one for each preview
-# app and one for openantiquity-previews-db, and none that reaches the live
-# site. A pull request from a fork never runs the job, so it reads no secret.
+# Who gets a preview. On opened, reopened and synchronize, a deploy needs the
+# sender, whoever ran the run and the pull request's author all to have write
+# access, and a head branch outside `claude/`. Only the owner can push
+# outside `claude/`, so an agent's branch always waits for the label. On
+# labeled, a deploy needs the person who added the label, and whoever ran
+# the run, to have write access. The label is a maintainer's word that they
+# read the commit the comment names in full: the workflow can't check that
+# they did, and a push between their reading and the label is deployed.
+# Closing releases the slot whoever closes it, and so does a run that finds
+# the pull request closed or its base moved off `main`. A pull request that
+# changes only documents gets no preview and gives up the one it had. A run
+# whose head has since moved on does nothing, since a later run speaks for
+# the pull request. A pull request from a fork never runs a job.
 #
-# Who can reach the tokens: the script and its settings run from the pull
-# request's own checkout, with all eleven tokens in their environment. The
-# script's guards stop mistakes, not a hostile branch. Anyone who can push a
-# branch to this repository can use the database app's token to read the
-# template, a copy of the whole live database. Decision 0045 accepts that
-# while the owner is the only person who can push.
+# Who can reach the tokens. The `preview` environment holds a deploy token
+# for each preview app and one for openantiquity-previews-db, none that
+# reaches the live site, and takes runs from `main` alone. Nothing under pr/
+# is run, sourced, imported, or used as an action or a folder to work in.
+# Fly's tool reads a `[[files]]` entry's `local_path` on the runner, so the
+# settings are always `main`'s infra/fly/preview.toml. The runner reads
+# `::name::` at a line's start and `##[name]` anywhere in a line as commands
+# to it. Both scripts print every line of text they didn't write behind a
+# prefix that isn't blank, with `##[` broken into `## [`: the build's log, a
+# file's name from the tree, and what gh, fly or a database says. Once
+# deployed, a preview runs the pull request's code on Fly with that app's
+# secrets and reaches the other previews' databases and the template, as
+# Decision 0045 records.
 #
-# Runs for one pull request queue behind each other. Different pull requests
-# run at once: two that pick the same free slot can't both have it, because
-# Fly refuses a second database machine of the same name, and the script
-# moves the one refused to the next slot. One group for every pull request
-# would lose events, since GitHub cancels a waiting run when another joins.
+# Runs for one pull request share a concurrency group, and a run for any
+# other label has a group of its own, so it can't take a waiting run's
+# place. What GitHub does with a group, and why the newest run leaves things
+# right, is in infra/README.md, "Runs that wait". Different pull requests run
+# at once: two that pick the same free slot can't both have it, because Fly
+# refuses a second database machine of the same name, and the script moves
+# the one refused to the next slot.
 name: Preview
 
 on:
-  pull_request:
-    types: [opened, reopened, synchronize, closed]
+  pull_request_target:
+    types: [opened, reopened, synchronize, closed, labeled]
+
+permissions: {}
 
 concurrency:
-  group: preview-${{ github.event.pull_request.number }}
+  group: >-
+    preview-${{ github.event.pull_request.number }}${{ github.event.action == 'labeled'
+    && github.event.label.name != 'preview' && '-other-label' || '' }}
   cancel-in-progress: false
 
 jobs:
-  preview:
-    name: Preview the pull request
+  decide:
+    name: Decide what the run does
     runs-on: ubuntu-24.04
-    timeout-minutes: 60
-    if: github.event.pull_request.head.repo.full_name == github.repository
+    timeout-minutes: 10
+    if: >-
+      github.event.pull_request.head.repo.full_name == github.repository &&
+      (github.event.action != 'labeled' || github.event.label.name == 'preview')
     permissions:
       contents: read
-      # The comment with the preview's address.
-      pull-requests: write
-    environment:
-      name: preview
-      url: ${{ steps.deploy.outputs.url }}
-    env:
-      PR: ${{ github.event.pull_request.number }}
-      HEAD_SHA: ${{ github.event.pull_request.head.sha }}
-      BASE_SHA: ${{ github.event.pull_request.base.sha }}
+      pull-requests: read
+    outputs:
+      plan: ${{ steps.plan.outputs.plan }}
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Check out main
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          # The pull request's own commit, not the merge GitHub would test.
-          ref: ${{ github.event.pull_request.head.sha }}
-          # The whole history while open, to compare with the base.
-          fetch-depth: ${{ github.event.action == 'closed' && 1 || 0 }}
+          ref: ${{ github.sha }}
+          path: trusted
+          sparse-checkout: infra
+          fetch-depth: 1
           persist-credentials: false
 
-      - uses: superfly/flyctl-actions/setup-flyctl@ed8efb33836e8b2096c7fd3ba1c8afe303ebbff1 # 1.6
+      # The head branch's name and the author's login go to the script and
+      # nowhere else. A bot, a login GitHub doesn't know, or a failed call is
+      # a no.
+      - name: Decide what the run does
+        id: plan
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ACTION: ${{ github.event.action }}
+          SENDER: ${{ github.event.sender.login }}
+          ACTOR: ${{ github.triggering_actor }}
+          AUTHOR: ${{ github.event.pull_request.user.login }}
+          HEAD_REF: ${{ github.event.pull_request.head.ref }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          PR: ${{ github.event.pull_request.number }}
+        run: >-
+          python3 trusted/infra/preview_pr.py plan --action="$ACTION" --sender="$SENDER"
+          --actor="$ACTOR" --author="$AUTHOR" --head-ref="$HEAD_REF" --head="$HEAD_SHA"
+          --pr="$PR" >> "$GITHUB_OUTPUT"
+
+  slots:
+    name: Claim or release a slot
+    needs: decide
+    runs-on: ubuntu-24.04
+    # The claim waits up to 25 minutes for a nightly copy and 5 for the database.
+    timeout-minutes: 45
+    if: needs.decide.outputs.plan == 'deploy' || needs.decide.outputs.plan == 'release'
+    environment:
+      name: preview
+    permissions:
+      contents: read
+    env:
+      PR: ${{ github.event.pull_request.number }}
+    outputs:
+      slot: ${{ steps.claim.outputs.slot }}
+      url: ${{ steps.claim.outputs.url }}
+      full: ${{ steps.claim.outputs.full }}
+    steps:
+      - name: Check out main
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          path: trusted
+          sparse-checkout: infra
+          fetch-depth: 1
+          persist-credentials: false
+
+      - name: Install flyctl
+        uses: superfly/flyctl-actions/setup-flyctl@ed8efb33836e8b2096c7fd3ba1c8afe303ebbff1 # 1.6
         with:
           version: "0.5.8"
 
@@ -76,28 +150,8 @@ jobs:
             echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
           fi
 
-      # A preview is wanted when anything outside docs/, *.md and .github/
-      # changed against the base, or this workflow did.
-      - name: Decide whether the pull request wants a preview
-        id: decide
-        if: github.event.action != 'closed'
-        run: |
-          # --no-renames: a file moved from backend/ into docs/ is a change outside the documents.
-          changed="$(git diff --name-only --no-renames "$BASE_SHA...$HEAD_SHA")"
-          code="$(printf '%s\n' "$changed" | grep -v -E '^(docs/|\.github/)|\.md$' || true)"
-          if printf '%s\n' "$changed" | grep -qx '.github/workflows/preview.yml'; then
-            code="this workflow"
-          fi
-          if [ -n "$code" ]; then
-            echo "wanted=true" >> "$GITHUB_OUTPUT"
-          else
-            echo "Only documents changed, so there is no preview."
-            echo "wanted=false" >> "$GITHUB_OUTPUT"
-          fi
-
       - name: Release the preview
-        id: release
-        if: github.event.action == 'closed' || steps.decide.outputs.wanted == 'false'
+        if: needs.decide.outputs.plan == 'release'
         env:
           FLY_TOKEN_PREVIEWS_DB: ${{ secrets.FLY_TOKEN_PREVIEWS_DB }}
           FLY_TOKEN_PREVIEW_01: ${{ secrets.FLY_TOKEN_PREVIEW_01 }}
@@ -110,13 +164,12 @@ jobs:
           FLY_TOKEN_PREVIEW_08: ${{ secrets.FLY_TOKEN_PREVIEW_08 }}
           FLY_TOKEN_PREVIEW_09: ${{ secrets.FLY_TOKEN_PREVIEW_09 }}
           FLY_TOKEN_PREVIEW_10: ${{ secrets.FLY_TOKEN_PREVIEW_10 }}
-        run: python3 infra/fly_previews.py release --pr "$PR"
+        run: python3 trusted/infra/fly_previews.py release --pr "$PR"
 
-      # claim exits 3 when all ten slots are taken: the run still passes, and
-      # the comment says so.
-      - name: Claim a slot and deploy
-        id: deploy
-        if: steps.decide.outputs.wanted == 'true'
+      # Prints slot= and url=, or full=true when all ten are taken.
+      - name: Claim a slot
+        id: claim
+        if: needs.decide.outputs.plan == 'deploy'
         env:
           FLY_TOKEN_PREVIEWS_DB: ${{ secrets.FLY_TOKEN_PREVIEWS_DB }}
           FLY_TOKEN_PREVIEW_01: ${{ secrets.FLY_TOKEN_PREVIEW_01 }}
@@ -129,38 +182,109 @@ jobs:
           FLY_TOKEN_PREVIEW_08: ${{ secrets.FLY_TOKEN_PREVIEW_08 }}
           FLY_TOKEN_PREVIEW_09: ${{ secrets.FLY_TOKEN_PREVIEW_09 }}
           FLY_TOKEN_PREVIEW_10: ${{ secrets.FLY_TOKEN_PREVIEW_10 }}
+        run: python3 trusted/infra/fly_previews.py claim --pr "$PR" --github-output >> "$GITHUB_OUTPUT"
+
+  deploy:
+    name: Deploy the pull request's head
+    needs: [decide, slots]
+    runs-on: ubuntu-24.04
+    # Ten minutes for the deploy's own wait, and twenty for the build and the wake.
+    timeout-minutes: 30
+    if: needs.slots.outputs.slot != ''
+    environment:
+      name: preview
+      url: ${{ needs.slots.outputs.url }}
+    permissions:
+      contents: read
+    env:
+      PR: ${{ github.event.pull_request.number }}
+      HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+      SLOT: ${{ needs.slots.outputs.slot }}
+    steps:
+      - name: Check out main
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          path: trusted
+          sparse-checkout: infra
+          fetch-depth: 1
+          persist-credentials: false
+
+      - name: Install flyctl
+        uses: superfly/flyctl-actions/setup-flyctl@ed8efb33836e8b2096c7fd3ba1c8afe303ebbff1 # 1.6
+        with:
+          version: "0.5.8"
+
+      # The script runs `fly`; the action may install only `flyctl`.
+      - name: Make flyctl answer to fly
         run: |
-          if [ -z "$FLY_TOKEN_PREVIEWS_DB" ]; then
-            echo "::error::FLY_TOKEN_PREVIEWS_DB is not set in the preview environment"
-            exit 1
+          if ! command -v fly >/dev/null; then
+            mkdir -p "$RUNNER_TEMP/bin"
+            ln -sf "$(command -v flyctl)" "$RUNNER_TEMP/bin/fly"
+            echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
           fi
-          status=0
-          slot="$(python3 infra/fly_previews.py claim --pr "$PR")" || status=$?
-          if [ "$status" -eq 3 ]; then
-            echo "full=true" >> "$GITHUB_OUTPUT"
-            exit 0
-          fi
-          if [ "$status" -ne 0 ]; then
-            exit "$status"
-          fi
-          if ! printf '%s' "$slot" | grep -qxE '[0-9]{2}'; then
-            echo "::error::claim printed '$slot', not a slot"
-            exit 1
-          fi
-          url="https://openantiquity-preview-${slot}.fly.dev"
-          echo "url=$url" >> "$GITHUB_OUTPUT"
-          python3 infra/fly_previews.py deploy --pr "$PR" --commit "$HEAD_SHA"
-          echo "deployed=true" >> "$GITHUB_OUTPUT"
+
+      # The head commit as files, with no history and no credentials. Only the
+      # deploy below names this folder, and only as what Fly is to build.
+      - name: Check out the pull request's head as data
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: ${{ github.repository }}
+          ref: ${{ github.event.pull_request.head.sha }}
+          path: pr
+          persist-credentials: false
+          fetch-depth: 1
+
+      # The slot's token alone, under the one name the script reads with --slot.
+      - name: Deploy
+        id: deploy
+        env:
+          FLY_SLOT_TOKEN: ${{ secrets[format('FLY_TOKEN_PREVIEW_{0}', needs.slots.outputs.slot)] }}
+        run: >-
+          python3 trusted/infra/fly_previews.py deploy --pr "$PR" --commit "$HEAD_SHA"
+          --slot "$SLOT" --source "$GITHUB_WORKSPACE/pr"
 
       # A deploy leaves the machine stopped. Asking here means the first
       # visitor doesn't wait for it to start, and a preview that doesn't
-      # answer fails the run.
+      # answer fails the run. Its answer comes from the pull request's code,
+      # so it isn't printed.
       - name: Wake the preview
-        id: wake
-        if: steps.deploy.outputs.deployed == 'true'
+        if: steps.deploy.outcome == 'success'
         env:
-          URL: ${{ steps.deploy.outputs.url }}
-        run: curl --fail --silent --show-error --max-time 60 --retry 2 --retry-delay 5 "$URL/healthz"
+          URL: ${{ needs.slots.outputs.url }}
+        run: >-
+          curl --fail --silent --show-error --max-time 60 --retry 2 --retry-delay 5
+          --output /dev/null "$URL/healthz"
+
+  report:
+    name: Write the comment
+    needs: [decide, slots, deploy]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    # Not for a run the first job skipped: a fork's pull request, or another label.
+    if: ${{ !cancelled() && needs.decide.result != 'skipped' }}
+    permissions:
+      contents: read
+      pull-requests: write
+    env:
+      PR: ${{ github.event.pull_request.number }}
+      HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+    steps:
+      - name: Check out main
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          path: trusted
+          sparse-checkout: infra
+          fetch-depth: 1
+          persist-credentials: false
+
+      # Whatever happened, so a maintainer can add it again for the next commit.
+      - name: Take the preview label off
+        if: github.event.action == 'labeled'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 trusted/infra/preview_pr.py unlabel --pr="$PR"
 
       # One comment, found by the marker on its first line, made once and
       # edited after. A pull request with no comment yet gets one only when
@@ -170,40 +294,12 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           ACTION: ${{ github.event.action }}
-          WANTED: ${{ steps.decide.outputs.wanted }}
-          FULL: ${{ steps.deploy.outputs.full }}
-          URL: ${{ steps.deploy.outputs.url }}
-          WOKEN: ${{ steps.wake.outcome }}
-          RELEASED: ${{ steps.release.outcome }}
-          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
-        run: |
-          marker='<!-- openantiquity-preview -->'
-          short="${HEAD_SHA:0:7}"
-          create=true
-          if [ "$RELEASED" = failure ]; then
-            text="Removing the preview failed, so its slot is still held. The run says why: ${RUN_URL}"
-          elif [ "$ACTION" = closed ]; then
-            create=false
-            text="This pull request is closed, and has no preview now."
-          elif [ "$WANTED" = false ]; then
-            create=false
-            text="This pull request changes only documents, so it has no preview."
-          elif [ "$FULL" = true ]; then
-            text="All ten previews are taken, so this pull request has none. The next push after another pull request closes gives it one."
-          elif [ "$WOKEN" = success ]; then
-            text="Preview of ${short}: ${URL}
-
-          It has the data of the live site's last nightly copy before the preview was first made. What is made on it is thrown away when this pull request closes."
-          else
-            text="The preview of ${short} failed. The run says why: ${RUN_URL}"
-          fi
-          body="${marker}
-          ${text}"
-          ids="$(gh api --paginate "repos/${GITHUB_REPOSITORY}/issues/${PR}/comments" \
-            --jq ".[] | select(.user.login == \"github-actions[bot]\" and (.body | startswith(\"${marker}\"))) | .id")"
-          id="${ids%%$'\n'*}"
-          if [ -n "$id" ]; then
-            gh api --method PATCH "repos/${GITHUB_REPOSITORY}/issues/comments/${id}" -f body="$body" > /dev/null
-          elif [ "$create" = true ]; then
-            gh api --method POST "repos/${GITHUB_REPOSITORY}/issues/${PR}/comments" -f body="$body" > /dev/null
-          fi
+          PLAN: ${{ needs.decide.outputs.plan }}
+          SLOTS_RESULT: ${{ needs.slots.result }}
+          DEPLOY_RESULT: ${{ needs.deploy.result }}
+          FULL: ${{ needs.slots.outputs.full }}
+          URL: ${{ needs.slots.outputs.url }}
+        run: >-
+          python3 trusted/infra/preview_pr.py comment --pr="$PR" --head="$HEAD_SHA" --action="$ACTION"
+          --plan="$PLAN" --slots-result="$SLOTS_RESULT" --deploy-result="$DEPLOY_RESULT"
+          --full="$FULL" --url="$URL"

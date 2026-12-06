@@ -47,7 +47,7 @@ The tables below list every top-level module and folder. A new top-level module,
 | `frontend/` | The interface |
 | `infra/` | The deployment, its scripts and the local database |
 | `docs/` | Design, architecture, decisions, plans, handoffs and the source catalogue |
-| `.github/workflows/` | `ci.yml` on pushes to `main` and on pull requests; `deploy.yml`, run by hand, deploys the web app to Fly; `refresh-check.yml` runs `infra/refresh_issue.py` every morning at 10:23 UTC; `template-check.yml` asks `infra/fly_snapshot.py` the previews' template's age every morning at 07:47 UTC; `agent-look.yml` has the issue agent answer an issue a maintainer labels `agent:look` ([Issue agent](issue-agent.md)) |
+| `.github/workflows/` | `ci.yml` on pushes to `main` and on pull requests; `deploy.yml`, run by hand, deploys the web app to Fly; `preview.yml` on `pull_request_target` runs `main`'s `infra/preview_pr.py` and `infra/fly_previews.py` in four jobs to deploy a pull request's preview; `refresh-check.yml` runs `infra/refresh_issue.py` every morning at 10:23 UTC; `template-check.yml` asks `infra/fly_snapshot.py` the previews' template's age every morning at 07:47 UTC; `agent-look.yml` has the issue agent answer an issue a maintainer labels `agent:look` ([Issue agent](issue-agent.md)) |
 | `.github/ISSUE_TEMPLATE/` | The issue forms for a bug and an idea, and `config.yml`, which keeps blank issues open for "Report a problem" |
 | `fly.toml` | The web app on Fly.io. `fly deploy` runs from the root and reads it there |
 | `LICENSE` | The GNU AGPL version 3, which the project's own code is under |
@@ -171,7 +171,8 @@ The packages of `backend/src/fieldclub/`:
 | `fly_jobs.py` | Builds the jobs app's image, starts each job as a Fly machine, and keeps the hourly one on the current image |
 | `fly/preview.toml` | The web app's configuration for a pull request's preview, deployed by `fly_previews.py` |
 | `fly/preview-slots.toml` | The ten preview slots and their database machines, read by `fly_previews.py`. It isn't a `fly.toml` |
-| `fly_previews.py` | Gives a pull request one of ten preview slots, deploys it there and gives the slot up, for `.github/workflows/preview.yml` and by hand |
+| `fly_previews.py` | Gives a pull request one of ten preview slots, deploys it there and gives the slot up, for `.github/workflows/preview.yml` and by hand. The workflow runs `main`'s copy and hands it the pull request's checkout as a folder to build |
+| `preview_pr.py` | Decides, for `.github/workflows/preview.yml`, whether a run deploys, releases, asks a maintainer or does nothing, and writes the preview's comment |
 | `fly/snapshot.sh`, `fly/snapshot.toml`, `fly_snapshot.py` | The nightly copy of the live database into the previews' template: the copy, run in the PostGIS image, its settings, and the script that keeps its daily machine and reads the template's age |
 | `fly-secrets.sh` | Sets an app's secrets on Fly without showing them |
 | `refresh_issue.py` | Keeps one GitHub issue open while the nightly refresh is behind |

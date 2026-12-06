@@ -58,6 +58,6 @@ ready_wait_s = 300
 # a template that was stopped cleanly has none; one Fly killed or that
 # crashed also reads stopped, and its fork's claim fails when the replay
 # outlasts ready_wait_s.
-# A copy took nineteen minutes on 2026-12-05. This, ready_wait_s and the
-# deploy must fit in the workflow's job, which has 60.
+# A copy took nineteen minutes on 2026-12-05. This and ready_wait_s must fit
+# in the workflow's `slots` job, which has 45 minutes.
 template_wait_s = 1500

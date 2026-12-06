@@ -1,6 +1,6 @@
 # Plan — Issue agent: a maintainer's label sends an issue to an agent, and a preview shows the fix before it lands
 
-**Status:** Active. The settings, the labels, the issue forms and both credentials are in place. The look run is built and hasn't yet run on GitHub. Previews run from `main` are built on a branch and haven't landed. The fix run isn't started.
+**Status:** Active. The settings, the labels, the issue forms and both credentials are in place. The look run and previews run from `main` are built, and neither has yet run on GitHub. The fix run isn't started.
 
 <!--
 Status lifecycle:
@@ -30,8 +30,8 @@ No decision record covers this yet. WS0 writes one.
 ## Where things stand (2026-12-06)
 
 - WS0 The decision record: not written.
-- WS1 Settings, labels and forms: three rulesets, the `agent` environment, the event policy and the three labels are made. The owner's login token and an API key are in the `agent` environment. The issue forms are in `.github/ISSUE_TEMPLATE/`. The limit on the `preview` environment waits for WS2.
-- WS2 Previews run from `main`: the script and the workflow are written on the branch `previews-from-main` and have had two rounds of review. They haven't landed.
+- WS1 Settings, labels and forms: three rulesets, the `agent` environment, the event policy and the three labels are made. The owner's login token and an API key are in the `agent` environment. The issue forms are in `.github/ISSUE_TEMPLATE/`. The limit on the `preview` environment is made in the same step as WS2 lands.
+- WS2 Previews run from `main`: built, and not yet run on GitHub.
 - WS3 The look run: built, and not yet run on GitHub.
 - WS4 The fix run: not started.
 - WS5 Checks and review on the agent's branch: not started.
@@ -59,9 +59,9 @@ An independent review read the first draft of this plan against GitHub's, Fly's 
 
 **The agent's GitHub token is the workflow's own `GITHUB_TOKEN`.** No GitHub App is installed and no personal token is made. The token can't push a change to a workflow file. It can't open a pull request, because the repository's setting that lets Actions create pull requests is off, so the agent leaves a link and a maintainer opens the pull request. When it pushes to a branch that already has a pull request, that pull request's workflows wait for a maintainer to approve them. WS4's exit criteria check each of these on a real run. The token could push to any branch but `main`, so a second ruleset keeps it to branches under `claude/`, and a third keeps it from every tag.
 
-**A preview is made only when a maintainer asks for one.** The previews' workflow runs `main`'s copy of `infra/fly_previews.py` with `main`'s `infra/fly/preview.toml`. It hands Fly the pull request's tree only as a folder to build, with that tree's `infra/Dockerfile`. Nothing from the tree runs on the runner. It deploys when the person who opened, pushed to or labelled the pull request has write access, so the owner's own pull requests get previews as they do today. After the agent pushes, a maintainer puts `preview` on the pull request to deploy the new commit, and the workflow's comment names the commit it deployed. A pull request from a fork gets no preview, as now. A change to `preview.toml` can't be tried on a preview.
+**A preview needs a maintainer behind it.** The previews' workflow runs `main`'s copies of `infra/preview_pr.py` and `infra/fly_previews.py`, with `main`'s `infra/fly/preview.toml`. It hands Fly the pull request's tree only as a folder to build, with that tree's `infra/Dockerfile`. Nothing from the tree runs on the runner. A push deploys on its own only when the sender, whoever ran the run and the pull request's author all have write access and the branch isn't under `claude/`. So the owner's own pull requests get previews as they did before, and an agent's branch always waits. After the agent pushes, a maintainer puts `preview` on the pull request to deploy the head commit, and the workflow's comment names the commit it deployed. A pull request from a fork gets no preview, as now. A change to `preview.toml` can't be tried on a preview.
 
-**A maintainer reads the diff before each preview.** A preview runs the branch's code at a public address, beside a copy of the live database and on the organisation's private network. Its image is built on Fly's builder, and production's builds may share that builder's cache, which wasn't confirmed. The workflow can't judge the code. The person who opens the pull request or adds `preview` is the check.
+**A maintainer reads the diff before each preview.** A preview runs the branch's code at a public address, beside a copy of the live database and on the organisation's private network. Its image is built on Fly's Depot builder. The previews' deploy and the live site's both ask for a build cache of the app's own, and what Fly does with that request can't be checked from here. The workflow can't judge the code. The maintainer who pushes the branch or adds `preview` is the check.
 
 **The steps for one bug:**
 
@@ -143,9 +143,9 @@ One record for what was chosen and why: every run starts with a maintainer, only
 
 ### WS2 — Previews run from `main`
 
-**Status:** In flight. The script's change is written and waits for review. The workflow isn't written.
+**Status:** In flight. Built, and not yet run on GitHub. `preview.yml`, `infra/preview_pr.py`, the change to `infra/fly_previews.py` and their tests are written. [The previews' plan](pull-request-previews.md), WS7, lists what was built and what has to be seen on GitHub.
 
-`infra/fly_previews.py deploy` takes the tree to build as `--source`. The app's settings always come from the script's own `preview.toml`. A tree with a link that leaves it is refused, so the answer to whether Fly's tool follows links doesn't matter. `preview.yml` moves to `pull_request_target`, checks out `main` for the script and the pull request's head for the build, and adds the `labeled` event for the `preview` label. It deploys only when the person behind the event has write access, and it checks the person who re-ran a run as well as the one who first started it. It never puts a title or a branch name into a shell line. A pull request that closes still gives its slot up whoever closed it. The step that deploys holds only its own slot's token.
+`infra/fly_previews.py deploy` takes the tree to build as `--source`. The app's settings always come from the script's own `preview.toml`. A tree with a link that leaves it is refused, so the answer to whether Fly's tool follows links doesn't matter. `preview.yml` runs on `pull_request_target`, checks out `main` for the scripts and the pull request's head for the build, and takes the `labeled` event for the `preview` label. It deploys only when the person behind the event has write access, and it checks the person who re-ran a run as well as the one who first started it. A push to a branch under `claude/` never deploys on its own. It never puts a title or a branch name into a shell line. A pull request that closes still gives its slot up whoever closed it. The step that deploys holds only its own slot's token.
 
 **Deliverables:**
 

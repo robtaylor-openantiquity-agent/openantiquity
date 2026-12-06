@@ -1,0 +1,420 @@
+"""`.github/workflows/preview.yml` runs from `main` and treats a pull request's tree as data.
+
+The workflow reaches eleven Fly deploy tokens, and one of them can read a copy
+of the whole live database. Anyone who can push a branch can open a pull
+request, so nothing the branch holds may run on the runner or choose what runs
+there. These tests are allow-lists: each says what one part of the workflow may
+be, so that anything added to it fails until a test says it may be there.
+
+The four jobs split the work by what each may hold:
+
+    decide   no environment and no secret: asks GitHub what the run does
+    slots    the eleven tokens: claims or releases a slot, never checks out the pull request
+    deploy   one slot's token: builds the pull request's tree as data
+    report   no secret: takes the label off and writes the comment
+"""
+
+from __future__ import annotations
+
+import re
+from typing import Any
+
+from tests.infra.support import (
+    REPO_ROOT,
+    expressions,
+    jobs,
+    load_script,
+    load_workflow,
+    secrets_named,
+    steps,
+    strings,
+    triggers,
+)
+
+WORKFLOW = load_workflow("preview.yml")
+JOBS = jobs(WORKFLOW)
+FLY_PREVIEWS = load_script(REPO_ROOT / "infra" / "fly_previews.py")
+PREVIEW_PR = load_script(REPO_ROOT / "infra" / "preview_pr.py")
+
+CHECKOUT = "actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1"
+SETUP_FLYCTL = "superfly/flyctl-actions/setup-flyctl@ed8efb33836e8b2096c7fd3ba1c8afe303ebbff1"
+PR = "${{ github.event.pull_request.number }}"
+HEAD_SHA = "${{ github.event.pull_request.head.sha }}"
+
+# `main`, as the commit the run's workflow came from: the only code that runs.
+CHECK_OUT_MAIN = {
+    "name": "Check out main",
+    "uses": CHECKOUT,
+    "with": {
+        "ref": "${{ github.sha }}",
+        "path": "trusted",
+        "sparse-checkout": "infra",
+        "fetch-depth": 1,
+        "persist-credentials": False,
+    },
+}
+# The pull request's head commit, as files with no history and no credentials.
+CHECK_OUT_THE_PULL_REQUEST = {
+    "repository": "${{ github.repository }}",
+    "ref": HEAD_SHA,
+    "path": "pr",
+    "persist-credentials": False,
+    "fetch-depth": 1,
+}
+# The two `run:` blocks that aren't one line running a script of `main`'s.
+LINK_FLY = (
+    "if ! command -v fly >/dev/null; then\n"
+    '  mkdir -p "$RUNNER_TEMP/bin"\n'
+    '  ln -sf "$(command -v flyctl)" "$RUNNER_TEMP/bin/fly"\n'
+    '  echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"\n'
+    "fi\n"
+)
+WAKE = (
+    "curl --fail --silent --show-error --max-time 60 --retry 2 --retry-delay 5 "
+    '--output /dev/null "$URL/healthz"'
+)
+SLOT_TOKEN = "secrets[format('FLY_TOKEN_PREVIEW_{0}', needs.slots.outputs.slot)]"
+STEP_KEYS = {"name", "id", "if", "uses", "with", "env", "run"}
+# Every name a step's `env` may set. None that a shell or an interpreter reads, such as BASH_ENV.
+STEP_ENV_NAMES = {
+    "GH_TOKEN",
+    "ACTION",
+    "SENDER",
+    "ACTOR",
+    "AUTHOR",
+    "HEAD_REF",
+    "HEAD_SHA",
+    "PR",
+    "URL",
+    "PLAN",
+    "SLOTS_RESULT",
+    "DEPLOY_RESULT",
+    "FULL",
+    "FLY_SLOT_TOKEN",
+}
+CONCURRENCY_GROUP = (
+    "preview-${{ github.event.pull_request.number }}"
+    "${{ github.event.action == 'labeled' && github.event.label.name != 'preview' && '-other-label' || '' }}"
+)
+
+EXPECTED_JOBS: dict[str, dict[str, Any]] = {
+    "decide": {
+        "if": (
+            "github.event.pull_request.head.repo.full_name == github.repository && "
+            "(github.event.action != 'labeled' || github.event.label.name == 'preview')"
+        ),
+        "permissions": {"contents": "read", "pull-requests": "read"},
+        "outputs": {"plan": "${{ steps.plan.outputs.plan }}"},
+    },
+    "slots": {
+        "needs": "decide",
+        "if": "needs.decide.outputs.plan == 'deploy' || needs.decide.outputs.plan == 'release'",
+        "environment": {"name": "preview"},
+        "permissions": {"contents": "read"},
+        "env": {"PR": PR},
+        "outputs": {
+            "slot": "${{ steps.claim.outputs.slot }}",
+            "url": "${{ steps.claim.outputs.url }}",
+            "full": "${{ steps.claim.outputs.full }}",
+        },
+    },
+    "deploy": {
+        "needs": ["decide", "slots"],
+        "if": "needs.slots.outputs.slot != ''",
+        "environment": {"name": "preview", "url": "${{ needs.slots.outputs.url }}"},
+        "permissions": {"contents": "read"},
+        "env": {"PR": PR, "HEAD_SHA": HEAD_SHA, "SLOT": "${{ needs.slots.outputs.slot }}"},
+    },
+    "report": {
+        "needs": ["decide", "slots", "deploy"],
+        # Not for a run the first job skipped: a fork's pull request, or another label.
+        "if": "${{ !cancelled() && needs.decide.result != 'skipped' }}",
+        "permissions": {"contents": "read", "pull-requests": "write"},
+        "env": {"PR": PR, "HEAD_SHA": HEAD_SHA},
+    },
+}
+# What each job is besides the keys pinned above. Nothing else: no container, services or defaults.
+COMMON_JOB_KEYS = {"name", "runs-on", "timeout-minutes", "steps"}
+
+# A path under the pull request's checkout: `pr` as a whole word of a path, not `--pr`, `PR` or `pr-7`.
+PR_PATH = re.compile(r"(?:^|[\s\"'=:/])pr(?=/|$|[\s\"'])")
+# Every value of `github.` the workflow may read. A pull request's title, body and the like are not among
+# them, nor anything else a person outside the repository can write.
+GITHUB_CONTEXT = frozenset(
+    {
+        "github.event.action",
+        "github.event.label.name",
+        "github.event.pull_request.head.ref",
+        "github.event.pull_request.head.repo.full_name",
+        "github.event.pull_request.head.sha",
+        "github.event.pull_request.number",
+        "github.event.pull_request.user.login",
+        "github.event.sender.login",
+        "github.repository",
+        "github.sha",
+        "github.token",
+        "github.triggering_actor",
+    }
+)
+# Text a pusher or an author chose. Each may only be handed to `plan`, which never prints it.
+CHOSEN_BY_THEM = ("github.event.pull_request.head.ref", "github.event.pull_request.user.login")
+
+
+def conditions(value: Any) -> list[str]:
+    """Every `if:` in a value parsed from YAML, which is an expression with or without `${{ }}`."""
+    if isinstance(value, dict):
+        own = [value["if"]] if isinstance(value.get("if"), str) else []
+        return own + [found for key, inner in value.items() if key != "if" for found in conditions(inner)]
+    if isinstance(value, list):
+        return [found for inner in value for found in conditions(inner)]
+    return []
+
+
+def every_expression() -> list[str]:
+    return expressions(WORKFLOW) + conditions(WORKFLOW)
+
+
+def without_steps(job: dict[str, Any]) -> dict[str, Any]:
+    return {key: value for key, value in job.items() if key != "steps"}
+
+
+def every_step() -> list[tuple[str, dict[str, Any]]]:
+    return [(name, step) for name in JOBS for step in steps(WORKFLOW, name)]
+
+
+def the_step(job: str, name: str) -> dict[str, Any]:
+    (found,) = [step for step in steps(WORKFLOW, job) if step.get("name") == name]
+    return found
+
+
+def the_eleven_tokens() -> set[str]:
+    """The token names the previews script reads, from its own settings."""
+    settings = FLY_PREVIEWS.Settings.read()
+    apps = [settings.db_app, *(settings.app(slot) for slot in settings.names())]
+    return {settings.token_name(app) for app in apps}
+
+
+# The workflow
+
+
+def test_the_only_trigger_is_pull_request_target_with_five_actions() -> None:
+    assert triggers(WORKFLOW) == {
+        "pull_request_target": {"types": ["opened", "reopened", "synchronize", "closed", "labeled"]}
+    }
+
+
+def test_the_workflow_is_these_keys_and_grants_nothing() -> None:
+    """No `env` or `defaults` that every step would carry."""
+    assert set(WORKFLOW) - {"on", True} == {"name", "permissions", "concurrency", "jobs"}
+    assert WORKFLOW["permissions"] == {}
+
+
+def test_one_run_waits_for_each_pull_request_and_another_label_never_takes_its_place() -> None:
+    """GitHub runs one run of a group and keeps one waiting, and a newer run replaces the one waiting.
+
+    A run for any label but `preview` does nothing, so it has a group of its own and can't replace a
+    waiting `closed` run. The newest run reads the pull request as GitHub has it then.
+    """
+    assert WORKFLOW["concurrency"] == {"group": CONCURRENCY_GROUP, "cancel-in-progress": False}
+
+
+# The jobs
+
+
+def test_there_are_four_jobs() -> None:
+    assert set(JOBS) == set(EXPECTED_JOBS)
+
+
+def test_each_job_is_exactly_what_it_should_be() -> None:
+    """Its condition, its permissions, its environment, its `env` and what it gives the jobs after it."""
+    for name, expected in EXPECTED_JOBS.items():
+        job = JOBS[name]
+        assert set(job) == COMMON_JOB_KEYS | set(expected), name
+        assert {key: job[key] for key in expected} == expected, name
+
+
+def test_only_slots_and_deploy_use_the_environment_that_holds_the_tokens() -> None:
+    assert [name for name, job in JOBS.items() if "environment" in job] == ["slots", "deploy"]
+
+
+def test_each_job_has_a_time_limit() -> None:
+    for name, job in JOBS.items():
+        assert isinstance(job["timeout-minutes"], int), name
+        assert job["runs-on"] == "ubuntu-24.04", name
+
+
+# The steps
+
+
+def test_a_step_has_no_keys_but_these() -> None:
+    """No `working-directory`, `shell`, `continue-on-error` or anything else that changes how it runs."""
+    for job, step in every_step():
+        assert set(step) <= STEP_KEYS, (job, step.get("name"))
+        assert "name" in step, job
+
+
+def test_the_actions_used_are_exactly_these_two() -> None:
+    assert {step["uses"] for _, step in every_step() if "uses" in step} == {CHECKOUT, SETUP_FLYCTL}
+
+
+def test_flyctl_is_the_pinned_version() -> None:
+    installs = [step for _, step in every_step() if step.get("uses") == SETUP_FLYCTL]
+    assert installs
+    assert all(step["with"] == {"version": "0.5.8"} for step in installs)
+
+
+def test_every_run_is_a_script_of_main_s_or_one_of_two_fixed_blocks() -> None:
+    # A flag's value is a variable the step's `env` sets, or the one folder `deploy` builds.
+    value = r'(="\$[A-Z_]+"| "\$[A-Z_]+"| "\$GITHUB_WORKSPACE/pr")'
+    one_line = re.compile(rf"python3 trusted/infra/[a-z_]+\.py [a-z]+( --[a-z-]+{value}?)*")
+    for job, step in every_step():
+        run = step.get("run")
+        if run is None or run in (LINK_FLY, WAKE):
+            continue
+        assert one_line.fullmatch(run.removesuffix(' >> "$GITHUB_OUTPUT"')), (job, step["name"])
+
+
+def test_the_fixed_blocks_are_where_they_belong() -> None:
+    links = [job for job, step in every_step() if step.get("run") == LINK_FLY]
+    wakes = [job for job, step in every_step() if step.get("run") == WAKE]
+    assert links == ["slots", "deploy"]
+    assert wakes == ["deploy"]
+
+
+def test_every_step_env_sets_a_known_name_to_one_expression() -> None:
+    allowed = STEP_ENV_NAMES | the_eleven_tokens()
+    for job, step in every_step():
+        for name, value in step.get("env", {}).items():
+            assert name in allowed, (job, step["name"], name)
+            assert re.fullmatch(r"\$\{\{ .+ \}\}", str(value)), (job, step["name"], name)
+
+
+def test_each_script_the_workflow_runs_is_on_main() -> None:
+    ran = {
+        found
+        for _, step in every_step()
+        for found in re.findall(r"trusted/infra/([a-z_]+\.py)", step.get("run", ""))
+    }
+    assert ran == {"fly_previews.py", "preview_pr.py"}
+    for script in ran:
+        assert (REPO_ROOT / "infra" / script).is_file(), script
+
+
+# Checkouts
+
+
+def test_main_is_checked_out_without_credentials_first_in_every_job() -> None:
+    for name in JOBS:
+        assert steps(WORKFLOW, name)[0] == CHECK_OUT_MAIN, name
+        mains = [step for step in steps(WORKFLOW, name) if step.get("with", {}).get("path") == "trusted"]
+        assert mains == [CHECK_OUT_MAIN], name
+
+
+def test_the_pull_request_is_checked_out_as_data_in_the_deploy_job_alone() -> None:
+    found = [(job, step) for job, step in every_step() if step.get("with", {}).get("path") == "pr"]
+    assert [job for job, _ in found] == ["deploy"]
+    ((_, step),) = found
+    assert step["uses"] == CHECKOUT
+    assert step["with"] == CHECK_OUT_THE_PULL_REQUEST
+    assert "if" not in step
+
+
+def test_the_only_checkout_folders_are_trusted_and_pr() -> None:
+    paths = {step["with"].get("path") for _, step in every_step() if step.get("uses") == CHECKOUT}
+    assert paths == {"trusted", "pr"}
+
+
+def test_no_checkout_is_told_to_take_a_fork_s_ref() -> None:
+    assert not [text for text in strings(WORKFLOW) if "allow-unsafe-pr-checkout" in text]
+
+
+# Secrets
+
+
+def test_the_secrets_named_are_exactly_these() -> None:
+    """Every expression that mentions secrets, with the job and step that hold it.
+
+    The claim and the release hold the eleven tokens, and the deploy its slot's. `decide` and `report`
+    hold none, nor does any job's own `env`, `outputs` or `environment`, nor any condition.
+    """
+    eleven = sorted(f"secrets.{name}" for name in the_eleven_tokens())
+    found = [
+        (job, step.get("name"), expression)
+        for job, step in every_step()
+        for expression in secrets_named(step)
+    ]
+    assert sorted(found) == sorted(
+        [
+            *[("slots", "Release the preview", token) for token in eleven],
+            *[("slots", "Claim a slot", token) for token in eleven],
+            ("deploy", "Deploy", SLOT_TOKEN),
+        ]
+    )
+    for name, job in JOBS.items():
+        assert secrets_named(without_steps(job)) == [], name
+    assert not [condition for condition in conditions(WORKFLOW) if "secrets" in condition]
+
+
+def test_the_claim_and_the_release_name_the_script_s_eleven_tokens() -> None:
+    release, claim = the_step("slots", "Release the preview"), the_step("slots", "Claim a slot")
+    expected = {name: f"${{{{ secrets.{name} }}}}" for name in the_eleven_tokens()}
+    assert release["env"] == claim["env"] == expected
+
+
+def test_the_claim_and_the_release_wait_for_their_plan() -> None:
+    assert the_step("slots", "Release the preview")["if"] == "needs.decide.outputs.plan == 'release'"
+    assert the_step("slots", "Claim a slot")["if"] == "needs.decide.outputs.plan == 'deploy'"
+
+
+def test_the_deploy_holds_its_slot_s_token_under_the_one_name_the_script_reads() -> None:
+    deploy = the_step("deploy", "Deploy")
+    assert deploy["env"] == {FLY_PREVIEWS.SLOT_TOKEN: "${{ " + SLOT_TOKEN + " }}"}
+
+
+# The pull request's tree
+
+
+def test_only_the_deploy_job_names_the_pull_request_s_checkout() -> None:
+    """As the checkout's path, and as the folder `deploy` builds. Nothing there is run, sourced or read."""
+    for name, job in JOBS.items():
+        if name != "deploy":
+            assert [text for text in strings(job) if PR_PATH.search(text)] == [], name
+    named = [text for text in strings(JOBS["deploy"]) if PR_PATH.search(text)]
+    assert named == ["pr", the_step("deploy", "Deploy")["run"]]
+    assert the_step("deploy", "Deploy")["run"].endswith('--source "$GITHUB_WORKSPACE/pr"')
+
+
+# What the workflow reads from the event
+
+
+def test_the_workflow_reads_nothing_from_github_but_what_it_needs() -> None:
+    read = {found for inner in every_expression() for found in re.findall(r"github(?:\.[\w-]+)+", inner)}
+    assert read <= GITHUB_CONTEXT, sorted(read - GITHUB_CONTEXT)
+
+
+def test_text_a_pusher_chose_goes_to_the_plan_alone() -> None:
+    plan_step = the_step("decide", "Decide what the run does")
+    for value in CHOSEN_BY_THEM:
+        holders = [text for text in strings(WORKFLOW) if value in text]
+        assert holders == [f"${{{{ {value} }}}}"], value
+        assert f"${{{{ {value} }}}}" in plan_step["env"].values()
+
+
+def test_a_label_s_name_is_only_ever_compared() -> None:
+    """In the first job's condition, and in the concurrency group, where it is never part of the name."""
+    holders = [text for text in strings(WORKFLOW) if "label.name" in text]
+    assert sorted(holders) == sorted([JOBS["decide"]["if"], CONCURRENCY_GROUP])
+
+
+# Strings spelled in two places
+
+
+def test_the_first_job_names_the_label_the_script_takes_off() -> None:
+    assert f"github.event.label.name == '{PREVIEW_PR.LABEL}'" in JOBS["decide"]["if"]
+    assert f"github.event.label.name != '{PREVIEW_PR.LABEL}'" in CONCURRENCY_GROUP
+
+
+def test_every_address_a_claim_can_give_is_one_the_comment_accepts() -> None:
+    settings = FLY_PREVIEWS.Settings.read()
+    for slot in settings.names():
+        assert PREVIEW_PR.PREVIEW_URL.fullmatch(f"https://{settings.app(slot)}.fly.dev"), slot

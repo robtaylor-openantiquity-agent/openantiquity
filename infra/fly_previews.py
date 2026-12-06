@@ -6,16 +6,26 @@
 # ruff: noqa: T201 - a command-line tool: what it prints is its output
 """Give a pull request one of the ten preview apps on Fly.io, deploy it there, and give it up.
 
-    uv run infra/fly_previews.py [--dry-run] claim --pr N [--wait SECONDS]
-    uv run infra/fly_previews.py [--dry-run] deploy --pr N --commit SHA
+    uv run infra/fly_previews.py [--dry-run] claim --pr N [--wait SECONDS] [--github-output]
+    uv run infra/fly_previews.py [--dry-run] deploy --pr N --commit SHA [--slot NN] [--source CHECKOUT]
     uv run infra/fly_previews.py [--dry-run] release --pr N
     uv run infra/fly_previews.py status
 
     claim     print the pull request's slot, 01 to 10, taking the lowest free
               one if it has none: once the template machine is stopped, fork
               the template volume and start the slot's database machine on
-              the fork. Exits 3 when all ten are taken
-    deploy    deploy the commit to the slot's app with infra/fly/preview.toml
+              the fork. Exits 3 when all ten are taken. With --github-output
+              it prints `slot=NN` and `url=...`, or `full=true` and exits 0,
+              as lines for `$GITHUB_OUTPUT`
+    deploy    deploy the commit to the slot's app. It builds this checkout, or
+              the one --source names, with that checkout's infra/Dockerfile.
+              The app's settings are always this script's own
+              infra/fly/preview.toml. With --slot it deploys to that slot,
+              asks the database app nothing, and reads that slot's token from
+              FLY_SLOT_TOKEN. Without it, the slot is the one the pull request
+              holds. Every line fly prints goes out through `say`, behind
+              `fly | `. It builds on Fly's Depot builder with a cache of the
+              app's own: --depot=true, --builder-pool=false, --depot-scope=app
     release   destroy the slot's app's machines, its database machine and its
               volumes. The app stays. A pull request with no slot is not an error
     status    one line for each slot: free, or which pull request holds it
@@ -30,11 +40,27 @@ Settings come from infra/fly/preview-slots.toml. `--dry-run` prints the fly
 commands instead of running them and asks Fly nothing, so the slot it shows is
 01 and the ids it can't know are placeholders.
 
+The previews' workflow runs `main`'s copy of this script and gives the pull
+request's checkout as --source, and the slot `claim` printed as --slot. That
+checkout isn't trusted. Nothing in it is run here, and fly is given it only as
+a folder to build. Its preview.toml is never used: fly reads a `[[files]]`
+entry's `local_path` on the machine that deploys and puts that file in the
+app. A link in it that leaves the tree, or goes nowhere, is refused, since a
+build could carry off the file it names.
+
+GitHub's runner reads some lines of a step's output as commands to it. Every
+line of text this script didn't write all of itself goes out through `say`:
+fly's output, a file's name from the tree, and what fly, a database or an
+error says. A failure exits 1 with its message said that way. A usage error
+exits 2, and `claim` exits 3 when all ten are taken.
+
 Nothing here reads or prints a secret. Each app's deploy token is read from
 the environment, `FLY_TOKEN_PREVIEWS_DB` for the database app and
 `FLY_TOKEN_PREVIEW_01` to `_10` for the preview apps, and reaches fly only as
-`FLY_API_TOKEN` in the environment of a fly that acts on that app. When it is
-unset, fly runs on the caller's own login.
+`FLY_API_TOKEN` in the environment of a fly that acts on that app. With
+--slot, the slot's token is read from `FLY_SLOT_TOKEN` instead. When a token is
+unset, fly runs on the caller's own login. On GitHub's runners, where
+`GITHUB_ACTIONS` is `true`, a missing token is an error instead.
 """
 
 from __future__ import annotations
@@ -48,16 +74,18 @@ import subprocess
 import sys
 import time
 import tomllib
+import traceback
 from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
-from typing import Any
+from typing import Any, NoReturn, TextIO
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 SETTINGS = Path(__file__).resolve().parent / "fly" / "preview-slots.toml"
 PREVIEW_CONFIG = Path(__file__).resolve().parent / "fly" / "preview.toml"
-DOCKERFILE = Path(__file__).resolve().parent / "Dockerfile"
+# The one file a deploy takes by name from the checkout it builds, as a path inside it.
+DOCKERFILE = Path("infra") / "Dockerfile"
 
 # Exit statuses besides 0, 1 for a failure, and argparse's 2.
 ALL_TAKEN = 3
@@ -70,6 +98,20 @@ GROUP_KEY = "fly_process_group"
 TOKEN_NAMES = ("FLY_API_TOKEN", "FLY_ACCESS_TOKEN")
 DB_TOKEN = "FLY_TOKEN_PREVIEWS_DB"
 APP_TOKEN = "FLY_TOKEN_PREVIEW_{slot}"
+# The one token `deploy --slot` reads, for whichever slot it is given.
+SLOT_TOKEN = "FLY_SLOT_TOKEN"
+# GitHub's runner reads some lines of a step's output as commands to it (actions/runner,
+# ActionCommand.cs and ActionCommandManager.cs): `::name::` when it starts a line once leading
+# whitespace is trimmed, and `##[name]` anywhere in a line. Commands such as set-output, add-mask and
+# add-matcher are still honoured. So every line of text this script didn't write all of itself goes
+# out through `say`: it splits the text where the runner would, puts a prefix that isn't blank before
+# each line, so none starts with `::`, and breaks every `##[` into `## [`.
+MESSAGE_PREFIX = "fly_previews: "
+# What goes before each line fly prints while it deploys.
+OUTPUT_PREFIX = "fly | "
+# Where the runner ends a line: a carriage return as well, which a build's progress lines use.
+LINE_END = re.compile(rb"\r\n|\r|\n")
+TEXT_LINE_END = re.compile(r"\r\n|\r|\n")
 READY_INTERVAL_S = 5
 # How often a claim asks whether the template has stopped.
 TEMPLATE_POLL_S = 5
@@ -174,9 +216,11 @@ class Settings:
 class Fly:
     """Runs fly against the apps the settings name, each with its own token, or prints what it would run."""
 
-    def __init__(self, settings: Settings, dry_run: bool) -> None:
+    def __init__(self, settings: Settings, dry_run: bool, slot_token_for: str | None = None) -> None:
         self.settings = settings
         self.dry_run = dry_run
+        # The app whose token is read from SLOT_TOKEN, not from its own name.
+        self.slot_token_for = slot_token_for
 
     def _app_of(self, command: Sequence[str]) -> str:
         apps = [command[i + 1] for i, arg in enumerate(command) if arg == "--app"]
@@ -192,11 +236,17 @@ class Fly:
         env = {
             name: value
             for name, value in os.environ.items()
-            if not name.startswith("FLY_TOKEN_") and name not in TOKEN_NAMES
+            if not name.startswith("FLY_TOKEN_") and name not in (*TOKEN_NAMES, SLOT_TOKEN)
         }
-        token = os.environ.get(self.settings.token_name(app))
+        name = SLOT_TOKEN if app == self.slot_token_for else self.settings.token_name(app)
+        token = os.environ.get(name)
         if token:
             env["FLY_API_TOKEN"] = token
+        elif os.environ.get("GITHUB_ACTIONS") == "true":
+            # A run on GitHub acts as the app or not at all, never as whatever login the runner has.
+            raise SystemExit(
+                f"{name} is empty, so nothing was run for {app}. On GitHub each app needs its token."
+            )
         else:
             # No token for this app: fly uses the caller's own login.
             env.update({name: os.environ[name] for name in TOKEN_NAMES if name in os.environ})
@@ -225,13 +275,26 @@ class Fly:
         return result
 
     def stream(self, *args: str) -> int:
-        """Run a long command whose output the caller should see as it comes, such as a deploy."""
+        """Run a long command whose output the caller should see as it comes, such as a deploy.
+
+        Each line it prints, on either stream, is printed behind OUTPUT_PREFIX. Returns fly's status.
+        """
         command = ["fly", *args]
         app = self._app_of(command)
         if self.dry_run:
             print(shlex.join(command))
             return 0
-        return subprocess.run(command, env=self._env(app), check=False).returncode
+        env = self._env(app)
+        with subprocess.Popen(command, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT) as running:
+            assert running.stdout is not None
+            pending = b""
+            while chunk := os.read(running.stdout.fileno(), 65536):
+                *lines, pending = LINE_END.split(pending + chunk)
+                for line in lines:
+                    print_fly_line(line)
+            if pending:
+                print_fly_line(pending)
+            return running.wait()
 
     def listed(self, kind: str, app: str) -> list[dict[str, Any]]:
         """`fly machine list` or `fly volumes list` as JSON. A dry run lists nothing."""
@@ -243,6 +306,21 @@ class Fly:
         return found
 
 
+def say(text: str, prefix: str = MESSAGE_PREFIX, *, file: TextIO | None = None) -> None:
+    """Print text that may hold what someone else wrote, so that no line of it is a command to the runner.
+
+    Standard error unless `file` is given. The prefix must not be blank.
+    """
+    assert prefix.strip(), "a blank prefix would let a line start with ::"
+    out = sys.stderr if file is None else file
+    for line in TEXT_LINE_END.split(text):
+        print(prefix + line.replace("##[", "## ["), file=out, flush=True)
+
+
+def print_fly_line(line: bytes) -> None:
+    say(line.decode(errors="replace"), OUTPUT_PREFIX, file=sys.stdout)
+
+
 def _field(entry: dict[str, Any], name: str) -> Any:
     return next((value for key, value in entry.items() if key.lower() == name), None)
 
@@ -250,6 +328,16 @@ def _field(entry: dict[str, Any], name: str) -> Any:
 def metadata(machine: dict[str, Any]) -> dict[str, str]:
     config = _field(machine, "config") or {}
     return {str(k): str(v) for k, v in (_field(config, "metadata") or {}).items()}
+
+
+def slot_name(value: str) -> str:
+    """A slot as the settings name it, such as 05."""
+    names = Settings.read().names()
+    if value not in names:
+        raise argparse.ArgumentTypeError(
+            f"the slot {value!r} isn't one of the {len(names)}, {names[0]} to {names[-1]}"
+        )
+    return value
 
 
 def pull_request(value: str) -> str:
@@ -322,15 +410,12 @@ def ownerless(settings: Settings, volumes: list[dict[str, Any]]) -> list[dict[st
 def sweep(fly: Fly) -> None:
     """Destroy the volumes that belong to nobody. `claim` and `release` do this first."""
     for volume in ownerless(fly.settings, fly.listed("volumes", fly.settings.db_app)):
-        print(
-            f"Removing {_field(volume, 'name')} {_field(volume, 'id')}, which belongs to nobody.",
-            file=sys.stderr,
-        )
+        say(f"Removing {_field(volume, 'name')} {_field(volume, 'id')}, which belongs to nobody.")
         try:
             destroy_volume(fly, str(_field(volume, "id")))
         except SystemExit as refused:
             # One leftover mustn't stop every pull request's claim and release.
-            print(f"Warning: {refused.code}", file=sys.stderr)
+            say(f"Warning: {refused.code}")
 
 
 def run_command(settings: Settings, slot: str, volume_id: str, pr: str) -> list[str]:
@@ -462,10 +547,9 @@ def wait_for_stopped_template(fly: Fly, deadline: float, announced: bool) -> boo
                 'this job again. infra/README.md, "The nightly copy", says more.'
             )
         if not announced:
-            print(
+            say(
                 f"The template machine {settings.template} is {state}: waiting for the nightly copy "
-                f"to finish, for up to {settings.template_wait_s} s.",
-                file=sys.stderr,
+                f"to finish, for up to {settings.template_wait_s} s."
             )
             announced = True
         time.sleep(min(TEMPLATE_POLL_S, max(0.0, deadline - time.monotonic())))
@@ -522,9 +606,9 @@ def take(fly: Fly, slot: str, template_id: str, pr: str) -> str | None:
         destroy_volume(fly, fork_id)
     except SystemExit as cleanup:
         # The first error is the one that matters; this one is said beside it.
-        print(f"Cleaning up slot {slot} failed too: {cleanup.code}", file=sys.stderr)
+        say(f"Cleaning up slot {slot} failed too: {cleanup.code}")
     if taken:
-        print(f"Slot {slot} was taken meanwhile; trying the next.", file=sys.stderr)
+        say(f"Slot {slot} was taken meanwhile; trying the next.")
         return None
     raise FlyError(f"Starting the database for slot {slot} failed: {started.stderr.strip()}")
 
@@ -551,9 +635,7 @@ def keep_one(fly: Fly, pr: str, machines: list[dict[str, Any]]) -> tuple[str, di
     """The pull request's slot. If it holds more than one, the lowest is kept and the rest freed."""
     held = held_by(fly.settings, machines, pr)
     for slot, database in held[1:]:
-        print(
-            f"Pull request {pr} holds slot {slot} as well as {held[0][0]}; freeing {slot}.", file=sys.stderr
-        )
+        say(f"Pull request {pr} holds slot {slot} as well as {held[0][0]}; freeing {slot}.")
         free(fly, slot, database)
     return held[0] if held else None
 
@@ -589,17 +671,51 @@ def claim(fly: Fly, pr: str, wait_s: int) -> str:
 
 def slot_of(fly: Fly, pr: str) -> str | None:
     if fly.dry_run:
-        print(
-            "Dry run: Fly is not asked, so slot 01 stands for the pull request's slot.",
-            file=sys.stderr,
-        )
+        say("Dry run: Fly is not asked, so slot 01 stands for the pull request's slot.")
         return "01"
     held = keep_one(fly, pr, fly.listed("machine", fly.settings.db_app))
     return held[0] if held else None
 
 
-def deploy_command(settings: Settings, slot: str, pr: str, commit: str) -> list[str]:
-    """Build the commit on Fly's builder and deploy it as one machine of the slot's app."""
+def _stays_inside(link: Path, tree: Path) -> bool:
+    try:
+        target = link.resolve(strict=True)
+    except (OSError, RuntimeError):
+        # It goes nowhere, or round in a ring.
+        return False
+    return target.is_relative_to(tree)
+
+
+def source_tree(given: str | None) -> Path:
+    """The checkout a deploy builds: this script's own, or another the caller names.
+
+    A named checkout is a pull request's, which nobody may have read. Nothing in it is
+    run here. Fly is given it as a folder to build, with its own Dockerfile, so what it
+    could still do is name a file of the runner's through a link. A link that leaves
+    the tree is refused, wherever in the tree it is.
+    """
+    if given is None:
+        return REPO_ROOT
+    tree = Path(given).resolve()
+    if not tree.is_dir():
+        raise SystemExit(f"{given!r} isn't a folder to build.")
+    # os.walk lists a link to a folder without going into it.
+    for folder, folders, files in os.walk(tree):
+        for name in (*folders, *files):
+            path = Path(folder) / name
+            if path.is_symlink() and not _stays_inside(path, tree):
+                raise SystemExit(
+                    f"{str(path.relative_to(tree))!r} in {str(tree)!r} is a link that leaves the tree "
+                    "or goes nowhere. "
+                    "A deploy builds only the tree's own files."
+                )
+    if not (tree / DOCKERFILE).is_file():
+        raise SystemExit(f"{str(DOCKERFILE)!r} isn't a file in {str(tree)!r}.")
+    return tree
+
+
+def deploy_command(settings: Settings, slot: str, pr: str, commit: str, tree: Path) -> list[str]:
+    """Build the tree on Fly's builder and deploy it as one machine of the slot's app."""
     app = settings.app(slot)
     env = {
         "FIELDCLUB_PUBLIC_URL": f"https://{app}.fly.dev",
@@ -611,7 +727,7 @@ def deploy_command(settings: Settings, slot: str, pr: str, commit: str) -> list[
     }
     return [
         "deploy",
-        str(REPO_ROOT),
+        str(tree),
         "--app",
         app,
         "--config",
@@ -619,9 +735,16 @@ def deploy_command(settings: Settings, slot: str, pr: str, commit: str) -> list[
         # Given here rather than in preview.toml, so it doesn't depend on
         # where fly resolves a path in the file from.
         "--dockerfile",
-        str(DOCKERFILE),
+        str(tree / DOCKERFILE),
         "--remote-only",
         "--ha=false",
+        # Fly's Depot builder with a cache of the app's own. flyctl 0.5.8 leaves Depot and its pooled
+        # builder to a choice on Fly's side by default, and uses the scope only when Depot is on and
+        # the pool is off. An organisation's shared cache would let a preview's build, through the
+        # Dockerfile's cache mounts, leave files that a live build then uses.
+        "--depot=true",
+        "--builder-pool=false",
+        "--depot-scope=app",
         # The apps' addresses are allocated once, at set-up.
         "--no-public-ips",
         "--image-label",
@@ -632,12 +755,15 @@ def deploy_command(settings: Settings, slot: str, pr: str, commit: str) -> list[
     ]
 
 
-def deploy(fly: Fly, pr: str, commit: str) -> int:
-    slot = slot_of(fly, pr)
+def deploy(fly: Fly, pr: str, commit: str, tree: Path, slot: str | None = None) -> int:
+    """Deploy to `slot`, or to the slot the pull request holds when none is given."""
+    if slot is None:
+        slot = slot_of(fly, pr)
     if slot is None:
         raise SystemExit(f"Pull request {pr} has no preview. Run `claim --pr {pr}` first.")
-    print(f"Deploying {commit} to {fly.settings.app(slot)}.", file=sys.stderr)
-    return fly.stream(*deploy_command(fly.settings, slot, pr, commit))
+    assert slot in fly.settings.names(), slot
+    say(f"Deploying {commit} to {fly.settings.app(slot)}.")
+    return fly.stream(*deploy_command(fly.settings, slot, pr, commit, tree))
 
 
 def free(fly: Fly, slot: str, database: dict[str, Any]) -> None:
@@ -668,7 +794,7 @@ def free(fly: Fly, slot: str, database: dict[str, Any]) -> None:
         try:
             destroy_volume(fly, str(_field(volume, "id")))
         except SystemExit as refused:
-            print(f"Warning: slot {slot} is free, but {refused.code}", file=sys.stderr)
+            say(f"Warning: slot {slot} is free, but {refused.code}")
 
 
 def release(fly: Fly, pr: str) -> None:
@@ -704,10 +830,17 @@ def status(fly: Fly) -> None:
         )
 
 
+class Parser(argparse.ArgumentParser):
+    """argparse, with its errors said through `say`: an error quotes back the value it refused."""
+
+    def error(self, message: str) -> NoReturn:
+        say(self.format_usage().strip())
+        say(f"{self.prog}: error: {message}")
+        raise SystemExit(2)
+
+
 def build_parser() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(
-        prog="fly_previews.py", description="Run OpenAntiquity's previews on Fly.io."
-    )
+    parser = Parser(prog="fly_previews.py", description="Run OpenAntiquity's previews on Fly.io.")
     parser.add_argument(
         "--dry-run",
         action="store_true",
@@ -719,6 +852,11 @@ def build_parser() -> argparse.ArgumentParser:
     )
     claim_parser.add_argument("--pr", type=pull_request, required=True)
     claim_parser.add_argument(
+        "--github-output",
+        action="store_true",
+        help="print slot= and url=, or full=true and exit 0, as lines for $GITHUB_OUTPUT",
+    )
+    claim_parser.add_argument(
         "--wait",
         type=int,
         help="seconds to wait for a new database (default: the settings' ready_wait_s)",
@@ -726,6 +864,14 @@ def build_parser() -> argparse.ArgumentParser:
     deploy_parser = commands.add_parser("deploy", help="deploy a commit to the pull request's slot")
     deploy_parser.add_argument("--pr", type=pull_request, required=True)
     deploy_parser.add_argument("--commit", required=True, help="the whole commit id to deploy")
+    deploy_parser.add_argument(
+        "--slot",
+        type=slot_name,
+        help="the slot to deploy to, as claim printed it, such as 05. The database app isn't asked",
+    )
+    deploy_parser.add_argument(
+        "--source", help="the checkout to build, when it isn't this script's own. It is treated as untrusted"
+    )
     commands.add_parser("release", help="give the pull request's slot up").add_argument(
         "--pr", type=pull_request, required=True
     )
@@ -734,8 +880,28 @@ def build_parser() -> argparse.ArgumentParser:
 
 
 def main(argv: Sequence[str] | None = None) -> int:
+    """Run one command. A failure's message goes out through `say`, and exits 1.
+
+    The statuses the commands give of their own stay: 2 for a usage error, 3 when `claim` finds all ten
+    taken, and fly's own from `deploy`.
+    """
+    try:
+        return dispatch(argv)
+    except SystemExit as stop:
+        if stop.code is None or isinstance(stop.code, int):
+            raise
+        say(str(stop.code))
+        return 1
+    except Exception:
+        say(traceback.format_exc())
+        return 1
+
+
+def dispatch(argv: Sequence[str] | None) -> int:
     args = build_parser().parse_args(argv)
-    fly = Fly(Settings.read(), dry_run=args.dry_run)
+    settings = Settings.read()
+    slot_app = settings.app(args.slot) if args.command == "deploy" and args.slot is not None else None
+    fly = Fly(settings, dry_run=args.dry_run, slot_token_for=slot_app)
     if args.command == "claim":
         wait_s = fly.settings.ready_wait_s if args.wait is None else args.wait
         try:
@@ -743,16 +909,22 @@ def main(argv: Sequence[str] | None = None) -> int:
         except SystemExit as stop:
             if stop.code != ALL_TAKEN:
                 raise
-            print(
-                f"All {fly.settings.slots} previews are taken, so pull request {args.pr} has none.",
-                file=sys.stderr,
-            )
+            say(f"All {fly.settings.slots} previews are taken, so pull request {args.pr} has none.")
+            if args.github_output:
+                print("full=true")
+                return 0
             return ALL_TAKEN
-        print(slot)
+        if args.github_output:
+            if slot not in fly.settings.names():
+                raise SystemExit(f"claim gave {slot!r}, which isn't a slot.")
+            print(f"slot={slot}")
+            print(f"url=https://{fly.settings.app(slot)}.fly.dev")
+        else:
+            print(slot)
     elif args.command == "deploy":
         if not COMMIT.fullmatch(args.commit):
             raise SystemExit(f"{args.commit!r} isn't a whole commit id. Give all 40 characters.")
-        return deploy(fly, args.pr, args.commit)
+        return deploy(fly, args.pr, args.commit, source_tree(args.source), args.slot)
     elif args.command == "release":
         release(fly, args.pr)
     else:
