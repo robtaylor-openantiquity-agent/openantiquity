@@ -39,7 +39,8 @@ command = [
 # The copy of the live database the previews use.
 site_database = "site"
 # What a nightly copy leaves while it runs: the copy half made, and the last
-# one set aside. A fork taken then holds them, and `claim` drops them.
+# one set aside. A copy that failed can leave them on a stopped template, so
+# `claim` drops them from every fork.
 leftover_databases = ["incoming", "site_old"]
 # `fly machine run` has no flag for these, so they go as --machine-config,
 # which merges with the other flags. Postgres gets time to stop cleanly.
@@ -50,3 +51,9 @@ stop_signal = "SIGINT"
 # template, whose fork starts with no recovery to do. A fork of a template
 # running mid-load took 103 s to replay its log in the trial.
 ready_wait_s = 300
+# How long, in seconds, `claim` waits for the template machine to stop
+# before it forks. A fork of a running template replays the log the
+# template wrote since its last checkpoint: on 2026-12-06 a fork taken
+# during the nightly copy had 1.8 GB to replay, which is hours. A copy
+# took nineteen minutes on 2026-12-05, and the workflow's job has 45.
+template_wait_s = 1500

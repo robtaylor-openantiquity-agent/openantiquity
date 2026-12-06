@@ -21,8 +21,9 @@
 # eight minutes. The template is woken after the dump, and the copy takes a
 # lock on it so that no other copy can run at once. The copy is restored into
 # `incoming`, counted again, and swapped for `site` in one transaction only
-# when the two listings are identical. A fork taken at any moment gets a whole
-# copy, the new one or the last good one. Then the template is stopped.
+# when the two listings are identical. Then the template is stopped, cleanly,
+# so a fork has no log to replay. A preview's claim forks only a stopped
+# template, because a fork taken during a copy has the copy's log to replay.
 #
 # It prints one line for each step, with the time in UTC, and never either
 # secret. The live password reaches the tools in PGPASSWORD, never on a

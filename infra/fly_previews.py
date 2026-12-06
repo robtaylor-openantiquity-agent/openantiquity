@@ -12,8 +12,9 @@
     uv run infra/fly_previews.py status
 
     claim     print the pull request's slot, 01 to 10, taking the lowest free
-              one if it has none: fork the template volume and start the
-              slot's database machine on the fork. Exits 3 when all ten are taken
+              one if it has none: once the template machine is stopped, fork
+              the template volume and start the slot's database machine on
+              the fork. Exits 3 when all ten are taken
     deploy    deploy the commit to the slot's app with infra/fly/preview.toml
     release   destroy the slot's app's machines, its database machine and its
               volumes. The app stays. A pull request with no slot is not an error
@@ -70,6 +71,11 @@ TOKEN_NAMES = ("FLY_API_TOKEN", "FLY_ACCESS_TOKEN")
 DB_TOKEN = "FLY_TOKEN_PREVIEWS_DB"
 APP_TOKEN = "FLY_TOKEN_PREVIEW_{slot}"
 READY_INTERVAL_S = 5
+# How often a claim asks whether the template has stopped.
+TEMPLATE_POLL_S = 5
+# What pg_isready prints for a server that is up but not yet taking
+# connections: starting up, shutting down, or in recovery.
+REJECTING = "rejecting connections"
 # A volume Fly still has attached just after its machine is destroyed is tried again.
 VOLUME_TRIES = 4
 VOLUME_RETRY_S = 2
@@ -105,6 +111,7 @@ class Settings:
     stop_timeout: str
     stop_signal: str
     ready_wait_s: int
+    template_wait_s: int
 
     @classmethod
     def read(cls, path: Path = SETTINGS) -> Settings:
@@ -127,6 +134,7 @@ class Settings:
             stop_timeout=db["stop_timeout"],
             stop_signal=db["stop_signal"],
             ready_wait_s=int(db["ready_wait_s"]),
+            template_wait_s=int(db["template_wait_s"]),
         )
         assert 1 <= settings.slots <= 99, "a slot is two digits"
         assert "@sha256:" in settings.image, "the database image is pinned by its digest"
@@ -135,6 +143,7 @@ class Settings:
         assert not settings.template.startswith("preview"), "the template's name is not a slot's"
         assert settings.site_database not in settings.leftover_databases, "the site's copy is never dropped"
         assert all(re.fullmatch(r"[a-z_]+", name) for name in settings.leftover_databases)
+        assert settings.template_wait_s >= 0, "the template's wait is a number of seconds"
         return settings
 
     def names(self) -> list[str]:
@@ -367,7 +376,7 @@ def in_database(
     )
 
 
-def wait_until_ready(fly: Fly, machine_id: str, wait_s: int) -> None:
+def wait_until_ready(fly: Fly, machine_id: str, wait_s: int, pr: str) -> None:
     deadline = time.monotonic() + wait_s
     while True:
         # A call that times out counts as not ready yet, and never runs past the deadline by much.
@@ -376,16 +385,26 @@ def wait_until_ready(fly: Fly, machine_id: str, wait_s: int) -> None:
         if answer.returncode == 0 and (fly.dry_run or "accepting connections" in answer.stdout):
             return
         if time.monotonic() >= deadline:
+            said = (answer.stdout + answer.stderr).strip() or "nothing"
+            if REJECTING in answer.stdout:
+                raise SystemExit(
+                    f"The database machine {machine_id} is still starting up after {wait_s} s: "
+                    f"pg_isready said {said}. It is most likely replaying the write-ahead log of a "
+                    "template that was running when it was forked, and may need hours. "
+                    f"`release --pr {pr}` and a new run give a clean one."
+                )
             raise SystemExit(
-                f"The database machine {machine_id} didn't pass pg_isready within {wait_s} s. "
-                f"It said: {(answer.stdout + answer.stderr).strip() or 'nothing'}"
+                f"The database machine {machine_id} didn't pass pg_isready within {wait_s} s. It said: {said}"
             )
         time.sleep(min(READY_INTERVAL_S, max(0.0, deadline - time.monotonic())))
 
 
-def prepare(fly: Fly, machine_id: str, wait_s: int) -> None:
-    """Wait for a new database, and drop what a nightly copy running when it was forked left."""
-    wait_until_ready(fly, machine_id, wait_s)
+def prepare(fly: Fly, machine_id: str, wait_s: int, pr: str) -> None:
+    """Wait for a new database, and drop what a nightly copy left.
+
+    A copy that failed can leave its databases on a stopped template.
+    """
+    wait_until_ready(fly, machine_id, wait_s, pr)
     for name in fly.settings.leftover_databases:
         sql = f"DROP DATABASE IF EXISTS {name} WITH (FORCE)"
         dropped = in_database(fly, machine_id, ["psql", "-U", "postgres", "-d", "postgres", "-c", sql])
@@ -401,6 +420,48 @@ def template_volume(fly: Fly) -> str:
     if len(found) != 1:
         raise SystemExit(f"{settings.db_app} has {len(found)} volumes named {settings.template}, not one.")
     return str(_field(found[0], "id"))
+
+
+def template_state(fly: Fly) -> str:
+    """The template machine's state, as `fly machine list` gives it."""
+    settings = fly.settings
+    found = [m for m in fly.listed("machine", settings.db_app) if _field(m, "name") == settings.template]
+    if len(found) != 1:
+        raise SystemExit(f"{settings.db_app} has {len(found)} machines named {settings.template}, not one.")
+    return str(_field(found[0], "state"))
+
+
+def wait_for_stopped_template(fly: Fly, deadline: float, announced: bool) -> bool:
+    """Return once the template machine is stopped, or stop the claim at `deadline`.
+
+    A fork of a running template's volume holds the log written since its last
+    checkpoint, and its Postgres replays all of it before it takes a connection:
+    on 2026-12-06 a fork taken mid-copy had 1.8 GB to replay at 0.1 MB a second.
+    A fork of a stopped template starts at once. The template could be woken in
+    the second or two between this reading and the fork; such a fork has only
+    seconds of log to replay, so that race is left.
+
+    Says once on standard error that it is waiting, and returns whether it has.
+    """
+    if fly.dry_run:
+        return announced
+    settings = fly.settings
+    while (state := template_state(fly)) != "stopped":
+        if time.monotonic() >= deadline:
+            raise SystemExit(
+                f"The template machine {settings.template} in {settings.db_app} is still {state} after "
+                f"{settings.template_wait_s} s, so nothing was made. A nightly copy may be at work, or "
+                "one may have been cut off before it could stop the template. Run the check again."
+            )
+        if not announced:
+            print(
+                f"The template machine {settings.template} is {state}: waiting for the nightly copy "
+                f"to finish, for up to {settings.template_wait_s} s.",
+                file=sys.stderr,
+            )
+            announced = True
+        time.sleep(min(TEMPLATE_POLL_S, max(0.0, deadline - time.monotonic())))
+    return announced
 
 
 def destroy_volume(fly: Fly, volume_id: str) -> None:
@@ -497,17 +558,21 @@ def claim(fly: Fly, pr: str, wait_s: int) -> str:
     if held is not None:
         # An earlier run may have died before its database was ready. Doing it again is harmless.
         slot, database = held
-        prepare(fly, str(_field(database, "id")), wait_s)
+        prepare(fly, str(_field(database, "id")), wait_s, pr)
         return slot
     taken = slot_machines(settings, machines)
     free_slots = [slot for slot in settings.names() if slot not in taken]
     if not free_slots:
         raise SystemExit(ALL_TAKEN)
     template_id = template_volume(fly)
+    deadline = time.monotonic() + settings.template_wait_s
+    announced = False
     for slot in free_slots:
+        # Read again for each slot: losing one to another pull request lets time pass.
+        announced = wait_for_stopped_template(fly, deadline, announced)
         machine_id = take(fly, slot, template_id, pr)
         if machine_id is not None:
-            prepare(fly, machine_id, wait_s)
+            prepare(fly, machine_id, wait_s, pr)
             return slot
         if fly.dry_run:
             break

@@ -7,6 +7,7 @@ records every call, with the token it was given.
 
 from __future__ import annotations
 
+import dataclasses
 import importlib.util
 import json
 import os
@@ -61,6 +62,15 @@ def fail(message):
 
 state["counter"] = state.get("counter", 0) + 1
 if args[:2] == ["machine", "list"]:
+    # The template shows its state as it is for this many listings, then stopped.
+    if "template_stops_after" in state:
+        if state["template_stops_after"] > 0:
+            state["template_stops_after"] -= 1
+        else:
+            del state["template_stops_after"]
+            for m in app["machines"]:
+                if m["name"] == "template":
+                    m["state"] = "stopped"
     print(json.dumps(app["machines"]))
 elif args[:2] == ["volumes", "list"]:
     print(json.dumps(app["volumes"]))
@@ -121,6 +131,10 @@ elif args[:2] == ["ssh", "console"]:
         elif state.get("not_ready"):
             print("/var/run/postgresql:5432 - no response")
             fail(2)
+        elif state.get("recovering"):
+            # What pg_isready prints for a server still in recovery.
+            print("/var/run/postgresql:5432 - rejecting connections")
+            fail(1)
         else:
             print("/var/run/postgresql:5432 - accepting connections")
     elif "DROP DATABASE" in command and state.get("fail_drop"):
@@ -137,12 +151,15 @@ save()
 
 
 def machine(
-    name: str, metadata: dict[str, str] | None = None, machine_id: str | None = None
+    name: str,
+    metadata: dict[str, str] | None = None,
+    machine_id: str | None = None,
+    state: str = "started",
 ) -> dict[str, Any]:
     return {
         "id": machine_id or f"id-{name}",
         "name": name,
-        "state": "started",
+        "state": state,
         "created_at": "2026-12-04T09:30:00Z",
         "config": {"metadata": metadata or {}},
     }
@@ -165,7 +182,8 @@ def slot_volume(slot: int, volume_id: str, minutes_old: int, attached: str | Non
     }
 
 
-TEMPLATE_MACHINE = machine("template", {"fly_process_group": "template"}, "id-template")
+# The template sleeps between nightly copies.
+TEMPLATE_MACHINE = machine("template", {"fly_process_group": "template"}, "id-template", "stopped")
 TEMPLATE_VOLUME = {
     "id": "vol_template",
     "name": "template",
@@ -207,6 +225,13 @@ class Fly:
     def add(self, app: str, kind: str, *entries: dict[str, Any]) -> None:
         state = self.read()
         state["apps"][app][kind].extend(entries)
+        self.write(state)
+
+    def template_state(self, value: str) -> None:
+        state = self.read()
+        for found in state["apps"][DB_APP]["machines"]:
+            if found["name"] == "template":
+                found["state"] = value
         self.write(state)
 
     def machines(self, app: str = DB_APP) -> list[dict[str, Any]]:
@@ -866,3 +891,122 @@ def test_a_hung_drop_fails_the_claim_and_says_so(fly: Fly, monkeypatch: pytest.M
 
     with pytest.raises(SystemExit, match="timed out"):
         claim_in_process(fly, monkeypatch)
+
+
+# A template that is running
+
+
+def test_a_copy_takes_less_than_the_template_wait_and_the_wait_less_than_the_job() -> None:
+    # A copy took nineteen minutes on 2026-12-05; the workflow's job has 45.
+    assert 19 * 60 < SETTINGS["database"]["template_wait_s"] < 45 * 60
+
+
+def claim_waiting(
+    fly: Fly, monkeypatch: pytest.MonkeyPatch, template_wait_s: int = 1500, pr: str = "42"
+) -> int:
+    """Run `claim` in this process, asking for the template's state every 0.05 s."""
+    script = load_script()
+    monkeypatch.setattr(script, "TEMPLATE_POLL_S", 0.05)
+    settings = dataclasses.replace(script.Settings.read(), template_wait_s=template_wait_s)
+    monkeypatch.setattr(script.Settings, "read", lambda *_: settings)
+    monkeypatch.setenv("PATH", f"{fly.bin}{os.pathsep}{os.environ['PATH']}")
+    monkeypatch.setenv("FAKE_FLY_STATE", str(fly.state_path))
+    monkeypatch.setenv("FAKE_FLY_LOG", str(fly.log))
+    return script.main(["claim", "--pr", pr])
+
+
+def machine_lists(fly: Fly) -> list[int]:
+    """Where in the calls each listing of the database app's machines falls."""
+    return [
+        i
+        for i, c in enumerate(fly.commands())
+        if c[:2] == ["machine", "list"] and flag(c, "--app") == [DB_APP]
+    ]
+
+
+def test_a_claim_forks_only_once_the_template_has_stopped(
+    fly: Fly, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    fly.template_state("started")
+    fly.update(template_stops_after=4)
+
+    assert claim_waiting(fly, monkeypatch) == 0
+
+    commands = fly.commands()
+    fork = commands.index(made(fly, "volumes", "fork")[0])
+    # The fifth listing is the first to show the template stopped, and the fork comes after it.
+    assert len([i for i in machine_lists(fly) if i < fork]) == 5
+    assert len(made(fly, "machine", "run")) == 1
+    out, err = capsys.readouterr()
+    # The workflow reads the slot from standard output, so it holds nothing else.
+    assert out == "01\n"
+    assert err.count("waiting for the nightly copy") == 1
+
+
+def test_a_template_that_never_stops_fails_the_claim_having_made_nothing(
+    fly: Fly, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    fly.template_state("started")
+
+    with pytest.raises(SystemExit) as stop:
+        claim_waiting(fly, monkeypatch, template_wait_s=1)
+
+    assert stop.value.code not in (0, None, ALL_TAKEN)
+    message = str(stop.value.code)
+    assert "template" in message
+    assert "still started" in message
+    assert made(fly, "volumes", "fork") == []
+    assert made(fly, "machine", "run") == []
+    assert [m["name"] for m in fly.machines()] == ["template"]
+    assert len(machine_lists(fly)) > 2
+
+
+def test_a_pull_request_that_holds_a_slot_does_not_wait_for_the_template(fly: Fly) -> None:
+    fly.template_state("started")
+    fly.add(DB_APP, "machines", slot_machine(4, 42))
+
+    result = run(fly, "claim", "--pr", "42")
+
+    assert result.returncode == 0, result.stderr
+    assert result.stdout == "04\n"
+    assert "waiting" not in result.stderr
+    assert made(fly, "volumes", "fork") == []
+
+
+@pytest.mark.parametrize("templates", [0, 2])
+def test_a_claim_with_no_template_machine_or_two_makes_nothing(fly: Fly, templates: int) -> None:
+    state = fly.read()
+    state["apps"][DB_APP]["machines"] = [
+        machine("template", machine_id=f"id-template-{n}", state="stopped") for n in range(templates)
+    ]
+    fly.write(state)
+
+    result = run(fly, "claim", "--pr", "42")
+
+    assert result.returncode not in (0, ALL_TAKEN)
+    assert f"{templates} machines named template" in result.stderr
+    assert made(fly, "volumes", "fork") == []
+    assert made(fly, "machine", "run") == []
+
+
+def test_the_template_is_read_again_before_a_second_slot_is_tried(fly: Fly) -> None:
+    fly.update(taken=["preview-01"])
+
+    result = run(fly, "claim", "--pr", "42")
+
+    assert result.returncode == 0, result.stderr
+    first, second = (fly.commands().index(c) for c in made(fly, "volumes", "fork"))
+    assert [i for i in machine_lists(fly) if first < i < second]
+
+
+def test_a_database_replaying_its_log_says_so_and_how_to_get_a_clean_one(fly: Fly) -> None:
+    fly.add(DB_APP, "machines", slot_machine(2, 42))
+    fly.update(recovering=True)
+
+    result = run(fly, "claim", "--pr", "42", "--wait", "0")
+
+    assert result.returncode not in (0, ALL_TAKEN)
+    assert "replaying" in result.stderr
+    assert "hours" in result.stderr
+    assert "release --pr 42" in result.stderr
+    assert [m["name"] for m in fly.machines()] == ["template", "preview-02"]
