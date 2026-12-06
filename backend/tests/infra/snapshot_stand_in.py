@@ -20,6 +20,8 @@ TOOL = Path(sys.argv[0]).name
 ARGS = sys.argv[1:]
 STATE = Path(os.environ["FAKE_STATE"])
 SNAPSHOT_ID = "00000003-0000001B-1"
+# The backend of the lock's session, as the server gives it.
+LOCK_PID = 4242
 
 
 def log(**extra: object) -> None:
@@ -87,6 +89,13 @@ def psql() -> int:
         return session()
     log()
     if "pg_ctl stop" in sql:
+        if os.environ.get("FAKE_NEVER_READY"):
+            print(f'psql: error: could not translate host name "{value("-h")}"', file=sys.stderr)
+            return 2
+        if os.environ.get("FAKE_LOCK_HELD"):
+            # Another copy holds the lock, so the stop leaves the template running.
+            print("NOTICE:  another copy holds the lock", file=sys.stderr)
+            return 0
         (STATE / "stopped").write_text(sql)
         if os.environ.get("FAKE_STOP") == "odd":
             print("ERROR:  permission denied to COPY to or from an external program", file=sys.stderr)
@@ -95,6 +104,9 @@ def psql() -> int:
         print("FATAL:  terminating connection due to administrator command", file=sys.stderr)
         print("server closed the connection unexpectedly", file=sys.stderr)
         return 2
+    if os.environ.get("FAKE_LOCK_LOST") and "lost its lock" in sql:
+        print("ERROR:  the copy lost its lock on the template", file=sys.stderr)
+        return 1
     fail = os.environ.get("FAKE_FAIL_SQL")
     if fail and fail in sql:
         print(f"psql: error: {target} refused", file=sys.stderr)
@@ -119,7 +131,10 @@ def session() -> int:
         elif "pg_try_advisory_lock" in line:
             asked = True
         elif line == "\\o" and asked and out is not None:
-            out.write_text("f\n" if os.environ.get("FAKE_LOCK_HELD") else "t\n")
+            if os.environ.get("FAKE_LOCK_SILENT"):
+                # The session ended before it answered.
+                break
+            out.write_text(f"{'false' if os.environ.get('FAKE_LOCK_HELD') else 'true'}|{LOCK_PID}\n")
         elif line == "\\q":
             break
     log(session=said)

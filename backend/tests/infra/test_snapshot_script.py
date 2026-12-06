@@ -10,9 +10,12 @@ reaches a database.
 
 from __future__ import annotations
 
+import contextlib
 import json
 import os
 import re
+import secrets
+import shutil
 import signal
 import stat
 import subprocess
@@ -33,7 +36,9 @@ DIRECT = "postgresql://reader@direct.abc123.flympg.net/fieldclub?sslmode=require
 TEMPLATE_PASSWORD = "t3mplate-pass"
 TEMPLATE_HOST = "template.process.openantiquity-previews-db.internal"
 TEMPLATE_WAKE = "openantiquity-previews-db.flycast"
-STOP = "COPY (SELECT 1) TO PROGRAM 'pg_ctl stop -m fast --no-wait'"
+STOP = "COPY (SELECT 1) TO PROGRAM ''pg_ctl stop -m fast --no-wait''"
+# The backend of the lock's session, as the stand-in gives it.
+LOCK_PID = "4242"
 
 # The live tables' counts inside the dump's snapshot, and the copy's.
 COUNTS = "findings|30\nrecords|1000\nuser_sessions|5\n"
@@ -100,11 +105,16 @@ def statements(tools: dict[str, Path]) -> list[str]:
 
 def work(tools: dict[str, Path]) -> list[str]:
     """The statements but the stop."""
-    return [statement for statement in statements(tools) if statement != STOP]
+    return [statement for statement in statements(tools) if STOP not in statement]
+
+
+def stops_sent(tools: dict[str, Path]) -> list[str]:
+    return [statement for statement in statements(tools) if STOP in statement]
 
 
 def stopped(tools: dict[str, Path]) -> bool:
-    return STOP in statements(tools)
+    """Whether the template was stopped: a stop was sent and no other copy held the lock."""
+    return (tools["state"] / "stopped").exists()
 
 
 def printed(result: subprocess.CompletedProcess[str]) -> str:
@@ -144,8 +154,11 @@ def test_a_good_run_swaps_the_copy_in_and_stops_the_template(tools: dict[str, Pa
     assert "ALTER DATABASE site RENAME TO site_old; ALTER DATABASE incoming RENAME TO site" in sql[swap]
     assert sql[swap + 1 :] == ["DROP DATABASE site_old WITH (FORCE)"]
     # A clean stop writes a checkpoint, so a fork has no log to replay.
-    assert statements(tools)[-1] == STOP
-    assert statements(tools).count(STOP) == 1
+    assert STOP in statements(tools)[-1]
+    assert len(stops_sent(tools)) == 1
+    # It stops the template unless another session than its own holds the lock.
+    assert f"pid <> {LOCK_PID}" in stops_sent(tools)[0]
+    assert stopped(tools)
     restored = [call for call in calls(tools) if call["tool"] == "pg_restore"]
     assert len(restored) == 1
     assert restored[0]["args"][-1] == str(tools["work"] / "dump")
@@ -298,11 +311,17 @@ def test_a_failure_after_the_swap_leaves_the_new_site_in_place(tools: dict[str, 
     assert "new copy is in place" in last_line(result)
 
 
-def test_a_template_that_never_wakes_is_left_alone(tools: dict[str, Path]) -> None:
+def test_a_template_that_never_wakes_is_asked_to_stop_and_said_to_be_maybe_running(
+    tools: dict[str, Path],
+) -> None:
+    # The knock may have started it, and nothing else would stop it.
     result = run(tools, FAKE_NEVER_READY="1")
 
     assert result.returncode != 0
-    assert statements(tools) == []
+    assert work(tools) == []
+    assert len(stops_sent(tools)) == 1
+    assert "may be left running" in result.stdout
+    assert "age check" in result.stdout
     assert "didn't answer" in last_line(result)
 
 
@@ -310,9 +329,41 @@ def test_a_copy_that_doesn_t_get_the_lock_touches_nothing(tools: dict[str, Path]
     result = run(tools, FAKE_LOCK_HELD="1")
 
     assert result.returncode != 0
-    assert statements(tools) == []
+    assert work(tools) == []
+    # The stop it sends leaves the template running for the copy that holds the lock.
     assert not stopped(tools)
-    assert "another copy" in last_line(result)
+    assert "another copy is at work" in last_line(result)
+
+
+def test_a_lock_that_couldn_t_be_asked_for_is_said_so(tools: dict[str, Path]) -> None:
+    result = run(tools, FAKE_LOCK_SILENT="1")
+
+    assert result.returncode != 0
+    assert work(tools) == []
+    assert stopped(tools)
+    assert "couldn't be asked for" in last_line(result)
+    assert "another copy" not in last_line(result)
+
+
+def test_the_swap_runs_only_while_the_copy_still_holds_its_lock(tools: dict[str, Path]) -> None:
+    run(tools)
+
+    swap = next(statement for statement in work(tools) if "RENAME" in statement)
+    check = swap.index("pg_locks")
+    assert check < swap.index("RENAME")
+    assert f"pid = {LOCK_PID}" in swap
+    assert "granted" in swap
+
+
+def test_a_copy_that_lost_its_lock_drops_nothing_more_and_leaves_the_template(tools: dict[str, Path]) -> None:
+    result = run(tools, FAKE_LOCK_LOST="1")
+
+    assert result.returncode != 0
+    sql = work(tools)
+    swap = next(i for i, statement in enumerate(sql) if "RENAME" in statement)
+    assert sql[swap + 1 :] == []
+    assert stops_sent(tools) == []
+    assert "lost its lock" in last_line(result)
 
 
 def test_the_stop_s_two_expected_messages_are_success(tools: dict[str, Path]) -> None:
@@ -399,3 +450,81 @@ def test_a_copy_stopped_by_its_time_limit_drops_incoming(tools: dict[str, Path])
     assert work(tools)[-1] == "DROP DATABASE IF EXISTS incoming WITH (FORCE)"
     assert stopped(tools)
     assert "signal" in out.splitlines()[-1]
+
+
+def test_a_failed_copy_removes_its_dump(tools: dict[str, Path]) -> None:
+    run(tools, FAKE_RESTORE_FAIL="1")
+
+    assert not (tools["work"] / "dump").exists()
+
+
+def test_a_backslash_in_the_live_password_reaches_the_dump_as_it_is(tools: dict[str, Path]) -> None:
+    address = "postgresql://reader:a%5Cnb%40c\\x@pgbouncer.abc123.flympg.net/fieldclub"
+
+    result = run(tools, DATABASE_URL=address)
+
+    assert result.returncode == 0, printed(result)
+    dumped = next(call for call in calls(tools) if call["tool"] == "pg_dump")
+    assert dumped["pgpassword"] == "a\\nb@c\\x"
+
+
+def test_the_copy_gives_way_to_a_migration_instead_of_holding_it_up_for_long(tools: dict[str, Path]) -> None:
+    run(tools)
+
+    live = next(call for call in calls(tools) if call["tool"] == "psql" and DIRECT in call["args"])
+    assert "SET lock_timeout = '1min';" in live["script"]
+    dumped = next(call for call in calls(tools) if call["tool"] == "pg_dump")
+    assert "--lock-wait-timeout=60s" in dumped["args"]
+
+
+# The test server, as conftest.py reaches it, in the form libpq takes.
+SERVER = os.environ.get(
+    "FIELDCLUB_TEST_SERVER_URL", "postgresql+psycopg://fieldclub:fieldclub@localhost:54329/fieldclub"
+).replace("+psycopg", "")
+
+
+def real_psql(database: str, *args: str) -> subprocess.CompletedProcess[str]:
+    address = SERVER.rsplit("/", 1)[0] + "/" + database
+    return subprocess.run(
+        ["psql", "-X", "-At", "-v", "ON_ERROR_STOP=1", "-d", address, *args],
+        capture_output=True,
+        text=True,
+        # Making and dropping a database waits for a checkpoint, which took over
+        # a minute on a server several suites were using at once.
+        timeout=300,
+        check=False,
+    )
+
+
+@pytest.mark.skipif(shutil.which("psql") is None, reason="psql isn't on the path")
+def test_the_counting_file_counts_a_real_database(tools: dict[str, Path]) -> None:
+    """The counts the copy compares, made by real psql: a partitioned table and a name that needs quoting."""
+    assert run(tools).returncode == 0
+    counting = tools["work"] / "counts.sql"
+    # Named as conftest.py names its databases, so a later session removes a leftover.
+    name = f"fieldclub_test_{os.getpid()}_{secrets.token_hex(4)}"
+    made = real_psql(SERVER.rsplit("/", 1)[1], "-c", f'CREATE DATABASE "{name}"')
+    assert made.returncode == 0, made.stderr
+    try:
+        filled = real_psql(
+            name,
+            "-c",
+            "CREATE TABLE findings (a int); INSERT INTO findings SELECT generate_series(1, 3); "
+            'CREATE TABLE "Odd Name" (a int); INSERT INTO "Odd Name" VALUES (1); '
+            "CREATE TABLE parted (a int) PARTITION BY RANGE (a); "
+            "CREATE TABLE parted_low PARTITION OF parted FOR VALUES FROM (0) TO (10); "
+            "INSERT INTO parted VALUES (1), (2); "
+            "CREATE SCHEMA elsewhere; CREATE TABLE elsewhere.unseen (a int);",
+        )
+        assert filled.returncode == 0, filled.stderr
+        listing = tools["work"] / "real.txt"
+
+        counted = real_psql(name, "-v", f"out={listing}", "-f", str(counting))
+
+        assert counted.returncode == 0, counted.stderr
+        assert listing.read_text().splitlines() == ["Odd Name|1", "findings|3", "parted|2", "parted_low|2"]
+    finally:
+        # A drop that outlasts the limit mustn't fail a test that passed: the
+        # next session's start removes a database of this name.
+        with contextlib.suppress(subprocess.TimeoutExpired):
+            real_psql(SERVER.rsplit("/", 1)[1], "-c", f'DROP DATABASE IF EXISTS "{name}" WITH (FORCE)')

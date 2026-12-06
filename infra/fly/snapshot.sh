@@ -36,10 +36,13 @@ wake_seconds="${SNAPSHOT_WAKE_SECONDS:-180}"
 # The copy's advisory lock on the template, held for the whole of its work.
 # fly_snapshot.py's `age` looks for it before it stops the template.
 LOCK_KEY=4507001
-STOP_SQL="COPY (SELECT 1) TO PROGRAM 'pg_ctl stop -m fast --no-wait'"
 made_incoming=""
-holds_lock=""
+# Set once the knock may have started the template, and when the copy finds its lock gone.
+woken=""
+lost_lock=""
 lock_pid=""
+# The server's backend that holds the lock for this copy, which the swap checks.
+lock_backend=0
 
 say() {
     printf '%s %s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$*"
@@ -68,15 +71,22 @@ template() {
 # Stop the template from inside, with a clean shutdown that writes a checkpoint,
 # so a fork taken later has no log to replay. The server ends the very session
 # that asks, so psql reports the program failed and the connection was ended:
-# that is the stop working.
+# that is the stop working. It stops the template only when no session but
+# this copy's own holds the lock: a copy that didn't get the lock leaves the
+# template to the one that did.
 stop_template() {
-    local said
-    if said="$(PGPASSWORD="$TEMPLATE_PGPASSWORD" psql -X -At -h "$TEMPLATE_HOST" -U postgres \
-        -d postgres -c "$STOP_SQL" 2>&1)" ||
+    local said status
+    said="$(PGPASSWORD="$TEMPLATE_PGPASSWORD" psql -X -At -h "$TEMPLATE_HOST" -U postgres -d postgres \
+        -c "DO \$\$BEGIN IF NOT EXISTS (SELECT FROM pg_locks WHERE locktype = 'advisory' AND objid = $LOCK_KEY AND granted AND pid <> $lock_backend) THEN EXECUTE 'COPY (SELECT 1) TO PROGRAM ''pg_ctl stop -m fast --no-wait'''; ELSE RAISE NOTICE 'another copy holds the lock'; END IF; END\$\$" 2>&1)"
+    status=$?
+    if grep -q 'another copy holds the lock' <<<"$said"; then
+        say "left the template running for the copy that holds its lock"
+    elif ((status == 0)) ||
         grep -q -E 'terminating connection due to administrator command|program "pg_ctl stop' <<<"$said"; then
         say "stopped the template"
     else
-        say "the template's stop gave an unexpected answer: $(redact <<<"$said" | head -n 1)"
+        say "the template's stop gave an unexpected answer: $(redact <<<"$said" | head -n 1)," \
+            "so the template may be left running, and the morning's age check stops it"
     fi
 }
 
@@ -91,13 +101,22 @@ take_lock() {
     # shellcheck disable=SC2153 # LOCK_PID is set by coproc
     lock_pid="$LOCK_PID"
     rm -f "$work/lock.txt"
-    printf '\\o %s\nSELECT pg_try_advisory_lock(%s);\n\\o\n' "$work/lock.txt" "$LOCK_KEY" >&"${LOCK[1]}"
+    printf "\\\\o %s\nSELECT pg_try_advisory_lock(%s)::text || '|' || pg_backend_pid();\n\\\\o\n" \
+        "$work/lock.txt" "$LOCK_KEY" >&"${LOCK[1]}"
     for _ in $(seq 1 300); do
         [[ -s "$work/lock.txt" ]] && break
         kill -0 "$lock_pid" 2>/dev/null || break
         sleep 0.1
     done
-    [[ "$(cat "$work/lock.txt" 2>/dev/null)" == t ]]
+    # `true|<backend>` when it got the lock, `false|<backend>` when another session holds it.
+    local answer
+    answer="$(cat "$work/lock.txt" 2>/dev/null)"
+    case "$answer" in
+        true\|*) lock_backend="${answer#true|}" ;;
+        false\|*) return 1 ;;
+        *) return 2 ;;
+    esac
+    [[ "$lock_backend" =~ ^[0-9]+$ ]] || return 2
 }
 
 # End the lock's session, if there is one. The stop may have ended it already.
@@ -111,11 +130,12 @@ end_lock_session() {
     fi
 }
 
-# However the copy ends: stop the template once if this copy holds the lock.
+# However the copy ends, once the knock may have started the template: stop
+# it, unless the copy lost its lock, when the template may be another copy's.
 finish() {
-    if [[ -n "$holds_lock" ]]; then
+    if [[ -n "$woken" && -z "$lost_lock" ]]; then
         stop_template
-        holds_lock=""
+        woken=""
     fi
     end_lock_session
 }
@@ -126,6 +146,7 @@ fail() {
         template -d postgres -c "DROP DATABASE IF EXISTS incoming WITH (FORCE)" || true
     fi
     finish
+    rm -rf "$work/dump"
     say "failed: $1"
     exit 1
 }
@@ -163,6 +184,8 @@ live_password=""
 if [[ "$credentials" == *:* ]]; then
     # Percent-encoded characters, as an address carries them, decoded.
     encoded="${credentials#*:}"
+    # A backslash in the password is kept as itself.
+    encoded="${encoded//\\/\\\\}"
     printf -v live_password '%b' "${encoded//%/\\x}"
 fi
 direct="$scheme://${credentials%%:*}@direct.${after_login#pgbouncer.}"
@@ -182,13 +205,16 @@ SELECT format('SELECT %L || %L || count(*) FROM public.%I', c.relname, '|', c.re
 \o
 SQL
 
-# The live session: the counts and the dump in one exported snapshot.
+# The live session: the counts and the dump in one exported snapshot. Its locks
+# last the dump's few minutes, and a deploy's schema step gives up on a lock
+# after five seconds, so neither waits on the other for more than a minute.
 cat >"$work/live.sql" <<SQL
 BEGIN TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY;
+SET lock_timeout = '1min';
 SELECT pg_export_snapshot() AS snapshot \\gset
 \\setenv SNAPSHOT_ID :snapshot
 \\i $work/counts.sql
-\\! pg_dump --snapshot="\$SNAPSHOT_ID" -d "\$LIVE_ADDRESS" -Fd -j 2 -Z zstd:3 --no-owner --no-privileges --exclude-extension=pg_stat_monitor --exclude-extension=pgaudit -f '$work/dump' >'$work/dump.log' 2>&1; echo \$? >'$work/dump.status'
+\\! pg_dump --snapshot="\$SNAPSHOT_ID" --lock-wait-timeout=60s -d "\$LIVE_ADDRESS" -Fd -j 2 -Z zstd:3 --no-owner --no-privileges --exclude-extension=pg_stat_monitor --exclude-extension=pgaudit -f '$work/dump' >'$work/dump.log' 2>&1; echo \$? >'$work/dump.status'
 COMMIT;
 SQL
 
@@ -205,9 +231,14 @@ fi
 say "dumped $(du -sh "$work/dump" | awk '{print $1}') and counted $(wc -l <"$work/live.txt" | tr -d ' ') tables"
 
 say "waking the template"
+woken=yes
 wake_template || fail "the template didn't answer within $wake_seconds seconds"
-take_lock || fail "another copy is at work on the template, so this one touches nothing"
-holds_lock=yes
+take_lock
+case $? in
+    0) ;;
+    1) fail "another copy is at work on the template, so this one touches nothing" ;;
+    *) fail "the lock couldn't be asked for, so this copy touches nothing" ;;
+esac
 
 say "making incoming on the template"
 template -d postgres -c "DROP DATABASE IF EXISTS incoming WITH (FORCE)" ||
@@ -246,10 +277,19 @@ if [[ -s "$work/site.txt" ]]; then
     swap="ALTER DATABASE site RENAME TO site_old; $swap"
 fi
 say "swapping incoming in for site"
-# Nothing may be connected to a database that is renamed. One statement string
-# is one transaction: both names change, or neither does.
-template -d postgres -c "SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE datname IN ('site', 'incoming') AND pid <> pg_backend_pid(); $swap" ||
+# One statement string is one transaction: both names change, or neither does.
+# It goes on only while this copy's session still holds the lock, which a
+# restart of the template would have ended. Nothing may be connected to a
+# database that is renamed.
+if ! template -d postgres -c "DO \$\$BEGIN IF NOT EXISTS (SELECT FROM pg_locks WHERE locktype = 'advisory' AND objid = $LOCK_KEY AND granted AND pid = $lock_backend) THEN RAISE EXCEPTION 'the copy lost its lock on the template'; END IF; END\$\$; SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE datname IN ('site', 'incoming') AND pid <> pg_backend_pid(); $swap"; then
+    if grep -q 'lost its lock' "$work/tool.log"; then
+        # `incoming`, and the template itself, may now be another copy's.
+        made_incoming=""
+        lost_lock=yes
+        fail "the copy lost its lock on the template, so it drops nothing more and leaves the template as it is"
+    fi
     fail "incoming couldn't be swapped in for site"
+fi
 made_incoming=""
 
 if [[ -s "$work/site.txt" ]]; then
