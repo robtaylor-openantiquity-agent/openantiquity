@@ -29,7 +29,7 @@ The plan serves [v1-england.md](v1-england.md) and the decisions on accounts ([0
 - WS14 to WS18 Legal steps before launch: to do. The operating entity isn't chosen yet, and several steps wait on it.
 - WS19 Courtesy notices: to do.
 - WS20 Pull-request previews: in progress. On 2026-12-06 the owner confirmed three grants, set the storage key's role and made the previews' sign-in clients. One check and one step with no date are left.
-- WS21 Issue agent: to do. Three settings on GitHub wait for the owner's yes, and the agent needs a token the owner makes.
+- WS21 Issue agent: the owner's steps were taken on 2026-12-06. One setting is made later, with the change to the previews' workflow.
 
 ## How to use this plan
 
@@ -1097,14 +1097,19 @@ One more step has no date. Before anyone but the owner can push a branch to the 
 
 ### WS21 — Issue agent: three settings and a token
 
-**Status:** To do. Nothing is built, and the plan is proposed.
+**Status:** In progress. The owner said yes to the three settings and made the token on 2026-12-06. One setting and the two checks are left, and neither needs the owner.
 
-An agent looks at an issue when a maintainer labels it, and pushes a branch for a maintainer to read ([the plan](issue-agent.md)). Four of its steps are the owner's.
+An agent looks at an issue when a maintainer labels it, and pushes a branch for a maintainer to read ([the plan](issue-agent.md)). Four of its steps were the owner's.
 
-- **A ruleset on `main`.** It blocks pushes, force pushes and deletion for everyone but the owner. The main session makes it on the owner's yes.
-- **A limit on the `preview` environment.** Only runs from `main` read its eleven tokens. The main session makes it on the owner's yes.
-- **An environment `agent`**, limited the same way, to hold the agent's token. The main session makes it on the owner's yes.
-- **The token.** The owner runs `claude setup-token` and puts the value in `.env` as `CLAUDE_CODE_OAUTH_TOKEN`, or makes an API key in a Console workspace with a spending limit and puts it there as `ANTHROPIC_API_KEY`. The plan says what each choice risks. The main session pipes the value to the `agent` environment without reading it.
+Done on 2026-12-06:
+
+- **A ruleset on `main`.** `main: only the owner updates` refuses an update, a force push or a deletion of `main` from anyone but a repository admin.
+- **An environment `agent`**, which only runs from `main` can use.
+- **The token.** The owner ran `claude setup-token` and put the value in `.env` as `CLAUDE_CODE_OAUTH_TOKEN`. It was piped to the `agent` environment unread. The owner chose the login token over an API key after being told what a leaked token would cost.
+
+Left, with the owner's yes already given:
+
+- **A limit on the `preview` environment**, so that only runs from `main` read its eleven tokens. It is made when the previews' workflow changes ([the plan](issue-agent.md), WS2), since it would stop today's workflow.
 
 **Deliverables:**
 

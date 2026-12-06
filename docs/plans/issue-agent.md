@@ -1,6 +1,6 @@
 # Plan — Issue agent: a maintainer's label sends an issue to an agent, and a preview shows the fix before it lands
 
-**Status:** Proposed. Nothing is built. The plan waits for the owner's answers under "Waiting on the owner".
+**Status:** Active. The owner agreed the settings and made the token on 2026-12-06. A ruleset protects `main`, and the token is in an environment only `main` can read. No workflow is built.
 
 <!--
 Status lifecycle:
@@ -17,22 +17,23 @@ so links to and from it are repointed.
 
 A bug or an enhancement raised on GitHub is looked at by an agent once a maintainer labels it. The agent confirms a bug with a failing test before it fixes it, and agrees the approach to an enhancement in the issue before it builds it. It pushes a branch. A maintainer reads the branch and opens the pull request, and the pull request's preview lets the reporter check the change before it lands.
 
-No decision record covers this yet. WS0 writes one when the owner has answered.
+No decision record covers this yet. WS0 writes one.
 
 ## Prerequisites
 
 - Previews run for pull requests from the repository's own branches ([Decision 0045](../architecture/decisions/0045-a-maintainer-s-pull-request-gets-a-preview-at-one-of-ten-fixed-addresses-with-a-database-forked-from-a-nightly-copy-of-the-live-one.md)).
 - Decision 0045 set a condition for the day anyone but the owner can push a branch: the `preview` environment asks for approval before a run reads its tokens, or the workflow runs the previews script from `main` and only builds the pull request's code. An agent that pushes branches is that day. WS2 meets the condition and lands before WS4 is switched on.
 - The owner chose three things on 2026-12-06. A maintainer's label starts the agent writing code. The agent runs Claude models only. The owner's own Claude login pays for the runs, and an API key replaces it if the runs use too much of the plan.
+- The owner agreed to three settings on GitHub on 2026-12-06 and made the login token that day, after being told what a leaked token would cost ("What this design doesn't cover").
 - Every change to GitHub's settings or secrets is made in the main session, on the owner's word, never by a sub-agent.
 
 ## Where things stand (2026-12-06)
 
 - WS0 The decision record: not written.
-- WS1 Settings, labels and forms: not started. Three settings wait for the owner's yes.
+- WS1 Settings, labels and forms: two of the three settings were made on 2026-12-06, and the owner's token is in the `agent` environment. The limit on the `preview` environment waits for WS2. Labels and forms aren't made.
 - WS2 Previews run from `main`: not started.
 - WS3 The look run: not started.
-- WS4 The fix run: not started. It also waits for the owner's token.
+- WS4 The fix run: not started.
 - WS5 Checks and review on the agent's branch: not started.
 
 ## How it will work
@@ -66,21 +67,15 @@ An enhancement follows the same steps, with one difference at step 2. The agent 
 
 ### What this design doesn't cover
 
-- **A leaked login token.** The fix run holds the owner's login token while it reads an issue's text and runs the repository's tests. A crafted issue could try to make the agent send the token out. The run strips the token from the processes it starts, allows only named commands, and starts only after a maintainer has read the issue. If the token leaked anyway, it would give its holder the owner's plan until it is revoked or its year ends. An API key in a workspace with a spending limit would cap the loss at the limit and can be revoked in the Console. How a login token is revoked isn't known yet, and WS1 finds out before the token is made.
+- **A leaked login token.** The fix run holds the owner's login token while it reads an issue's text and runs the repository's tests. A crafted issue could try to make the agent send the token out. The run strips the token from the processes it starts, allows only named commands, and starts only after a maintainer has read the issue. If the token leaked anyway, it would give its holder the owner's plan until it is revoked or its year ends. An API key in a workspace with a spending limit would cap the loss at the limit and can be revoked in the Console. How a login token is revoked isn't known yet. WS1 finds out and writes it in the runbook.
 - **Reporters signing in on a preview.** Decision 0045's other condition applies before anyone but the owner has an account: the privacy notice says copies are made for testing, or the nightly copy leaves out what the site serves to nobody. Until then a reporter checks a preview without signing in.
 - **A first look without a maintainer.** It would need an API key and a job that can only read, comment and label. It is left out until labelling each issue is a chore.
-
-## Waiting on the owner
-
-1. **Three settings on GitHub.** A ruleset on `main` that blocks pushes, force pushes and deletion for everyone but the owner. A limit on the `preview` environment so that only runs from `main` read its tokens. A new environment `agent`, limited the same way, to hold the login token.
-2. **The login token.** The owner runs `claude setup-token` and puts the value in `.env` as `CLAUDE_CODE_OAUTH_TOKEN`. The main session pipes it to the `agent` environment without reading it.
-3. **Login token or API key**, given the leak described above.
 
 ## Workstreams
 
 ### WS0 — The decision record
 
-**Status:** Not started. Waits for the owner's answers.
+**Status:** Not started.
 
 One record for what was chosen and why: every run starts with a maintainer, the agent pushes with `GITHUB_TOKEN`, previews run from `main`, and the owner's login pays. Pull request 37 holds drafts numbered 0046 to 0071, so the record takes its number after that pull request's fate is known.
 
@@ -91,11 +86,12 @@ One record for what was chosen and why: every run starts with a maintainer, the 
 
 ### WS1 — Settings, labels and forms
 
-**Status:** Not started. The three settings wait for the owner's yes.
+**Status:** In flight. Made on 2026-12-06, on the owner's yes: the ruleset `main: only the owner updates`, which refuses an update, a force push or a deletion of `main` from anyone but a repository admin, and the environment `agent`, which only runs from `main` can use and which holds `CLAUDE_CODE_OAUTH_TOKEN`. The limit on the `preview` environment is made when WS2 lands. Today's `preview.yml` runs on `pull_request`, and the limit would refuse every such run, including the one that gives a closed pull request's slot back.
 
 **Deliverables:**
 
-- The three settings under "Waiting on the owner".
+- Three settings: the ruleset on `main`, the `agent` environment limited to `main`, and the same limit on the `preview` environment.
+- The agent's token in the `agent` environment. The owner makes it with `claude setup-token` and keeps it in `.env` as `CLAUDE_CODE_OAUTH_TOKEN`, and `var/handoff/tools/env_to_gh_secret.py` pipes it across unread.
 - Labels `agent:look` and `agent:fix` for issues and `preview` for pull requests.
 - Issue forms for a bug and an enhancement under `.github/ISSUE_TEMPLATE/`. The bug form asks for the steps, what happened, what was expected and the address of the page. Both say that an AI agent may answer and that a maintainer starts it.
 - A note in `infra/README.md` on how the login token is made, renewed after its year and revoked.
