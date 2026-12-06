@@ -1,6 +1,6 @@
 # Plan — Pull-request previews: a maintainer's pull request deploys a preview of the whole site
 
-**Status:** Active. Previews have run since 2026-12-06, for every pull request from 36 on that changed code. Four things are open. Sign-in and terrain on a preview each wait on a step of the owner's, a claim made during the nightly copy fails until the fix on the branch `claim-waits` lands, and the copy hasn't yet run two nights by itself.
+**Status:** Active. Previews have run since 2026-12-06, for every pull request from 36 on that changed code. Three things are open. Sign-in and terrain on a preview each wait on a step of the owner's, and the copy hasn't yet run two nights by itself.
 
 <!--
 Status lifecycle:
@@ -27,7 +27,7 @@ A pull request from a branch of the repository gets a preview of the whole site 
 
 - WS1 The rest of the trial: done, except sign-in and terrain on a preview, which wait for the owner's two steps in WS5. The spike stays Open until both are seen.
 - WS2 The template and the nightly copy: built, landed and scheduled. Three whole copies ran on 2026-12-05 and 2026-12-06, two started by hand and one by `schedule`, and the daily machine `copy` exists. It hasn't yet run two nights by itself.
-- WS3 The previews script and the workflow: built, landed and running. Three of its four exit criteria are met. No pull request from a fork has tried the fourth. One fault found on 2026-12-06 is being fixed on the branch `claim-waits`: a claim made while the nightly copy runs forks the template in the middle of a restore, and its database then needs hours to replay the log.
+- WS3 The previews script and the workflow: built, landed and running. Three of its four exit criteria are met. No pull request from a fork has tried the fourth. One fault found on 2026-12-06 was fixed the same day: a claim made while the nightly copy ran forked the template in the middle of a restore, and its database then needed hours to replay the log. A claim now waits for the template to stop.
 - WS4 A preview says that it is one: done. It landed as pull request 35 and has been live since 2026-12-06.
 - WS5 Set-up: done, except two steps that are the owner's: the sign-in clients, and the storage key's leave to read the elevation bucket.
 - WS6 Documents: done, except Decision 0045's status, which waits for the owner to read what the trial changed.
@@ -60,13 +60,13 @@ Each answer goes in the spike's Findings as it is found. Decision 0045 is still 
 
 ### WS2 — The template and the nightly copy
 
-**Status:** Built and running. `infra/fly/snapshot.sh` makes the copy, `infra/fly_snapshot.py` keeps its daily machine and reads the template's age, and `template-check.yml` raises an issue when the template is more than two days old. The runbook is `infra/README.md`, "The nightly copy". The machine `copy` was made on 2026-12-06 and its first copy ran at once. The second exit criterion was met that day: pull request 36's preview answered with the live site's 30 findings. The first waits for two nights.
+**Status:** Built and running. `infra/fly/snapshot.sh` makes the copy, `infra/fly_snapshot.py` keeps its daily machine and reads the template's age, and `template-check.yml` raises an issue when the template is more than two days old. The runbook is `infra/README.md`, "The nightly copy". The check failed on its first run on GitHub, by hand on 2026-12-06, because the runner had `flyctl` and no `fly`. It has passed since the workflow links the two. The machine `copy` was made on 2026-12-06 and its first copy ran at once. The second exit criterion was met that day: pull request 36's preview answered with the live site's 30 findings. The first waits for two nights.
 
 **Deliverables:**
 
 - The nightly copy as a scheduled machine in `openantiquity-snapshot`, made and kept up to date by a script in `infra/`, in the manner of `infra/fly_jobs.py`: settings in a file under `infra/fly/`, `--dry-run`, and no secret read by the script.
 - The image pinned by its digest. The trial ran `postgis/postgis:17-3.6`, which Fly's mirror gave as `sha256:5d4c5c5d10b415bec52b0b9cea1ae93ace3a451ff10ab8f8974988e336274452`.
-- A copy that either replaces the template whole or leaves the last good one in place. A fork taken while a copy runs has the copy's log to replay, which was on course to take hours when it happened on 2026-12-06. So a claim is to wait for the template to stop (WS3).
+- A copy that either replaces the template whole or leaves the last good one in place. A fork taken while a copy runs has the copy's log to replay, which was on course to take hours when it happened on 2026-12-06. So a claim waits for the template to stop (WS3).
 - A way to see the template's age, and something that tells the owner when it is more than two days old, as `refresh-check.yml` does for the source refresh.
 - Tests in `backend/tests/infra/`, each against a stand-in for the command it drives.
 
