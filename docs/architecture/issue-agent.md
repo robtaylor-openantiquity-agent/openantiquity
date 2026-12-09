@@ -178,7 +178,6 @@ The token is the owner's Claude login token, made with `claude setup-token`, and
 
 | Part | Gap | Tracking |
 |---|---|---|
-| The lockdown on GitHub's runner | The look run has answered test issues on GitHub, so each call works with its job's token and the answer arrives in the execution file. Whether `--restricted` and `--tools` took effect there isn't shown: the action's log leaves them out, and the self-test hasn't yet run on GitHub | [Plan: issue agent](../plans/issue-agent.md), WS3 |
 | The fix run | `agent:fix` isn't built: no workflow writes code for an issue | [Plan: issue agent](../plans/issue-agent.md), WS4 |
 | The decision record | No decision record covers the issue agent | [Plan: issue agent](../plans/issue-agent.md), WS0 |
 

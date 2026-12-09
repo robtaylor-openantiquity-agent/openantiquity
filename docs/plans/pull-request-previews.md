@@ -1,6 +1,6 @@
 # Plan — Pull-request previews: a maintainer's pull request deploys a preview of the whole site
 
-**Status:** Active. Previews have run since 2026-12-06, for every pull request from 36 on that changed code. Sign-in has worked on a preview since that evening, and the workflow has run from `main` since that night. Three things are open. The copy hasn't yet run two nights by itself, no OpenStreetMap sign-in on a preview has yet opened an account that was already on the live site, and four of WS7's exit criteria haven't been seen in full on GitHub.
+**Status:** Active. Previews have run since 2026-12-06, for every pull request from 36 on that changed code. Sign-in has worked on a preview since that evening, and the workflow has run from `main` since that night. The nightly copy has run by itself each night since 2026-12-07. Two things are open. No OpenStreetMap sign-in on a preview has yet opened an account that was already on the live site, and the live site hasn't yet been built with the cache flags, which is the last of WS7's exit criteria.
 
 <!--
 Status lifecycle:
@@ -26,12 +26,12 @@ A pull request from a branch of the repository gets a preview of the whole site 
 ## Where things stand (2026-12-06)
 
 - WS1 The rest of the trial: done, except one check. Terrain and sign-in were each seen on a preview on 2026-12-06, and the spike is resolved. No OpenStreetMap sign-in has yet opened an account that was already on the live site. One thing wasn't measured: what the template's turned-down write-ahead logging saves on the restore.
-- WS2 The template and the nightly copy: built, landed and scheduled. Three whole copies ran on 2026-12-05 and 2026-12-06, two started by hand and one by `schedule`, and the daily machine `copy` exists. The morning check ran on its own schedule for the first time on 2026-12-06 and found the template 6.5 hours old. The copy it found was the one `schedule` started at 01:20 UTC when it made the machine: Fly hasn't yet started `copy` by itself, so it hasn't yet run two nights by itself.
+- WS2 The template and the nightly copy: built, landed and scheduled. Three whole copies ran on 2026-12-05 and 2026-12-06, two started by hand and one by `schedule`, and the daily machine `copy` exists. The morning check ran on its own schedule for the first time on 2026-12-06 and found the template 6.5 hours old. The copy it found was the one `schedule` started at 01:20 UTC when it made the machine: Fly had not then started `copy` by itself. It has since, on three nights running. The morning checks of 2026-12-07, 2026-12-08 and 2026-12-09 each found a template copied at 01:20 UTC that day, and the machine's events show the last two starts, each ending about 19 minutes later.
 - WS3 The previews script and the workflow: built, landed and running. Three of its four exit criteria are met. No pull request from a fork has tried the fourth. One fault found on 2026-12-06 was fixed the same day: a claim made while the nightly copy ran forked the template in the middle of a restore, and its database then needed hours to replay the log. A claim now waits for the template to stop. The workflow now runs from `main` and treats the pull request's tree as data, and hasn't run on GitHub in that form yet (WS7).
 - WS4 A preview says that it is one: done. It landed as pull request 35 and has been live since 2026-12-06.
 - WS5 Set-up: done. On 2026-12-06 the owner confirmed the three grants, gave the storage key its role on the elevation bucket and made the two sign-in clients, whose values went on the ten apps the same day.
 - WS6 Documents: done.
-- WS7 Previews that commits nobody with write access pushed can't start: live since the night of 2026-12-06. Three of its seven exit criteria have been seen on GitHub in full and two in part. Decision 0045's condition about who can push a branch waits on the rest.
+- WS7 Previews that commits nobody with write access pushed can't start: live since the night of 2026-12-06. Six of its seven exit criteria have been seen on GitHub. The seventh waits for the live site's next deploy, and so does Decision 0045's condition about who can push a branch.
 
 ## Workstreams
 
@@ -61,7 +61,7 @@ Each answer goes in the spike's Findings as it is found. Decision 0045 has been 
 
 ### WS2 — The template and the nightly copy
 
-**Status:** Built and running. `infra/fly/snapshot.sh` makes the copy, `infra/fly_snapshot.py` keeps its daily machine and reads the template's age, and `template-check.yml` raises an issue when the template is more than two days old. The runbook is `infra/README.md`, "The nightly copy". The check failed on its first run on GitHub, by hand on 2026-12-06, because the runner had `flyctl` and no `fly`. It has passed since the workflow links the two. The machine `copy` was made on 2026-12-06 and its first copy ran at once. The second exit criterion was met that day: pull request 36's preview answered with the live site's 30 findings. The first waits for two nights.
+**Status:** Built and running. `infra/fly/snapshot.sh` makes the copy, `infra/fly_snapshot.py` keeps its daily machine and reads the template's age, and `template-check.yml` raises an issue when the template is more than two days old. The runbook is `infra/README.md`, "The nightly copy". The check failed on its first run on GitHub, by hand on 2026-12-06, because the runner had `flyctl` and no `fly`. It has passed since the workflow links the two. The machine `copy` was made on 2026-12-06 and its first copy ran at once. The second exit criterion was met that day: pull request 36's preview answered with the live site's 30 findings. The first was met on 2026-12-08: Fly started the copy by itself at 01:20 UTC on 2026-12-07, 2026-12-08 and 2026-12-09, and each morning's check found a template 6.5 hours old.
 
 **Deliverables:**
 
@@ -73,7 +73,7 @@ Each answer goes in the spike's Findings as it is found. Decision 0045 has been 
 
 **Exit criteria:**
 
-- The template is refreshed on two nights running with nobody's help.
+- The template is refreshed on two nights running with nobody's help. Seen on the three nights from 2026-12-07.
 - A fork of it starts a database with the live site's findings in it.
 
 ### WS3 — The previews script and the workflow
@@ -165,14 +165,17 @@ The sign-in clients were the last step, and only the owner could take it. On 202
 
 ### WS7 — Previews that commits nobody with write access pushed can't start
 
-**Status:** In flight. It landed on `main` on 2026-12-06 as `819af49`, and the limit on the `preview` environment was made in the same step. The policy for `preview.yml` was narrowed to `pull_request_target` alone that night, once the workflow had run on it. Three exit criteria below have been seen on GitHub in full and two in part. Decision 0045's condition about who can push a branch isn't met until the rest have.
+**Status:** In flight. It landed on `main` on 2026-12-06 as `819af49`, and the limit on the `preview` environment was made in the same step. The policy for `preview.yml` was narrowed to `pull_request_target` alone that night, once the workflow had run on it. Six of the seven exit criteria below have been seen on GitHub. The seventh has been seen for previews and waits for the live site's next deploy, and Decision 0045's condition about who can push a branch isn't met until then.
 
-Seen on GitHub that night:
+Seen on GitHub that night, and the last on 2026-12-09:
 
 - The `preview` label on pull request 39 deployed its head commit to slot 02 and came off, and the comment named the whole commit.
 - Pull request 53 was a trial from the branch `claude/trial/preview-from-main`, opened by the owner. It got the comment that asks for the label, and its run skipped `slots` and `deploy`. Its branch changed what `infra/fly_previews.py` prints when it deploys and added a variable to `infra/fly/preview.toml`. The label then deployed it to slot 05 with `main`'s copies of both. The log holds `main`'s line and not the branch's, Fly validated `trusted/infra/fly/preview.toml`, and the machine has no such variable. Closing the pull request emptied the slot, and reopening it asked for the label again. It was closed unmerged.
 - A workflow on the trial branch `trial/environment-refused` named the `preview` and `agent` environments on a push. GitHub refused both jobs before a step ran. Its message for the first was `Branch "trial/environment-refused" is not allowed to deploy to preview due to environment protection rules.`
 - Both deploys built with Fly's Depot builder. Neither had a cached step, each being the first build in its app's own cache.
+- Pull request 54, pushed by the owner to a branch outside `claude/`, got its preview on slot 05 without a label, and the comment named the whole commit. It was the second build in that app's cache, and 20 of its steps came from the cache.
+- Pull request 53 was reopened and given the label, and its branch was brought up to `main` with "Update branch" while that run was deploying. The new run waited two and a half minutes for the deploy to end, then asked for the label for the new head.
+- On 2026-12-09 pull request 53 was closed while the label's run was deploying, and the label `invalid` was added while the closing run waited. The run for `invalid` skipped every job. The closing run stayed waiting, and released the slot once the deploy had ended.
 
 Decision 0045 accepted that the workflow ran the pull request's own copy of the previews script with all eleven tokens, while the owner was the only person who could push a branch. Its walk-back options name two ways to end that before anyone else can push: an approval on the `preview` environment, or a workflow that runs the script from `main` and only builds the pull request's code. This workstream takes the second. Agents are to push branches under `claude/`, and the repository's rulesets let only the owner push anywhere else.
 
@@ -188,13 +191,13 @@ Decision 0045 accepted that the workflow ran the pull request's own copy of the 
 
 **Exit criteria, each seen on GitHub:**
 
-- A push by the owner to a branch outside `claude/` deploys its preview, and the comment names the whole commit.
+- A push by the owner to a branch outside `claude/` deploys its preview, and the comment names the whole commit. Seen on pull request 54.
 - A pull request from a `claude/` branch gets the comment that asks for the label, and its run names no token: `slots` and `deploy` are skipped. Seen on pull request 53.
 - The label then deploys it and comes off. Closing the pull request releases the slot. Seen on pull request 53.
-- A reopen, an "Update branch" and a maintainer-opened pull request from a `claude/` branch each ask for the label. The reopen and the maintainer-opened pull request were seen on pull request 53. "Update branch" hasn't been tried.
+- A reopen, an "Update branch" and a maintainer-opened pull request from a `claude/` branch each ask for the label. All three were seen on pull request 53.
 - A run started from a branch other than `main` is refused the `preview` environment. Seen on the branch `trial/environment-refused`.
-- A preview's deploy and the live site's build with `--depot=true --builder-pool=false --depot-scope=app`. Both previews' logs show Depot's builder, and don't print the flags. The live site hasn't been deployed since.
-- Adding a label other than `preview` to a pull request with a waiting run leaves that run waiting.
+- A preview's deploy and the live site's build with `--depot=true --builder-pool=false --depot-scope=app`. The previews' logs show Depot's builder and don't print the flags, and a second build on slot 05 took 20 steps from that app's cache. The live site hasn't been deployed since, so its build is still to see.
+- Adding a label other than `preview` to a pull request with a waiting run leaves that run waiting. Seen on pull request 53 on 2026-12-09.
 
 Follow-ups, not part of this workstream and not built:
 
@@ -217,9 +220,9 @@ When all of these are true, this plan closes:
 - [x] A pull request from a branch of the repository gets a preview's address as a comment, and the preview has the pull request's build and yesterday's live data.
 - [ ] Signing in on a preview with Google or OpenStreetMap works, and lands the owner in their own account. Seen on 2026-12-06 for Google. OpenStreetMap signed the owner in to a new account, because the copy of the live database held none of theirs by OpenStreetMap. Still to see: an OpenStreetMap sign-in that opens an account already on the live site.
 - [x] Closing the pull request removes the preview's machines and database and leaves its app.
-- [ ] The template is refreshed each night, and the owner is told when it isn't.
+- [ ] The template is refreshed each night, and the owner is told when it isn't. Fly has started the copy by itself on three nights running, from 2026-12-07.
 - [x] GitHub's `preview` environment holds no token that can deploy to production. The criterion first said that GitHub held none at all. It names the environment because the `production` environment has held the live site's deploy token since 2026-11-27.
-- [ ] Decision 0045's condition about who can push a branch is met: each of WS7's exit criteria has been seen on GitHub. Three have in full and two in part, on the night of 2026-12-06.
+- [ ] Decision 0045's condition about who can push a branch is met: each of WS7's exit criteria has been seen on GitHub. Six have. The seventh waits for the live site's next deploy.
 - [ ] All workstreams shipped or explicitly deferred to a successor plan.
 
 ## References
