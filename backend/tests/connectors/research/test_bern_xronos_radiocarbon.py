@@ -14,8 +14,8 @@ from __future__ import annotations
 
 import copy
 import hashlib
+import json
 import shutil
-from pathlib import Path
 from typing import Any
 
 import httpx
@@ -26,9 +26,13 @@ from sqlalchemy.orm import Session
 
 from fieldclub.config import get_settings
 from fieldclub.ingest import registry
+from fieldclub.ingest.adapters import cache_dir
+from fieldclub.ingest.connectors import bern_xronos_radiocarbon
 from fieldclub.ingest.connectors.bern_xronos_radiocarbon import (
     COUNTRIES,
     DATA_URL,
+    FEWEST_RECORDS,
+    MAY_HOLD_NOTHING,
     XronosRadiocarbon,
     measurement_key,
     merge_copies,
@@ -37,7 +41,7 @@ from fieldclub.ingest.connectors.bern_xronos_radiocarbon import (
     to_record,
 )
 from fieldclub.ingest.runner import IngestFailedError, run_connector
-from fieldclub.models import Record
+from fieldclub.models import IngestRun, Record
 from fieldclub.models.common import point_lon_lat
 from tests.connectors.research.support import assert_source_matches_worklist, fixture_json, rows
 
@@ -45,6 +49,12 @@ KEY = "bern-xronos-radiocarbon"
 # Fifteen in the fixture, less Ashton Farm with no position and Castle Roe in the North Sea,
 # and with the two copies of Tamnyrankin's UB-6737 merged.
 STORED = 10
+
+
+@pytest.fixture(autouse=True)
+def a_floor_the_recorded_answers_meet(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The floor on a run's size, brought down from XRONOS's tens of thousands to the fixture's handful."""
+    monkeypatch.setattr(bern_xronos_radiocarbon, "FEWEST_RECORDS", STORED)
 
 
 def external_id(key: str) -> str:
@@ -63,10 +73,19 @@ def serve(answers: dict[str, Any] | None = None) -> dict[str, respx.Route]:
     )
     return {
         country: respx.get(DATA_URL, params={"query_country": country}).mock(
-            return_value=httpx.Response(200, json=data[country])
+            # `json=None` would send no body at all, and XRONOS sends the four bytes `null`.
+            return_value=httpx.Response(200, content=json.dumps(data[country]))
         )
         for country in COUNTRIES
     }
+
+
+def run_again(answers: dict[str, Any]) -> tuple[IngestRun, dict[str, respx.Route]]:
+    """A second run against other answers, without the first run's copies on disk."""
+    respx.reset()
+    routes = serve(answers)
+    shutil.rmtree(cache_dir(get_settings(), KEY))
+    return run_connector(XronosRadiocarbon()), routes
 
 
 def test_the_connector_is_registered_under_its_work_list_key() -> None:
@@ -169,11 +188,7 @@ def test_a_run_with_the_copies_in_another_order_gives_the_same_rows(db: Session)
     before = rows(db, KEY)
     answers = copy.deepcopy(fixture_json("xronos_countries.json"))
     answers["GB"].reverse()
-    respx.reset()
-    serve(answers)
-    db.expire_all()
-    shutil.rmtree(Path(get_settings().var_dir) / "ingest" / KEY)
-    run_connector(XronosRadiocarbon())
+    run_again(answers)
     assert rows(db, KEY) == before
 
 
@@ -273,3 +288,56 @@ def test_an_answer_that_is_not_a_list_fails_the_run(db: Session) -> None:
     serve(answers)
     with pytest.raises(IngestFailedError, match="other than a list"):
         run_connector(XronosRadiocarbon())
+
+
+def moved_under_gb() -> dict[str, Any]:
+    """The recorded answers as XRONOS has filed them since December 2026: all Britain's dates under `GB`."""
+    answers = copy.deepcopy(fixture_json("xronos_countries.json"))
+    for label in MAY_HOLD_NOTHING:
+        answers["GB"].extend(answers[label])
+        answers[label] = None
+    return answers
+
+
+@respx.mock
+def test_dates_moved_under_another_label_give_the_same_rows(db: Session) -> None:
+    serve()
+    run_connector(XronosRadiocarbon())
+    before = rows(db, KEY)
+    second, routes = run_again(moved_under_gb())
+    assert len(before) == STORED
+    assert rows(db, KEY) == before
+    assert second.stats is not None
+    assert (second.stats["inserted"], second.stats["deleted"]) == (0, 0)
+    assert {country: route.call_count for country, route in routes.items()} == dict.fromkeys(COUNTRIES, 1)
+
+
+@respx.mock
+@pytest.mark.parametrize("label", ["GB", "IE"])
+def test_a_label_that_must_hold_dates_and_answers_null_fails_the_run(db: Session, label: str) -> None:
+    serve()
+    run_connector(XronosRadiocarbon())
+    before = rows(db, KEY)
+    answers = moved_under_gb()
+    answers[label] = None
+    with pytest.raises(IngestFailedError, match=f"answered null for '{label}'"):
+        run_again(answers)
+    assert len(before) == STORED
+    assert rows(db, KEY) == before
+
+
+@respx.mock
+def test_dates_that_left_for_a_label_nobody_asks_for_fail_the_run(db: Session) -> None:
+    serve()
+    run_connector(XronosRadiocarbon())
+    before = rows(db, KEY)
+    # The older labels answer `null`, and their dates aren't under `GB` either.
+    answers = copy.deepcopy(fixture_json("xronos_countries.json")) | dict.fromkeys(MAY_HOLD_NOTHING)
+    with pytest.raises(IngestFailedError, match="a label that isn't asked for"):
+        run_again(answers)
+    assert rows(db, KEY) == before
+
+
+def test_the_floor_is_below_what_xronos_held_and_above_what_losing_a_quarter_leaves() -> None:
+    # 35,071 measurements on 2026-12-09. The runner's own check lets a quarter of them go.
+    assert 35_071 * 0.75 < FEWEST_RECORDS < 35_071

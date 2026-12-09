@@ -484,6 +484,7 @@ Notes:
 - Fields include labnr, bp, std, material, site, country, lat, lng and reference.
 - Most GB records cite p3k14c (19,386) and Bevan2017 (15,958), so expect duplicate lab numbers across references.
 - Country labels were inconsistent. The Stonehenge record carried "England/Wales", so `query_country=GB` may undercount. A bounding-box filter on the full dump is safer.
+- On 2026-12-09 the `GB` query answered 38,889 measurements in 62 MB. XRONOS had moved the dates it held under `England/Wales` and `Scotland` to `GB`. It answered `null` with HTTP 200 for those two labels, and for a label that doesn't exist.
 
 ## p3k14c radiocarbon database
 

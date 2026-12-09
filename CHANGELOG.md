@@ -21,6 +21,7 @@ OpenAntiquity has been live at openantiquity.org since 12 November 2026. This is
 - You can look at England's LIDAR as slope, sky-view, relief and other views made for spotting earthworks, and light it from any direction you like. You don't need an account to look at anything.
 - Designated sites and other heritage records sit on the same map, each with who published it and under what licence. Where a record office doesn't let us keep its records, the map asks it directly or links to its own site.
 - Heritage records kept here are read again from their sources about once a week, so a change at a source can take up to eight days to show.
+- Radiocarbon dates from XRONOS are refreshed again. The weekly read had failed since XRONOS moved its dates for England, Wales and Scotland under its `GB` label, so they had stayed as they were on 29 November.
 - A finding can be marked as a building or ruin: the walls or foundations of a house, a barn, a chapel or another building, standing or fallen. It sits beside "Settlement earthworks" in the list of what it looks like.
 - You can mark something you think is there. Other people then take a second look without seeing what you said, and the finding climbs from "Spotted" to "Seen by others" and on as people agree and add evidence.
 - A heritage record linked to a finding now says what kind of record it is, where it comes from and under what licence, and the start of what its source says. Its name opens the record's page here, and "See the original record" opens the source's own page in another tab.

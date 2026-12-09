@@ -1,11 +1,16 @@
 """Radiocarbon dates in Britain and Ireland, from the XRONOS database at the University of Bern.
 
 Work-list key `bern-xronos-radiocarbon`. XRONOS answers one request per
-country label with every measurement as JSON, 35 MB for `GB`. Its country
-labels are not consistent: `GB` holds 23,190 dates, `England/Wales` 13,970,
-`Scotland` 1,729 and `IE` (the island of Ireland) 24,454, and none of them
-overlaps another. The work-list warned that `GB` alone undercounts. The four
-are read one after another, each kept under `var/ingest/` for a day.
+country label with every measurement as JSON, 62 MB for `GB`. It has filed
+the islands' dates under four labels, none of which overlaps another: `GB`,
+`England/Wales`, `Scotland` and `IE` (the island of Ireland). On 2026-12-09
+the first three's dates were all under `GB`, and XRONOS answered `null` for
+`England/Wales` and `Scotland`, as it does for any label it holds nothing
+under. All four are still read one after another, each kept under
+`var/ingest/` for a day, so dates filed under an older label again aren't
+missed. `null` from `GB` or `IE` fails the run, and so does a run that merges
+fewer than `FEWEST_RECORDS` measurements, in case dates have moved under a
+label that isn't asked for.
 
 XRONOS merges several databases (RADON, EUROEVOL, IRDD, p3k14c, CalPal and
 others) and keeps each one's copy of a measurement, so nearly half its rows
@@ -54,8 +59,15 @@ from fieldclub.vocab import Period, RecordCategory, SourceAccess, SourceReuse
 logger = logging.getLogger(__name__)
 
 DATA_URL = "https://xronos.ch/api/v1/data"
-# Every label the database uses for the islands, found by trying country names.
+# Every label the database has filed the islands' dates under, found by trying country names.
 COUNTRIES = ("GB", "England/Wales", "Scotland", "IE")
+# The labels whose dates XRONOS moved under `GB`, and which may answer `null`.
+MAY_HOLD_NOTHING = ("England/Wales", "Scotland")
+assert set(MAY_HOLD_NOTHING) < set(COUNTRIES)
+# A run that merges fewer measurements than this fails. There were 35,071 on
+# 2026-12-09. Dates moved under a label that isn't asked for leave a gap that
+# the runner's shrink check, at a quarter of what is stored, can miss.
+FEWEST_RECORDS = 30_000
 DELAY_S = 2.0
 # What every measurement must carry. The rest is optional and kept in `raw`.
 REQUIRED = ("id", "labnr", "site", "lat", "lng")
@@ -108,6 +120,13 @@ class XronosRadiocarbon(Connector):
                 DATA_URL, dest=dest, params={"query_country": country}, max_age=SAME_DAY
             )
             self.obtained_at = obtained if self.obtained_at is None else min(self.obtained_at, obtained)
+            if body is None:
+                if country not in MAY_HOLD_NOTHING:
+                    raise UpstreamFormatError(
+                        f"XRONOS answered null for {country!r}, which has always held dates."
+                    )
+                logger.info("XRONOS %s: nothing under that label", country)
+                continue
             if not isinstance(body, list):
                 raise UpstreamFormatError(f"XRONOS answered {country!r} with something other than a list.")
             kept = 0
@@ -122,6 +141,12 @@ class XronosRadiocarbon(Connector):
                 kept += 1
             logger.info("XRONOS %s: %d measurements, %d in the islands", country, len(body), kept)
         logger.info("XRONOS: %d copies merged into %d measurements", len(seen_ids), len(copies))
+        if len(copies) < FEWEST_RECORDS:
+            raise UpstreamFormatError(
+                f"XRONOS gave {len(copies)} measurements for the islands, fewer than {FEWEST_RECORDS}. "
+                "Some may have moved under a label that isn't asked for. "
+                "If XRONOS really holds fewer, lower FEWEST_RECORDS."
+            )
         used: set[str] = set()
         for key, group in copies.items():
             record = merge_copies(key, group)
