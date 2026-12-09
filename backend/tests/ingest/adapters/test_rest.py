@@ -157,6 +157,15 @@ def test_a_document_is_kept_on_disk_and_not_asked_for_again(tmp_path: Path) -> N
 
 
 @respx.mock
+def test_a_document_s_numbers_that_no_float_holds_are_none_wherever_they_sit(tmp_path: Path) -> None:
+    content = b'{"a": [NaN, Infinity, -Infinity, 1e999, -1e999, 2.5, 3], "b": {"c": [[1e999]], "d": 1e3}}'
+    respx.get(URL).mock(return_value=httpx.Response(200, content=content))
+    body, _ = make().document(URL, dest=tmp_path / "numbers.json")
+    assert body == {"a": [None, None, None, None, None, 2.5, 3], "b": {"c": [[None]], "d": 1000.0}}
+    assert [type(value) for value in body["a"][5:]] == [float, int]
+
+
+@respx.mock
 def test_a_document_that_is_not_json_is_an_error(tmp_path: Path) -> None:
     respx.get(URL).mock(return_value=httpx.Response(200, text="not json at all"))
     with pytest.raises(UpstreamFormatError, match="did not answer with JSON"):

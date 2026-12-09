@@ -31,6 +31,7 @@ from __future__ import annotations
 
 import json
 import logging
+import math
 import time
 from collections.abc import Generator
 from datetime import datetime, timedelta
@@ -68,6 +69,12 @@ def dig(value: Any, path: str) -> Any:
             return None
         value = value.get(step)
     return value
+
+
+def _finite(number: str) -> float | None:
+    """A JSON number written with a fraction or an exponent, or None when it is too big for a float."""
+    value = float(number)
+    return value if math.isfinite(value) else None
 
 
 class RestJson:
@@ -129,7 +136,9 @@ class RestJson:
         except UnicodeDecodeError:
             raise UpstreamFormatError(f"{self.where} ({short_url(url)}) is not UTF-8 text.") from None
         try:
-            return plain_tree(json.loads(text)), fetched.fetched_at
+            # Read in one pass. The two hooks give None wherever `plain_tree` would, and spare the
+            # second copy of the tree it builds, which for XRONOS's 62 MB answer is some 250 MB.
+            return json.loads(text, parse_constant=lambda _: None, parse_float=_finite), fetched.fetched_at
         except ValueError:
             raise UpstreamFormatError(f"{self.where} ({short_url(url)}) did not answer with JSON.") from None
 
