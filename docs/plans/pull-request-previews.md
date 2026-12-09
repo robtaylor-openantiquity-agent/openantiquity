@@ -1,6 +1,6 @@
 # Plan — Pull-request previews: a maintainer's pull request deploys a preview of the whole site
 
-**Status:** Active. Previews have run since 2026-12-06, for every pull request from 36 on that changed code. Sign-in has worked on a preview since that evening, and the workflow has run from `main` since that night. The nightly copy has run by itself each night since 2026-12-07. Two things are open. No OpenStreetMap sign-in on a preview has yet opened an account that was already on the live site, and the live site hasn't yet been built with the cache flags, which is the last of WS7's exit criteria.
+**Status:** Active. Previews have run since 2026-12-06, for every pull request from 36 on that changed code. Sign-in has worked on a preview since that evening, and the workflow has run from `main` since that night. The nightly copy has run by itself each night since 2026-12-07. WS7's exit criteria have all been seen on GitHub, the last on 2026-12-09. One thing is open: no OpenStreetMap sign-in on a preview has yet opened an account that was already on the live site.
 
 <!--
 Status lifecycle:
@@ -31,7 +31,7 @@ A pull request from a branch of the repository gets a preview of the whole site 
 - WS4 A preview says that it is one: done. It landed as pull request 35 and has been live since 2026-12-06.
 - WS5 Set-up: done. On 2026-12-06 the owner confirmed the three grants, gave the storage key its role on the elevation bucket and made the two sign-in clients, whose values went on the ten apps the same day.
 - WS6 Documents: done.
-- WS7 Previews that commits nobody with write access pushed can't start: live since the night of 2026-12-06. Six of its seven exit criteria have been seen on GitHub. The seventh waits for the live site's next deploy, and so does Decision 0045's condition about who can push a branch.
+- WS7 Previews that commits nobody with write access pushed can't start: live since the night of 2026-12-06. All seven of its exit criteria have been seen on GitHub, the last on 2026-12-09, so Decision 0045's condition about who can push a branch is met.
 
 ## Workstreams
 
@@ -165,7 +165,7 @@ The sign-in clients were the last step, and only the owner could take it. On 202
 
 ### WS7 — Previews that commits nobody with write access pushed can't start
 
-**Status:** In flight. It landed on `main` on 2026-12-06 as `819af49`, and the limit on the `preview` environment was made in the same step. The policy for `preview.yml` was narrowed to `pull_request_target` alone that night, once the workflow had run on it. Six of the seven exit criteria below have been seen on GitHub. The seventh has been seen for previews and waits for the live site's next deploy, and Decision 0045's condition about who can push a branch isn't met until then.
+**Status:** Done. It landed on `main` on 2026-12-06 as `819af49`, and the limit on the `preview` environment was made in the same step. The policy for `preview.yml` was narrowed to `pull_request_target` alone that night, once the workflow had run on it. All seven exit criteria below have been seen on GitHub, the last on 2026-12-09, and Decision 0045's condition about who can push a branch is met.
 
 Seen on GitHub that night, and the last on 2026-12-09:
 
@@ -196,7 +196,7 @@ Decision 0045 accepted that the workflow ran the pull request's own copy of the 
 - The label then deploys it and comes off. Closing the pull request releases the slot. Seen on pull request 53.
 - A reopen, an "Update branch" and a maintainer-opened pull request from a `claude/` branch each ask for the label. All three were seen on pull request 53.
 - A run started from a branch other than `main` is refused the `preview` environment. Seen on the branch `trial/environment-refused`.
-- A preview's deploy and the live site's build with `--depot=true --builder-pool=false --depot-scope=app`. The previews' logs show Depot's builder and don't print the flags, and a second build on slot 05 took 20 steps from that app's cache. The live site hasn't been deployed since, so its build is still to see.
+- A preview's deploy and the live site's build with `--depot=true --builder-pool=false --depot-scope=app`. The previews' logs show Depot's builder and don't print the flags, and a second build on slot 05 took 20 steps from that app's cache. The live site's deploy of `73f27d7` on 2026-12-09 ran `flyctl deploy` with the three flags, and its log shows Depot's builder. No step came from a cache. It was the live app's first build with these flags.
 - Adding a label other than `preview` to a pull request with a waiting run leaves that run waiting. Seen on pull request 53 on 2026-12-09.
 
 Follow-ups, not part of this workstream and not built:
@@ -222,7 +222,7 @@ When all of these are true, this plan closes:
 - [x] Closing the pull request removes the preview's machines and database and leaves its app.
 - [ ] The template is refreshed each night, and the owner is told when it isn't. Fly has started the copy by itself on three nights running, from 2026-12-07.
 - [x] GitHub's `preview` environment holds no token that can deploy to production. The criterion first said that GitHub held none at all. It names the environment because the `production` environment has held the live site's deploy token since 2026-11-27.
-- [ ] Decision 0045's condition about who can push a branch is met: each of WS7's exit criteria has been seen on GitHub. Six have. The seventh waits for the live site's next deploy.
+- [x] Decision 0045's condition about who can push a branch is met: each of WS7's exit criteria has been seen on GitHub, the last on 2026-12-09.
 - [ ] All workstreams shipped or explicitly deferred to a successor plan.
 
 ## References

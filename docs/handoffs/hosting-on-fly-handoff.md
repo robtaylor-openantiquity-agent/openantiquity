@@ -28,11 +28,11 @@ cd backend && uv run pytest -q tests/infra tests/test_config.py tests/test_stora
 fly apps list --org openantiquity
 # Expect: openantiquity and openantiquity-jobs, and the twelve made for previews: openantiquity-previews-db, openantiquity-snapshot and openantiquity-preview-01 to -10
 fly machine list --app openantiquity
-# Expect: three machines in lhr, shared-cpu-2x with 2 GB, stopped, suspended or started, on the image of commit b5055db or later
+# Expect: three machines in lhr, shared-cpu-2x with 2 GB, stopped, suspended or started, on the image of commit 73f27d7 or later
 fly ips list --app openantiquity
 # Expect: the private address, the shared IPv4 address 66.241.124.216 and the IPv6 address 2a09:8280:1::1fe:8e38:0
 fly machine list --app openantiquity-jobs
-# Expect: one machine, `due`, stopped, on the image of commit b5055db, with the schedule hourly and the volume jobs_var at /data
+# Expect: one machine, `due`, stopped, on the image of commit 73f27d7, with the schedule hourly and the volume jobs_var at /data
 curl -s https://openantiquity.org/api/v1/sources/refresh-state
 # Expect: the refresh `current` and every source `current`
 gh issue list --label refresh-failed --state open
@@ -41,7 +41,7 @@ fly mpg list --org openantiquity
 # Expect: the cluster openantiquity, d2gznoqz2n8opkm8, ready, attached to both apps
 fly storage list --org openantiquity
 # Expect: openantiquity-elevation, openantiquity-cache, openantiquity-photos and openantiquity-previews
-uv run infra/fly_jobs.py --commit b5055db14b7bb8a1de723c1472a03d9f5e3fcdd5 run fieldclub-terrain info
+uv run infra/fly_jobs.py --commit 73f27d7d147cb4d97c75366f2d2012d58c4fe6aa run fieldclub-terrain info
 fly logs --app openantiquity-jobs --no-tail | grep -e mirrored -e overview
 # Expect: mirrored 5877 tiles (100.00%), and overview c2a8a0e49f2f, 5877 tiles
 ```
@@ -89,7 +89,8 @@ The last pair names the jobs image that exists. `fly_jobs.py` looks for the imag
 | `56dd185` | Wave f3: the interface reads from the API what it kept copies of | The interface and documents only. Released with the next row. `CHANGELOG.md` and WS7 of [`v1-england.md`](../plans/v1-england.md) say what changed |
 | `a3f5eed` | Every source is refreshed weekly | The commit the web app and the hourly machine ran from 2026-11-29 to 2026-12-05. The deploy workflow deployed it between 10:41 and 10:44 UTC, and the hourly machine was moved at 10:44. Its release changed nothing in the schema. It was merged only after that night's refresh was seen written down and the scheduled check had closed issue 23 |
 | `5232567` | A position written in an evidence item's organisation is hidden from a reader who sees only the square | On `main` since 2026-12-01, and live since 2026-12-05, when the deploy workflow deployed `06fb9fb` between 23:12 and 23:16 UTC and the hourly machine was moved after it. It changes what a finding's page sends and nothing in the schema. The commits after it on `main` change documents and comments only |
-| `b5055db` | Pull-request previews: the script, the workflow, and a preview that says it is one | The commit the web app and the hourly machine run since 2026-12-06. The deploy workflow deployed it between 01:07 and 01:10 UTC and the hourly machine was moved at 01:11. Its own schedule started it at 01:41, and it exited after eight seconds. With `FIELDCLUB_PREVIEW` unset, the live site sends nothing new. The commits after it on `main` that day change deployment scripts, tests and documents only |
+| `b5055db` | Pull-request previews: the script, the workflow, and a preview that says it is one | The commit the web app and the hourly machine ran from 2026-12-06 to 2026-12-09. The deploy workflow deployed it between 01:07 and 01:10 UTC and the hourly machine was moved at 01:11. Its own schedule started it at 01:41, and it exited after eight seconds. With `FIELDCLUB_PREVIEW` unset, the live site sends nothing new. The commits after it on `main` that day change deployment scripts, tests and documents only |
+| `73f27d7` | XRONOS read again after it moved Britain's dates under one label, and a kept JSON document read in one pass | The commit the web app and the hourly machine run since 2026-12-09. The deploy workflow deployed it between 19:22 and 19:26 UTC, the live site's first build with the three cache flags, and the hourly machine was moved at 19:29. One run of `bern-xronos-radiocarbon` from the new image, on a machine of its own, stored 35,071 records in 39 seconds, and the refresh check then closed issue 56. The hourly machine's own schedule started it at 19:41, and it exited after eight seconds with status 0 |
 
 ## Open follow-ups (priority-ordered)
 
@@ -120,7 +121,7 @@ Also seen in the runs of 2026-11-13 to 2026-11-25:
 - A night that refreshes `he-aim-detailed-mapping` is a long one. On 2026-11-25 the refresh ran from 03:41 to 05:52 UTC, about an hour and a half of it on that source and half an hour on `he-nhle-listed-buildings-points`. The machine's command allows six hours.
 - One empty `.part.json` note is left on the volume, in `he-nhle-protected-wreck-sites`, from the nights that failed. That source was run on 2026-11-24 on a machine of its own, to try the new image, so its folder on the volume wasn't touched. An empty note holds no room and is read as no note, and the source's next refresh on the volume removes it.
 
-To run a source by hand: `uv run infra/fly_jobs.py --commit b5055db14b7bb8a1de723c1472a03d9f5e3fcdd5 ingest <key>`, which downloads afresh on a disk of its own and doesn't touch the volume.
+To run a source by hand: `uv run infra/fly_jobs.py --commit 73f27d7d147cb4d97c75366f2d2012d58c4fe6aa ingest <key>`, which downloads afresh on a disk of its own and doesn't touch the volume.
 
 The hourly machine `due` wasn't started by its schedule at 22:41 or 23:41 on 2026-11-12, after it was first moved to a new image. That was seen once and the reason isn't known, so `schedule` now starts it once after updating it, and it has run every hour since. After the move to `53493cf` its schedule started it at 22:41 UTC on 2026-11-24, the first hour after. Starting it by hand to read the volume, at 06:18 UTC on 2026-11-25, didn't put the schedule off: it started again at 06:41. After the move to `a3f5eed`, at 10:44 UTC on 2026-11-29, its schedule started it at 11:41, and the run exited 0 with nothing due.
 

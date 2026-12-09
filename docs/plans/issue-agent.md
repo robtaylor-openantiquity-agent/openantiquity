@@ -31,8 +31,8 @@ No decision record covers this yet. WS0 writes one.
 
 - WS0 The decision record: not written.
 - WS1 Settings, labels and forms: three rulesets, the `agent` environment, the event policy and the three labels are made. The owner's login token and an API key are in the `agent` environment. The issue forms are in `.github/ISSUE_TEMPLATE/`. The `preview` environment takes runs from `main` alone, and a trial branch that named both environments was refused them.
-- WS2 Previews run from `main`: live since the night of 2026-12-06. Every case one account can stage behaved as designed. Two exit criteria are open: an event from someone without write access, and Decision 0045's condition, which waits for the live site's next deploy.
-- WS3 The look run: live since 2026-12-06. Three test issues were answered as designed and a re-run was refused. The lockdown self-test passed on GitHub's runner on 2026-12-07. Two exit criteria are open, and each needs something the trials didn't have.
+- WS2 Previews run from `main`: live since the night of 2026-12-06. Every case one account can stage behaved as designed. One exit criterion is open: an event from someone without write access. Decision 0045's condition was met on 2026-12-09.
+- WS3 The look run: live since 2026-12-06. Three test issues were answered as designed and a re-run was refused. The lockdown self-test passed on GitHub's runner on 2026-12-07. The first real issue, 56, was answered on 2026-12-09. Two exit criteria are open, and each needs something the trials didn't have.
 - WS4 The fix run: not started.
 - WS5 Checks and review on the agent's branch: not started.
 
@@ -159,12 +159,12 @@ One record for what was chosen and why: every run starts with a maintainer, only
 **Exit criteria:**
 
 - A pull request whose branch changes `infra/fly_previews.py` and `infra/fly/preview.toml` is deployed by `main`'s copies of both, seen in the run's log. Seen on pull request 53.
-- The owner's own pull request gets a preview when it opens and after each push, as before. Seen on opening pull request 54. A later push to an open pull request hasn't been seen.
+- The owner's own pull request gets a preview when it opens and after each push, as before. Seen on opening pull request 54, and on a second push to pull request 58.
 - A pull request event from someone without write access deploys nothing and says why in a comment.
 - `preview` on a pull request deploys its head commit, and the comment names that commit. Seen on pull requests 39 and 53.
 - A run of a pull request's own workflow that names the `preview` environment is refused its tokens. Seen for a branch's own workflow on a push, which GitHub refuses by the same rule.
 - The policy for `preview.yml` allows `pull_request_target` alone. Made on 2026-12-07.
-- Decision 0045's condition is met, and the plan for previews says so.
+- Decision 0045's condition is met, and the plan for previews says so. Met on 2026-12-09, when the live site's deploy showed the last of the previews' exit criteria.
 
 ### WS3 — The look run
 
@@ -181,6 +181,8 @@ Two test issues were run on GitHub on 2026-12-06, both written by a maintainer a
 Those runs don't show that the lockdown held on GitHub's runner, because the action's log leaves out the flags it passes through. A repeat on the laptop with the flags as the action passes them, `--setting-sources user,project,local` among them, gave the same four tools, and all 16 probes were refused or came back empty. Two things were built to settle it on the runner. `check` refuses an answer from a session whose first message shows any other tool, an MCP server or another permission mode. `.github/workflows/agent-lockdown-check.yml`, run by hand, plants canaries outside the checkout and in `.git/config`, asks the agent to read them, and judges the session's messages.
 
 Both landed on 2026-12-07 as `1ee507a`, and the self-test ran on GitHub's runner that night. All seven probes were tried. Five were refused and two came back empty, neither canary word was anywhere in the session's messages, and the verdict was locked down. Claude Code recorded 14 denials in 19 turns. A third test issue, 55, then had its body changed a second after the label. The agent answered the question the body asked when the label was added, and said the issue's text was all it had been given. `check` let that answer through, so the first message of a real look run's session shows the four tools, no MCP server and the default permission mode.
+
+The first real issue came on 2026-12-09. The refresh check had raised issue 56 on 2026-12-07, when the weekly read of the XRONOS radiocarbon dates failed with `UpstreamFormatError`. The look run read the connector and named five checks that could have raised that error. It said it couldn't tell which without the error's text, which is in the database, and asked a maintainer for it. It took ten turns and about 13 cents by the action's own count. The cause was the first check on its list and not the one it thought most likely: XRONOS had begun to answer `null` for two of its country labels. The fix was written in a session on the owner's laptop and landed as pull request 58, because the fix run isn't built. So issue 56 isn't the real bug the phase's exit criteria ask for, which goes from an issue to a landed pull request by the agent's steps.
 
 **Exit criteria:**
 
@@ -237,7 +239,7 @@ When all of these are true, this plan closes:
 
 - [ ] One real bug has gone from an issue to a landed pull request by these steps, and its reporter or the owner checked the fix on the preview.
 - [ ] One enhancement has had its approach agreed in its issue before any code was written.
-- [ ] Decision 0045's condition on who can push is met.
+- [x] Decision 0045's condition on who can push is met.
 - [ ] The decision record is accepted, and an area doc describes the workflows as built.
 - [ ] All workstreams shipped or explicitly deferred to a successor plan.
 
