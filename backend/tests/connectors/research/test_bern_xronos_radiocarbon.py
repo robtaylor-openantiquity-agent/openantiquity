@@ -26,7 +26,7 @@ from sqlalchemy.orm import Session
 
 from fieldclub.config import get_settings
 from fieldclub.ingest import registry
-from fieldclub.ingest.adapters import cache_dir
+from fieldclub.ingest.adapters import UpstreamFormatError, cache_dir
 from fieldclub.ingest.connectors import bern_xronos_radiocarbon
 from fieldclub.ingest.connectors.bern_xronos_radiocarbon import (
     COUNTRIES,
@@ -34,6 +34,7 @@ from fieldclub.ingest.connectors.bern_xronos_radiocarbon import (
     FEWEST_RECORDS,
     MAY_HOLD_NOTHING,
     XronosRadiocarbon,
+    measurement_in_islands,
     measurement_key,
     merge_copies,
     period_names,
@@ -341,3 +342,9 @@ def test_dates_that_left_for_a_label_nobody_asks_for_fail_the_run(db: Session) -
 def test_the_floor_is_below_what_xronos_held_and_above_what_losing_a_quarter_leaves() -> None:
     # 35,071 measurements on 2026-12-09. The runner's own check lets a quarter of them go.
     assert 35_071 * 0.75 < FEWEST_RECORDS < 35_071
+
+
+def test_a_measurement_id_that_is_not_a_whole_number_is_an_upstream_format_error() -> None:
+    item = {"measurement": {"id": "12a", "labnr": "X-1", "site": "Somewhere", "lat": "51.0", "lng": "-1.0"}}
+    with pytest.raises(UpstreamFormatError, match="id"):
+        merge_copies("k", [measurement_in_islands(item)])  # type: ignore[list-item]
