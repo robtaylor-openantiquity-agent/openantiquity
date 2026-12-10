@@ -72,6 +72,12 @@ if path == "markdown":
     else:
         print("<p>" + html.escape(json.loads(sent)["text"]) + "</p>")
     sys.exit(0)
+if "/contents/" in path:
+    if os.environ.get("FAKE_GH_CONTENTS") == "yes":
+        print('{"type": "file"}')
+        sys.exit(0)
+    print("gh: Not Found (HTTP 404)", file=sys.stderr)
+    sys.exit(1)
 if "/permission" in path:
     print(os.environ.get("FAKE_GH_PERMISSION", "{}"))
     sys.exit(0)
@@ -351,6 +357,29 @@ def test_a_later_label_by_someone_else_doesnt_move_the_cutoff(
     assert status == 0
     assert printed == f"comments=1\nlabelled_at={LABELLED_AT}\n"
     assert "Written after the maintainer's label." not in out.read_text()
+
+
+def test_the_brief_for_a_fix_reads_the_time_of_the_fix_runs_label(
+    gh: Gh, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """`infra/agent_fix.py` writes its brief with this, for the label `agent:fix`."""
+    events = [labelled("2026-12-06T09:30:00Z"), labelled(LABELLED_AT, name="agent:fix")]
+    comments = [comment("Before both."), comment("Between the two labels.", created="2026-12-06T09:45:00Z")]
+    (gh.folder / "comments.json").write_text(json.dumps(comments))
+    (gh.folder / "events.json").write_text(json.dumps(events))
+    given(
+        gh,
+        monkeypatch,
+        issue_event(),
+        FAKE_GH_COMMENTS=str(gh.folder / "comments.json"),
+        FAKE_GH_EVENTS=str(gh.folder / "events.json"),
+    )
+    out = gh.folder / "brief" / "issue.md"
+    assert agent_issue.brief(out, label="agent:fix") == (2, LABELLED_AT)
+    capsys.readouterr()
+    brief = out.read_text()
+    assert brief.startswith("# Issue 7, as it stood when a maintainer asked for a fix\n")
+    assert "Between the two labels." in brief
 
 
 def test_an_issue_labelled_only_by_someone_else_fails(
@@ -813,6 +842,44 @@ def test_the_gate_refuses_a_login_that_isnt_a_persons_without_asking(
     assert gh.calls() == []
 
 
+def test_the_gate_serves_the_fix_runs_label_when_told_to(
+    gh: Gh, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """`agent-fix.yml` runs the same gate, and a re-run is told to add its own label again."""
+    given(gh, monkeypatch, issue_event(), SENDER="the-owner", RUN_ATTEMPT="2", RUNNER_DEBUG="")
+    assert agent_issue.main(["gate", "--label", "agent:fix"]) == 0
+    printed = capsys.readouterr()
+    assert printed.out == "allowed=no\n"
+    assert "add the label again: agent:fix." in printed.err
+
+
+def test_the_gate_says_which_run_a_refused_labeller_cant_start(
+    gh: Gh, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    reply = {"permission": "read", "user": {"login": "the-owner", "type": "User"}}
+    settings = {
+        "SENDER": "the-owner",
+        "RUN_ATTEMPT": "1",
+        "RUNNER_DEBUG": "",
+        "FAKE_GH_PERMISSION": json.dumps(reply),
+    }
+    given(gh, monkeypatch, issue_event(), **settings)
+    assert agent_issue.main(["gate", "--label", "agent:fix"]) == 0
+    printed = capsys.readouterr()
+    assert printed.out == "allowed=no\n"
+    assert "so can't start a fix." in printed.err
+
+
+def test_the_gate_knows_only_the_two_labels(
+    gh: Gh, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    given(gh, monkeypatch, issue_event(), SENDER="the-owner", RUN_ATTEMPT="1", RUNNER_DEBUG="")
+    with pytest.raises(SystemExit):
+        agent_issue.main(["gate", "--label", "agent:anything"])
+    assert gh.calls() == []
+    assert set(agent_issue.LABELS) == {"agent:look", "agent:fix"}
+
+
 # --- the tripwire --------------------------------------------------------------------------------
 
 
@@ -846,6 +913,40 @@ def test_the_gate_refuses_a_login_that_isnt_a_persons_without_asking(
 )
 def test_the_tripwire_names_a_credentials_shape(text: str, name: str) -> None:
     assert agent_issue.tripwire(text) == name
+
+
+@pytest.mark.parametrize(
+    ("text", "name"),
+    [
+        pytest.param("sk-ant-api03-AB**CD**" + "E" * 30, "anthropic-key", id="an api key"),
+        pytest.param("ghp_" + "a" * 18 + "**" + "a" * 18, "github-token", id="a token with _ in its prefix"),
+    ],
+)
+def test_a_key_split_by_bold_markers_trips_the_wire(text: str, name: str) -> None:
+    assert agent_issue.tripwire(text) == name
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        pytest.param("-----BEGIN RSA __PRIVATE__ KEY-----", id="bold"),
+        pytest.param("-----BEGIN _RSA_ PRIVATE KEY-----", id="italic"),
+    ],
+)
+def test_a_key_split_by_underscores_trips_the_wire(text: str) -> None:
+    """Markdown's `_` emphasis hides itself on a page, and only the reading without `_` sees the key."""
+    assert agent_issue.tripwire(text) == "private-key"
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        pytest.param("<!-- sk-ant-api03-AB**CD**" + "E" * 30 + " -->", id="inside a comment"),
+        pytest.param("sk-ant-api03-AB<!-- -->CD**EF**" + "E" * 30, id="split by a comment"),
+    ],
+)
+def test_a_key_hidden_by_a_comment_and_split_by_emphasis_trips_the_wire(text: str) -> None:
+    assert agent_issue.tripwire(text) == "anthropic-key"
 
 
 @pytest.mark.parametrize(
@@ -1522,6 +1623,42 @@ def test_a_gh_that_fails_fails_the_run_and_the_label_is_still_asked_to_go(
     status, _, err = post(gh, monkeypatch, capsys, json.dumps(answer()), FAKE_GH_FAIL=failing)
     assert status != 0
     assert "gh api failed" in err
+    assert gh.methods() == ["POST", "DELETE"]
+
+
+def gh_failing_with(gh: Gh, said: str) -> None:
+    """Make the stand-in `gh` say `said`, as `gh` says GitHub's answer, where it fails a call."""
+    assert FAKE_GH.count('print("gh: HTTP 403"') == 1, "the stand-in says one thing when it fails"
+    (gh.bin / "gh").write_text(FAKE_GH.replace('print("gh: HTTP 403"', f"print({said!r}"))
+
+
+def test_a_label_already_gone_is_removed_and_the_run_passes(
+    gh: Gh, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """A maintainer took the label off mid-run, or an earlier run's report did."""
+    gh_failing_with(gh, "gh: Label does not exist (HTTP 404)")
+    status, _, err = post(gh, monkeypatch, capsys, json.dumps(answer()), FAKE_GH_FAIL="DELETE")
+    assert status == 0, err
+    assert gh.methods() == ["POST", "DELETE"]
+    assert_label_removed(gh)
+    assert "The map loads before the style." in posted(gh)
+
+
+@pytest.mark.parametrize(
+    ("failing", "said"),
+    [
+        pytest.param("POST", "gh: Not Found (HTTP 404)", id="a 404 on the comment"),
+        pytest.param("DELETE", "gh: Validation Failed (HTTP 422)", id="another status on the label"),
+        pytest.param("DELETE", "gh: HTTP 404 (HTTP 502)", id="a 404 that isn't the status"),
+    ],
+)
+def test_any_other_failure_of_gh_still_fails_the_run(
+    gh: Gh, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], failing: str, said: str
+) -> None:
+    gh_failing_with(gh, said)
+    status, _, err = post(gh, monkeypatch, capsys, json.dumps(answer()), FAKE_GH_FAIL=failing)
+    assert status != 0
+    assert said in err
     assert gh.methods() == ["POST", "DELETE"]
 
 

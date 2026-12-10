@@ -56,6 +56,9 @@ from pathlib import Path
 from typing import Any
 
 LABEL = "agent:look"
+# The labels whose runs share the gate and the brief, and what each asks the agent for.
+# `infra/agent_fix.py` serves `agent:fix`.
+LABELS = {LABEL: "a look", "agent:fix": "a fix"}
 # What the agent may say the issue needs next, and the line the comment closes with for each.
 NEEDS_LINES = {
     "nothing": "",
@@ -565,13 +568,14 @@ def cut(text: str, limit: int, what: str) -> str:
 # --- gate ------------------------------------------------------------------------------------------
 
 
-def may_look() -> bool:
-    """Whether GitHub says the person who added the label may write. Any doubt is a no."""
+def may_look(label: str = LABEL) -> bool:
+    """Whether GitHub says the person who added `label` may write. Any doubt is a no."""
+    asked = LABELS[label]
     login = os.environ.get("SENDER", "")
     if os.environ.get("RUN_ATTEMPT", "") != "1":
         print(
             "This is a re-run, which would use the old event and the old commit's code. "
-            f"To ask again, add the label again: {LABEL}.",
+            f"To ask again, add the label again: {label}.",
             file=sys.stderr,
         )
         return False
@@ -579,7 +583,7 @@ def may_look() -> bool:
         print("With debug logging on, the run's public log would show what the agent saw.", file=sys.stderr)
         return False
     if not LOGIN.fullmatch(login):
-        print(f"{login!r} isn't a person's login, so it can't start a look.", file=sys.stderr)
+        print(f"{login!r} isn't a person's login, so it can't start {asked}.", file=sys.stderr)
         return False
     try:
         answer = json.loads(gh("api", f"repos/{{owner}}/{{repo}}/collaborators/{login}/permission"))
@@ -596,7 +600,7 @@ def may_look() -> bool:
         print(f"GitHub's answer for {login} isn't about that person, so it is a no.", file=sys.stderr)
         return False
     if level not in MAY_LOOK:
-        print(f"{login} has {level!r} access, not write, so can't start a look.", file=sys.stderr)
+        print(f"{login} has {level!r} access, not write, so can't start {asked}.", file=sys.stderr)
         return False
     print(f"{login} has {level} access.", file=sys.stderr)
     return True
@@ -605,8 +609,8 @@ def may_look() -> bool:
 # --- brief -----------------------------------------------------------------------------------------
 
 
-def labelled_at(number: int, sender: str) -> str:
-    """When `sender` last added the label, by GitHub's record of it.
+def labelled_at(number: int, sender: str, label: str = LABEL) -> str:
+    """When `sender` last added `label`, by GitHub's record of it.
 
     Only the sender's own labels count. Someone who may label but not start a run could otherwise
     move the cut-off past a comment the maintainer never read, while the maintainer's run waits.
@@ -618,12 +622,12 @@ def labelled_at(number: int, sender: str) -> str:
         if isinstance(event, dict)
         and event.get("event") == "labeled"
         and isinstance(event.get("label"), dict)
-        and event["label"].get("name") == LABEL
+        and event["label"].get("name") == label
         and isinstance(event.get("actor"), dict)
         and event["actor"].get("login") == sender
     ]
     if not times:
-        raise AgentIssueError(f"GitHub has no record of {sender} adding the label {LABEL} on issue {number}.")
+        raise AgentIssueError(f"GitHub has no record of {sender} adding the label {label} on issue {number}.")
     return max(times, key=when)
 
 
@@ -633,10 +637,11 @@ def rendered(body: str) -> str:
     return gh("api", "markdown", "--input", "-", send=request)
 
 
-def brief(out: Path) -> tuple[int, str]:
+def brief(out: Path, label: str = LABEL) -> tuple[int, str]:
+    """Write the issue as it stood when `label` was added, and give the comments shown and that time."""
     issue = the_issue()
     number = issue["number"]
-    stamp = labelled_at(number, the_sender())
+    stamp = labelled_at(number, the_sender(), label)
     cutoff = when(stamp)
     comments = [
         entry
@@ -683,7 +688,7 @@ def brief(out: Path) -> tuple[int, str]:
     mark = secrets.token_hex(16)
     title = redacted(" ".join(visible(str(issue.get("title") or "")).split()))[:TITLE_MAX]
     parts = [
-        f"# Issue {number}, as it stood when a maintainer asked for a look",
+        f"# Issue {number}, as it stood when a maintainer asked for {LABELS[label]}",
         "",
         FRAMING,
         "",
@@ -750,13 +755,16 @@ def tripwire(text: str) -> str | None:
     """The name of the first credential's shape in the text, after undoing the easy disguises, or None.
 
     Two forms are read: without HTML comments, as a page shows the text, and with only the comments'
-    markers gone, so a credential inside a comment trips it too.
+    markers gone, so a credential inside a comment trips it too. Each is read again without Markdown's
+    emphasis and code marks, since `**` can split a key that a page shows whole. `_` is taken out in a
+    reading of its own, because several shapes hold one.
     """
     text = visible(unicodedata.normalize("NFKC", text))
-    for form in (HTML_COMMENT.sub("", text), text.replace("<!--", "").replace("-->", "")):
-        for name, shape in CREDENTIALS.items():
-            if shape.search(form):
-                return name
+    for base in (HTML_COMMENT.sub("", text), text.replace("<!--", "").replace("-->", "")):
+        for form in (base, re.sub(r"[*`]", "", base), re.sub(r"[*_`]", "", base)):
+            for name, shape in CREDENTIALS.items():
+                if shape.search(form):
+                    return name
     return None
 
 
@@ -830,10 +838,11 @@ def execution_file() -> tuple[str, Any]:
         return text, None
 
 
-def lockdown_fault(messages: list[Any]) -> str | None:
+def lockdown_fault(messages: list[Any], allowed: frozenset[str] = SESSION_TOOLS) -> str | None:
     """What shows the session wasn't the one the workflow asks for, read from its init message, or None.
 
-    The sentence names a tool only when its name is safe to print, and holds no other text of the file.
+    `allowed` is the tools the session may have: the look run's unless the fix run says otherwise. The
+    sentence names a tool only when its name is safe to print, and holds no other text of the file.
     """
     inits = [
         m
@@ -846,7 +855,7 @@ def lockdown_fault(messages: list[Any]) -> str | None:
     tools = first.get("tools")
     if not isinstance(tools, list) or not all(isinstance(tool, str) for tool in tools):
         return "The session's tools aren't a list of names, so what it could do can't be read."
-    if stray := [tool for tool in tools if tool not in SESSION_TOOLS]:
+    if stray := [tool for tool in tools if tool not in allowed]:
         return (
             f"The session had {printable_tool(stray[0])} among its tools, which the workflow doesn't give it."
         )
@@ -985,6 +994,34 @@ def files_list(files: list[str], root: Path) -> str:
     return "Files the agent says it read:\n\n" + "\n".join(lines)
 
 
+def post_and_unlabel(number: int, body: str, label: str) -> list[str]:
+    """Post `body` as one comment on the issue, then remove `label`, and give what failed.
+
+    The label goes whatever happened, so a maintainer can add it again. A label that is already gone,
+    which GitHub answers with a 404 that `gh` gives as its last words, is gone as asked.
+    """
+    faults = []
+    try:
+        gh(
+            "api",
+            "--method",
+            "POST",
+            f"repos/{{owner}}/{{repo}}/issues/{number}/comments",
+            "--input",
+            "-",
+            send=json.dumps({"body": body}),
+        )
+    except AgentIssueError as exc:
+        faults.append(str(exc))
+    quoted = urllib.parse.quote(label, safe="")
+    try:
+        gh("api", "--method", "DELETE", f"repos/{{owner}}/{{repo}}/issues/{number}/labels/{quoted}")
+    except AgentIssueError as exc:
+        if not str(exc).endswith("(HTTP 404)"):
+            faults.append(str(exc))
+    return faults
+
+
 def comment(root: Path) -> None:
     number = the_issue()["number"]
     given = os.environ.get("ANSWER")
@@ -1006,25 +1043,7 @@ def comment(root: Path) -> None:
         body = WITHHELD
     assert len(body.encode()) <= POSTED_MAX_BYTES, "a comment must fit under GitHub's limit"
 
-    faults = []
-    try:
-        gh(
-            "api",
-            "--method",
-            "POST",
-            f"repos/{{owner}}/{{repo}}/issues/{number}/comments",
-            "--input",
-            "-",
-            send=json.dumps({"body": body}),
-        )
-    except AgentIssueError as exc:
-        faults.append(str(exc))
-    # The label goes whatever happened, so a maintainer can add it again.
-    label = urllib.parse.quote(LABEL, safe="")
-    try:
-        gh("api", "--method", "DELETE", f"repos/{{owner}}/{{repo}}/issues/{number}/labels/{label}")
-    except AgentIssueError as exc:
-        faults.append(str(exc))
+    faults = post_and_unlabel(number, body, LABEL)
     if fault:
         faults.insert(0, fault)
     if faults:
@@ -1371,9 +1390,10 @@ def selftest() -> bool:
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Gate, brief, check and post the issue agent's look.")
     commands = parser.add_subparsers(dest="command", required=True)
-    commands.add_parser(
+    gate_command = commands.add_parser(
         "gate", help="print allowed=yes when the labeller may write, and allowed=no otherwise"
     )
+    gate_command.add_argument("--label", choices=list(LABELS), default=LABEL, help="the label the run serves")
     brief_command = commands.add_parser("brief", help="write the issue's text for the agent to read")
     brief_command.add_argument("--out", type=Path, default=BRIEF_PATH, help="where to write it")
     commands.add_parser("check", help="leave the answer in EXECUTION_FILE for the job's outputs")
@@ -1384,7 +1404,7 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
     try:
         if args.command == "gate":
-            print(f"allowed={'yes' if may_look() else 'no'}")
+            print(f"allowed={'yes' if may_look(args.label) else 'no'}")
         elif args.command == "brief":
             count, stamp = brief(args.out)
             print(f"comments={count}\nlabelled_at={stamp}")
