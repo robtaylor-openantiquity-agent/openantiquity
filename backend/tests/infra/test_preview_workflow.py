@@ -21,6 +21,7 @@ from typing import Any
 
 from tests.infra.support import (
     REPO_ROOT,
+    every_job,
     expressions,
     jobs,
     load_script,
@@ -29,6 +30,7 @@ from tests.infra.support import (
     steps,
     strings,
     triggers,
+    writes,
 )
 
 WORKFLOW = load_workflow("preview.yml")
@@ -404,6 +406,32 @@ def test_a_label_s_name_is_only_ever_compared() -> None:
     """In the first job's condition, and in the concurrency group, where it is never part of the name."""
     holders = [text for text in strings(WORKFLOW) if "label.name" in text]
     assert sorted(holders) == sorted([JOBS["decide"]["if"], CONCURRENCY_GROUP])
+
+
+def test_only_a_deploy_or_a_release_reaches_the_tokens() -> None:
+    """A wait, like an ask, starts neither job that has the `preview` environment.
+
+    The plan is only ever compared for equality, or handed whole to the comment.
+    """
+    holders = [text for text in strings(WORKFLOW) if "decide.outputs.plan" in text]
+    compared = r"needs\.decide\.outputs\.plan == '([a-z]+)'"
+    named = set(re.findall(compared, " ".join(holders)))
+    assert named == {"deploy", "release"}
+    assert named < set(PREVIEW_PR.PLANS)
+    for text in holders:
+        rest = re.sub(compared, "", text).replace("${{ needs.decide.outputs.plan }}", "")
+        assert "outputs.plan" not in rest, text
+
+
+def test_the_fix_run_s_push_is_the_only_job_that_may_write_a_branch() -> None:
+    """The label waits for the fix workflow's runs alone.
+
+    A second job whose token may write the repository's contents needs the same wait, or a reason
+    here why it writes no branch a pull request is made from. This reads the workflow token's
+    permissions alone: a job that pushed with a secret of its own would pass.
+    """
+    may_write = [(file, name) for file, name, _, granted in every_job() if writes(granted, "contents")]
+    assert may_write == [(PREVIEW_PR.FIX_WORKFLOW, "push")]
 
 
 # Strings spelled in two places

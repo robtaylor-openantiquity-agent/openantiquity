@@ -53,7 +53,17 @@ if answer is None:
     sys.exit("gh: Not Found (HTTP 404)")
 if "fail" in answer:
     sys.exit(answer["fail"])
-if "pages" in answer:
+if "runs" in answer:
+    query = parse_qs(parts.query)
+    assert query.get("per_page") == ["100"], path
+    (status,) = query.get("status", ["newest"])
+    assert status in ("newest", "requested", "waiting", "pending", "queued", "in_progress"), path
+    found = answer["runs"].get(status, [])
+    if isinstance(found, str):
+        sys.exit(found)
+    page = int(query["page"][0])
+    print(json.dumps({"total_count": len(found), "workflow_runs": found[(page - 1) * 100 : page * 100]}))
+elif "pages" in answer:
     query = parse_qs(parts.query)
     assert query.get("per_page") == ["100"], path
     page = int(query["page"][0])
@@ -160,12 +170,35 @@ def pull(
 
 CODE = files("backend/src/fieldclub/main.py")
 DOCS = files("docs/DESIGN.md")
+FIX_RUNS = f"repos/{REPO}/actions/workflows/agent-fix.yml/runs"
+# Every status GitHub gives a run that hasn't finished.
+UNFINISHED = ["requested", "waiting", "pending", "queued", "in_progress"]
+
+
+def fix_run(issue: int = 12, **given: Any) -> dict[str, Any]:
+    """A run of the fix workflow as GitHub lists it, titled as `main`'s workflow titles one for `issue`."""
+    run = {"id": 900 + issue, "event": "issues", "status": "in_progress"}
+    return run | {"display_title": f"Agent fix for issue {issue}"} | given
+
+
+def fix_runs(gh: Gh, **listed: list[Any] | str) -> None:
+    """What GitHub lists of the fix workflow's runs: under `newest` with no filter, and under each status.
+
+    The two are staged apart because GitHub's are: its list by status lags a run's change of status.
+    A string in place of a list is what gh says as that one list fails.
+    """
+    assert set(listed) <= {"newest", *UNFINISHED}, listed
+    gh.answer("GET", FIX_RUNS, runs=listed)
 
 
 def ready(gh: Gh, *writers: str, changes: list[dict[str, Any]] = CODE) -> None:
-    """An open pull request at HEAD, changing `changes`, with each of `writers` given write access."""
+    """An open pull request at HEAD, changing `changes`, with each of `writers` given write access.
+
+    No fix run is unfinished.
+    """
     pull(gh)
     changed(gh, changes)
+    fix_runs(gh)
     for login in writers:
         permission(gh, login, "write")
 
@@ -314,6 +347,289 @@ def test_the_label_needs_write_access_from_whoever_added_it_and_ran_it(gh: Gh, w
     given = {"sender": "carol", "actor": "carol", "author": "x"} | {who: "bob"}
 
     assert outputs(labelled(gh, **given)) == {"plan": "ask"}
+
+
+# plan: a branch a fix run is writing
+
+
+def label_by_carol(gh: Gh, head_ref: str = "claude/issue-12") -> subprocess.CompletedProcess[str]:
+    return labelled(gh, sender="carol", actor="carol", author="an-agent[bot]", head_ref=head_ref)
+
+
+@pytest.mark.parametrize("status", UNFINISHED)
+@pytest.mark.parametrize("among", ["the newest", "its status"])
+def test_the_label_waits_while_a_fix_run_for_the_branch_s_issue_hasnt_finished(
+    gh: Gh, status: str, among: str
+) -> None:
+    """A maintainer who read one commit isn't given a preview of the next one the run pushes.
+
+    The list by status misses a run that has just changed status, and the newest runs miss an old one.
+    """
+    ready(gh, "carol")
+    fix_runs(gh, **{"newest" if among == "the newest" else status: [fix_run(12, status=status)]})
+
+    result = label_by_carol(gh)
+
+    assert result.returncode == 0, result.stderr
+    assert outputs(result) == {"plan": "wait"}
+    assert "issue 12" in result.stderr
+
+
+def test_the_label_deploys_once_no_fix_run_is_left_and_every_status_was_asked_for(gh: Gh) -> None:
+    ready(gh, "carol")
+
+    result = label_by_carol(gh)
+
+    assert outputs(result) == {"plan": "deploy"}
+    asked = [call[1] for call in gh.calls() if call[1].startswith(FIX_RUNS)]
+    by_status = [f"{FIX_RUNS}?status={status}&per_page=100&page=1" for status in UNFINISHED]
+    assert sorted(asked) == sorted([f"{FIX_RUNS}?per_page=100&page=1", *by_status])
+
+
+def test_a_finished_fix_run_for_the_branch_s_issue_doesnt_hold_it(gh: Gh) -> None:
+    ready(gh, "carol")
+    done = [fix_run(12, status="completed", conclusion=how) for how in ("success", "failure", "cancelled")]
+    fix_runs(gh, newest=[*done, fix_run(3, status="completed", conclusion="skipped")])
+
+    assert outputs(label_by_carol(gh)) == {"plan": "deploy"}
+
+
+@pytest.mark.parametrize("status", ["action_required", "Completed", "", None, 7])
+def test_a_run_among_the_newest_in_a_state_nobody_foresaw_holds_the_branch(gh: Gh, status: Any) -> None:
+    """Only `completed` is finished."""
+    ready(gh, "carol")
+    fix_runs(gh, newest=[fix_run(12, status=status)])
+
+    assert outputs(label_by_carol(gh)) == {"plan": "wait"}
+
+
+def test_a_run_among_the_newest_with_no_status_holds_the_branch(gh: Gh) -> None:
+    ready(gh, "carol")
+    fix_runs(gh, newest=[{"id": 1, "event": "issues", "display_title": "Agent fix for issue 12"}])
+
+    assert outputs(label_by_carol(gh)) == {"plan": "wait"}
+
+
+def test_only_the_newest_page_is_read_without_a_filter(gh: Gh) -> None:
+    """The workflow's finished runs only ever grow in number: the runs by status reach the old ones."""
+    ready(gh, "carol")
+    fix_runs(gh, newest=[fix_run(3, status="completed")] * 250)
+
+    result = label_by_carol(gh)
+
+    assert outputs(result) == {"plan": "deploy"}
+    assert [call[1] for call in gh.calls() if call[1].startswith(f"{FIX_RUNS}?per_page")] == [
+        f"{FIX_RUNS}?per_page=100&page=1"
+    ]
+
+
+def test_a_fix_run_for_another_issue_doesnt_hold_the_branch(gh: Gh) -> None:
+    ready(gh, "carol")
+    fix_runs(
+        gh,
+        newest=[fix_run(121), fix_run(2, status="queued"), fix_run(12, status="completed")],
+        in_progress=[fix_run(3), fix_run(120), fix_run(1)],
+        queued=[fix_run(2)],
+        pending=[fix_run(112)],
+    )
+
+    assert outputs(label_by_carol(gh)) == {"plan": "deploy"}
+
+
+@pytest.mark.parametrize("event", ["pull_request", "push", "pull_request_target", "workflow_dispatch"])
+@pytest.mark.parametrize("among", ["newest", "in_progress"])
+@pytest.mark.parametrize("head_ref", ["claude/issue-12", "claude/x"])
+def test_a_run_no_label_on_an_issue_started_isnt_a_fix_run(
+    gh: Gh, event: str, among: str, head_ref: str
+) -> None:
+    """A fork's pull request runs its own copy of the workflow's file, under a title of its choosing.
+
+    Only an `issues` event runs `main`'s copy, and only that copy's `push` job can write a branch. So
+    a stranger's run holds nothing, whatever it is called and however long it runs.
+    """
+    ready(gh, "carol")
+    theirs = [fix_run(12, event=event), fix_run(3, event=event, display_title="boom-title")]
+    fix_runs(gh, **{among: theirs})
+
+    result = label_by_carol(gh, head_ref)
+
+    assert outputs(result) == {"plan": "deploy"}
+    assert "boom-title" not in result.stdout + result.stderr
+
+
+@pytest.mark.parametrize("event", [None, "", "Issues", 7, ["issues"]])
+def test_a_run_whose_event_cant_be_read_holds_the_branch(gh: Gh, event: Any) -> None:
+    ready(gh, "carol")
+    fix_runs(gh, newest=[fix_run(12, event=event)])
+
+    assert outputs(label_by_carol(gh)) == {"plan": "wait"}
+
+
+def test_a_run_with_no_event_at_all_holds_the_branch(gh: Gh) -> None:
+    ready(gh, "carol")
+    fix_runs(gh, queued=[{"id": 1, "status": "queued", "display_title": "Agent fix for issue 12"}])
+
+    assert outputs(label_by_carol(gh)) == {"plan": "wait"}
+
+
+@pytest.mark.parametrize("status", UNFINISHED)
+def test_one_list_that_fails_holds_the_branch_though_the_others_answer(gh: Gh, status: str) -> None:
+    ready(gh, "carol")
+    fix_runs(gh, **{status: "gh: Validation Failed (HTTP 422)"})
+
+    result = label_by_carol(gh)
+
+    assert result.returncode == 0, result.stderr
+    assert outputs(result) == {"plan": "wait"}
+
+
+@pytest.mark.parametrize(
+    "title",
+    [
+        "The map is broken ::error::boom-title",
+        "Agent fix",
+        "agent fix for issue 3",
+        "Agent fix for issue 3 ",
+        "Agent fix for issue 03",
+        "Agent fix for issue 3\nAgent fix for issue 4",
+        "",
+        None,
+        3,
+        ["Agent fix for issue 3"],
+    ],
+)
+def test_a_run_whose_title_names_no_issue_holds_every_branch_of_the_agent_s(gh: Gh, title: Any) -> None:
+    """Without `main`'s title a run has its issue's, which anyone writes and which names no branch."""
+    ready(gh, "carol")
+    fix_runs(gh, queued=[fix_run(3, display_title=title)])
+
+    result = label_by_carol(gh)
+
+    assert outputs(result) == {"plan": "wait"}
+    assert "boom-title" not in result.stdout + result.stderr
+    assert_no_runner_commands(result.stdout + result.stderr)
+
+
+def test_a_run_with_no_title_at_all_holds_every_branch_of_the_agent_s(gh: Gh) -> None:
+    ready(gh, "carol")
+    fix_runs(gh, waiting=[{"id": 1, "event": "issues", "status": "waiting"}])
+
+    assert outputs(label_by_carol(gh)) == {"plan": "wait"}
+
+
+@pytest.mark.parametrize(
+    "answer",
+    [
+        {"fail": "gh: Resource not accessible by integration (HTTP 403)"},
+        {"text": "not json"},
+        {"json": []},
+        {"json": {}},
+        {"json": {"total_count": 0}},
+        {"json": {"workflow_runs": {}}},
+        {"json": {"workflow_runs": None}},
+        {"json": {"workflow_runs": ["Agent fix for issue 3"]}},
+        {"json": {"workflow_runs": [None]}},
+    ],
+)
+def test_a_list_of_runs_that_cant_be_read_holds_the_branch(gh: Gh, answer: dict[str, Any]) -> None:
+    """Any doubt is a wait: the label is added again once the list can be read."""
+    ready(gh, "carol")
+    gh.answer("GET", FIX_RUNS, **answer)
+
+    result = label_by_carol(gh)
+
+    assert result.returncode == 0, result.stderr
+    assert outputs(result) == {"plan": "wait"}
+    assert_no_runner_commands(result.stdout + result.stderr)
+
+
+def test_a_fix_workflow_github_doesnt_know_holds_the_branch(gh: Gh) -> None:
+    ready(gh, "carol")
+    del gh.answers[f"GET {FIX_RUNS}"]
+    gh.save()
+
+    assert outputs(label_by_carol(gh)) == {"plan": "wait"}
+
+
+def test_every_page_of_the_runs_is_read(gh: Gh) -> None:
+    ready(gh, "carol")
+    fix_runs(gh, queued=[fix_run(3)] * 150 + [fix_run(12)])
+
+    assert outputs(label_by_carol(gh)) == {"plan": "wait"}
+
+
+def test_more_runs_than_are_read_hold_the_branch(gh: Gh) -> None:
+    ready(gh, "carol")
+    limit = load_script(SCRIPT).RUNS_PAGES
+    fix_runs(gh, queued=[fix_run(3)] * (100 * limit))
+
+    result = label_by_carol(gh)
+
+    assert outputs(result) == {"plan": "wait"}
+    assert gh.asked(FIX_RUNS) <= 1 + limit * len(UNFINISHED)
+
+
+@pytest.mark.parametrize(
+    "head_ref",
+    ["claude/x", "claude/issue-12/more", "claude/issue-", "claude/issue-012", "Claude/issue-12", "CLAUDE/x"],
+)
+def test_another_branch_under_claude_is_held_by_any_fix_run(gh: Gh, head_ref: str) -> None:
+    """Only an issue's own branch says which run writes it."""
+    ready(gh, "carol")
+    fix_runs(gh, pending=[fix_run(3)])
+
+    assert outputs(label_by_carol(gh, head_ref)) == {"plan": "wait"}
+
+
+@pytest.mark.parametrize("head_ref", ["issue-12", "feature/claude/issue-12", "claudex/issue-12"])
+def test_a_branch_outside_claude_isnt_held_and_github_isnt_asked(gh: Gh, head_ref: str) -> None:
+    """No fix run writes it: only the owner can."""
+    ready(gh, "carol")
+    fix_runs(gh, in_progress=[fix_run(12), fix_run(3, display_title="x")])
+
+    result = label_by_carol(gh, head_ref)
+
+    assert outputs(result) == {"plan": "deploy"}
+    assert gh.asked(FIX_RUNS) == 0
+
+
+def test_a_label_from_someone_who_may_not_deploy_asks_whatever_the_runs(gh: Gh) -> None:
+    ready(gh, "carol")
+    permission(gh, "bob", "triage")
+    fix_runs(gh, in_progress=[fix_run(12)])
+
+    result = labelled(gh, sender="bob", actor="bob", author="x", head_ref="claude/issue-12")
+
+    assert outputs(result) == {"plan": "ask"}
+    assert gh.asked(FIX_RUNS) == 0
+
+
+def test_an_automatic_run_asks_for_the_label_and_not_about_the_runs(gh: Gh) -> None:
+    ready(gh, "alice")
+    fix_runs(gh, in_progress=[fix_run(12)])
+
+    result = plan(gh, head_ref="claude/issue-12")
+
+    assert outputs(result) == {"plan": "ask"}
+    assert gh.asked(FIX_RUNS) == 0
+
+
+def test_a_change_to_documents_alone_is_released_whatever_the_runs(gh: Gh) -> None:
+    ready(gh, "carol", changes=DOCS)
+    fix_runs(gh, in_progress=[fix_run(12)])
+
+    assert outputs(label_by_carol(gh)) == {"plan": "release"}
+
+
+def test_the_branch_s_name_is_never_printed_while_a_fix_run_holds_it(gh: Gh) -> None:
+    ready(gh, "carol")
+    fix_runs(gh, queued=[fix_run(3)])
+
+    result = label_by_carol(gh, "claude/::error::boom$(id)")
+
+    assert outputs(result) == {"plan": "wait"}
+    assert "::error::" not in result.stdout + result.stderr
+    assert "$(id)" not in result.stdout + result.stderr
 
 
 # plan: the pull request as GitHub has it now
@@ -710,6 +1026,44 @@ def test_a_run_that_may_not_deploy_asks_for_a_maintainer_s_reading_and_the_label
     assert "waits for a maintainer" in body
     assert "`preview` label" in body
     assert "agent's run has finished" in body
+
+
+WAIT = {"action": "labeled", "plan": "wait", "slots_result": "skipped", "deploy_result": "skipped", "url": ""}
+
+
+def test_a_label_added_while_a_fix_run_writes_the_branch_is_told_why_there_is_no_preview(gh: Gh) -> None:
+    comments(gh)
+
+    result = comment(gh, **WAIT)
+
+    assert result.returncode == 0, result.stderr
+    (post,) = gh.writes()
+    assert post[2] == "POST"
+    body = written(gh)
+    assert COMMIT_LINK in body
+    assert "fix run" in body
+    assert "has finished" in body
+    assert "`preview` label" in body
+    assert "fly.dev" not in body
+
+
+def test_the_wait_is_written_over_the_comment_already_there(gh: Gh) -> None:
+    comments(gh, ours(9, body=f"{MARKER}\nPreview of an earlier commit: {URL}"))
+
+    comment(gh, **WAIT)
+
+    (patch,) = gh.writes()
+    assert patch[:4] == ["api", "--method", "PATCH", f"repos/{REPO}/issues/comments/9"]
+    assert "fix run" in written(gh)
+
+
+def test_a_wait_for_a_pull_request_closed_since_writes_nothing(gh: Gh) -> None:
+    comments(gh, ours(9), state="closed")
+
+    result = comment(gh, **WAIT)
+
+    assert result.returncode == 0, result.stderr
+    assert gh.writes() == []
 
 
 @pytest.mark.parametrize("action", ["synchronize", "labeled"])

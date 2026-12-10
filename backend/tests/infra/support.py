@@ -168,6 +168,34 @@ def is_code(line: str) -> bool:
     return bool(line.strip()) and not line.strip().startswith("#")
 
 
+WORKFLOW_FILES = sorted([*WORKFLOWS_DIR.glob("*.yml"), *WORKFLOWS_DIR.glob("*.yaml")])
+
+
+def writes(permissions: Any, scope: str | None = None) -> bool:
+    """Whether a `permissions:` value grants a write, to `scope` when one is named.
+
+    None, no `permissions:` at either level, counts as a write, since a repository's default token may
+    write.
+    """
+    if permissions is None:
+        return True
+    if isinstance(permissions, str):
+        return permissions == "write-all"
+    if isinstance(permissions, dict):
+        return "write" in permissions.values() if scope is None else permissions.get(scope) == "write"
+    return False
+
+
+def every_job() -> list[tuple[str, str, dict[str, Any], Any]]:
+    """Every job of every workflow: its file, its name, the job, and the permissions it runs with."""
+    found = []
+    for path in WORKFLOW_FILES:
+        workflow = yaml.safe_load(path.read_text())
+        for name, job in workflow.get("jobs", {}).items():
+            found.append((path.name, name, job, job.get("permissions", workflow.get("permissions"))))
+    return found
+
+
 def load_workflow(name: str) -> dict[Any, Any]:
     loaded = yaml.safe_load((WORKFLOWS_DIR / name).read_text())
     assert isinstance(loaded, dict), name

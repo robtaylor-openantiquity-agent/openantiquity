@@ -19,10 +19,8 @@ from typing import Any
 import pytest
 import yaml
 
-from tests.infra.support import WORKFLOWS_DIR, secrets_named, strings
+from tests.infra.support import WORKFLOW_FILES, every_job, secrets_named, strings, writes
 from tests.infra.test_agent_look_workflow import CLAUDE_ACTION
-
-WORKFLOW_FILES = sorted([*WORKFLOWS_DIR.glob("*.yml"), *WORKFLOWS_DIR.glob("*.yaml")])
 
 # Every action a guarded job may use, by its name in lower case without the `@ref`, with the inputs
 # and values that turn its cache off. An empty mapping is an action with no cache. Before adding an
@@ -42,28 +40,13 @@ KNOWN_ACTIONS: dict[str, dict[str, Any]] = {
 }
 
 
-def writes(permissions: Any) -> bool:
-    """Whether a `permissions:` value grants any write. None, no `permissions:` at either level, counts
-    as a write, since a repository's default token may write."""
-    if permissions is None:
-        return True
-    if isinstance(permissions, str):
-        return permissions == "write-all"
-    if isinstance(permissions, dict):
-        return "write" in permissions.values()
-    return False
-
-
 def guarded_jobs() -> list[tuple[str, str, dict[str, Any]]]:
     """Every job that names a secret, has an environment, or may write, in every workflow."""
-    found = []
-    for path in WORKFLOW_FILES:
-        workflow = yaml.safe_load(path.read_text())
-        for name, job in workflow.get("jobs", {}).items():
-            permissions = job.get("permissions", workflow.get("permissions"))
-            if secrets_named(job) or "environment" in job or writes(permissions):
-                found.append((path.name, name, job))
-    return found
+    return [
+        (file, name, job)
+        for file, name, job, permissions in every_job()
+        if secrets_named(job) or "environment" in job or writes(permissions)
+    ]
 
 
 GUARDED = guarded_jobs()
@@ -154,6 +137,16 @@ def test_a_workflow_with_no_permissions_counts_as_able_to_write() -> None:
     assert not writes({"contents": "read"})
     assert writes({"contents": "write"})
     assert writes("write-all")
+    assert not writes("read-all")
+
+
+def test_a_write_to_one_thing_isnt_a_write_to_another() -> None:
+    assert writes({"contents": "write"}, "contents")
+    assert not writes({"issues": "write", "contents": "read"}, "contents")
+    assert not writes({"issues": "write"}, "contents")
+    assert writes(None, "contents")
+    assert writes("write-all", "contents")
+    assert not writes("read-all", "contents")
 
 
 def test_every_workflow_file_is_read() -> None:

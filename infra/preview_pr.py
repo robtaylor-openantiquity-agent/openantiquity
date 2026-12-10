@@ -11,9 +11,9 @@
                                         --deploy-result=R [--full=true] [--url=URL]
     python3 infra/preview_pr.py unlabel --pr=N
 
-    plan      print one line for `$GITHUB_OUTPUT`: plan=deploy, release, ask
-              or none, with the reasons on standard error. Releasing is always
-              safe, so a run in doubt releases. In this order:
+    plan      print one line for `$GITHUB_OUTPUT`: plan=deploy, release, ask,
+              wait or none, with the reasons on standard error. Releasing is
+              always safe, so a run in doubt releases. In this order:
               closed            release, whoever closed it
               not open, or a base that isn't `main`
                                 release, read from the pull request as
@@ -26,8 +26,10 @@
                                 and the author all have write access and the
                                 head branch isn't under `claude/` in any case;
                                 otherwise ask
-              labeled           deploy when the sender and whoever ran the run
-                                have write access; otherwise ask
+              labeled           ask unless the sender and whoever ran the run
+                                have write access. Then wait when the head
+                                branch is under `claude/` and a fix run that
+                                may write it hasn't finished; otherwise deploy
     comment   write the one comment that says where the preview stands, or
               edit it when it is there. It names the commit in full, as a link.
               It writes nothing for `none`, or when the pull request has moved
@@ -39,7 +41,22 @@
 Only the owner can create or update a branch outside `claude/`, by the
 repository's rulesets. A branch under `claude/` may hold commits nobody with
 write access has read, so it never deploys on its own. The branch's name is
-text the pusher chose: it is compared with `claude/` and never printed.
+text the pusher chose: it is compared with `claude/` and with the name of an
+issue's branch, and never printed.
+
+A fix run pushes to `claude/issue-N` near its end, so a label added while one
+runs could deploy a commit the maintainer hasn't read yet. `plan` asks GitHub
+for the newest runs of `agent-fix.yml`, and for its runs under each status a
+run has before it finishes. Only a run for an `issues` event counts: GitHub
+runs `main`'s copy of the workflow for that event. A run for any other is a
+fork's or a branch's own copy: a fork's token can't write here, and a branch
+with a changed workflow is pushed by someone with write access, never by the
+agent. `main`'s copy titles a run `Agent fix for issue N`. A run titled for
+another issue leaves
+the branch alone. A run with any other title holds every branch under
+`claude/`, and so does any fix run at all for a branch under `claude/` that
+isn't an issue's. A list that can't be read is a wait. The lists are public,
+as the repository is, so the job's token needs no permission for them.
 
 Documents are what's under `docs/` and `.github/`, and `.md` files outside the
 folders the Dockerfile copies whole: `frontend/src/`, `frontend/public/`,
@@ -84,7 +101,23 @@ PER_PAGE = 100
 # GitHub lists at most 3000 of a pull request's files, 30 pages of 100.
 FILES_PAGES = 30
 COMMENT_PAGES = 100
-PLANS = ("deploy", "release", "ask", "none")
+# Pages read of the runs under one unfinished status. A list longer than that is a wait.
+RUNS_PAGES = 3
+PLANS = ("deploy", "release", "ask", "wait", "none")
+# The fix run's workflow, the branch it writes for issue N, and the title `main`'s copy gives its run
+# for that issue. Tests hold `agent-fix.yml` and `agent_fix.py` to these.
+FIX_WORKFLOW = "agent-fix.yml"
+# The one event that starts a fix run. GitHub runs `main`'s copy of the workflow for it. A run of
+# the file for any other event is a fork's or a branch's own copy, under a title of its choosing.
+# A fork's token can't write here, and a branch with a changed workflow is pushed by someone with
+# write access, never by the agent. So such a run isn't a fix run and holds nothing.
+FIX_EVENT = "issues"
+EVENT = re.compile(r"[a-z_]+")
+ISSUE_BRANCH = re.compile(r"claude/issue-([1-9][0-9]*)")
+FIX_RUN_TITLE = re.compile(r"Agent fix for issue ([1-9][0-9]*)")
+# Every status GitHub gives a run that hasn't finished. Its list takes one at a time. Among the
+# newest runs, any status but `completed` counts as unfinished, including one not listed here.
+UNFINISHED = ("requested", "waiting", "pending", "queued", "in_progress")
 LABEL = "preview"
 MARKER = "<!-- openantiquity-preview -->"
 COMMENTER = "github-actions[bot]"
@@ -148,12 +181,17 @@ def commit(value: str) -> str:
     return value
 
 
-def pages(path: str, limit: int) -> tuple[list[Any], bool]:
+def pages(path: str, limit: int, under: str | None = None) -> tuple[list[Any], bool]:
     """Every entry of a list GitHub gives a page at a time, reading no more than `limit` pages,
-    and whether it stopped at the limit with more perhaps to come."""
+    and whether it stopped at the limit with more perhaps to come.
+
+    Some lists come as an object with the entries under one name: `under` is that name.
+    """
     found: list[Any] = []
     for page in range(1, limit + 1):
-        entries = json.loads(gh(f"{path}?per_page={PER_PAGE}&page={page}"))
+        entries = json.loads(gh(f"{path}{'&' if '?' in path else '?'}per_page={PER_PAGE}&page={page}"))
+        if under is not None:
+            entries = nested(entries, under)
         if not isinstance(entries, list):
             raise SystemExit(f"GitHub gave {type(entries).__name__} for {path}, not a list.")
         found.extend(entries)
@@ -253,6 +291,54 @@ def stale(repo: str, now: dict[str, Any], head: str) -> str | None:
     return None
 
 
+def unfinished_fix_runs(repo: str) -> list[Any]:
+    """The fix workflow's runs that haven't finished, read two ways, so a run may be here twice.
+
+    GitHub's list by status lags a run's change of status: in a trial a run in its first seconds was
+    under none, while the list with no filter gave its status correctly. So the newest runs are read
+    whatever their status, and the lists by status reach the unfinished runs older than those.
+    """
+    path = f"repos/{repo}/actions/workflows/{FIX_WORKFLOW}/runs"
+    newest, _ = pages(path, 1, "workflow_runs")
+    found = [run for run in newest if nested(run, "status") != "completed"]
+    for status in UNFINISHED:
+        runs, cut_off = pages(f"{path}?status={status}", RUNS_PAGES, "workflow_runs")
+        if cut_off:
+            raise SystemExit(f"GitHub lists more fix runs that are {status} than this reads.")
+        found.extend(runs)
+    return found
+
+
+def held_by_a_fix_run(repo: str, head_ref: str) -> bool:
+    """Whether a fix run that may write the head branch hasn't finished. Any doubt is a yes."""
+    if not head_ref.lower().startswith(AGENT_BRANCHES):
+        return False
+    try:
+        runs = unfinished_fix_runs(repo)
+    except (SystemExit, json.JSONDecodeError) as failed:
+        say(f"GitHub didn't list the fix runs that haven't finished, so the preview waits: {failed}")
+        return True
+    named = ISSUE_BRANCH.fullmatch(head_ref)
+    for run in runs:
+        event = nested(run, "event")
+        if isinstance(event, str) and EVENT.fullmatch(event) and event != FIX_EVENT:
+            say(f"A run of {FIX_WORKFLOW} for a {event} event isn't a fix run, so it holds nothing.")
+            continue
+        # A title is never printed: without `main`'s it is an issue's, which anyone writes.
+        title = nested(run, "display_title")
+        titled = FIX_RUN_TITLE.fullmatch(title) if isinstance(title, str) else None
+        if titled is None:
+            say("A fix run that hasn't finished doesn't say which issue it is for, so the preview waits.")
+            return True
+        if named is None:
+            say("The head branch isn't an issue's and a fix run hasn't finished, so the preview waits.")
+            return True
+        if titled[1] == named[1]:
+            say(f"The fix run for issue {named[1]} hasn't finished, so the preview waits for it.")
+            return True
+    return False
+
+
 def plan(repo: str, args: argparse.Namespace) -> str:
     """What the run does. Releasing is always safe, so a run in doubt releases."""
     if args.action == "closed":
@@ -275,6 +361,8 @@ def plan(repo: str, args: argparse.Namespace) -> str:
         return "release"
     if args.action == "labeled":
         may = everyone_may_deploy(repo, [args.sender, args.actor])
+        if may and held_by_a_fix_run(repo, args.head_ref):
+            return "wait"
     else:
         # Lower case, so it holds whether or not the ruleset's pattern minds the case of a name.
         agent = args.head_ref.lower().startswith(AGENT_BRANCHES)
@@ -310,6 +398,13 @@ def comment_text(args: argparse.Namespace, now: dict[str, Any], run: str, link: 
             "the agent's run has finished."
         )
         return text, True
+    if args.plan == "wait":
+        text = (
+            f"A fix run may still be writing this pull request's branch, so {link} has no preview. Once "
+            f"that run has finished, someone with write access reads the branch's last commit and adds "
+            f"the `{LABEL}` label again."
+        )
+        return text, True
     if args.plan == "deploy":
         if args.slots_result == "success" and args.full == "true":
             text = (
@@ -332,7 +427,7 @@ def comment(repo: str, args: argparse.Namespace) -> None:
         return
     now = current(repo, args.pr)
     moved_on = nested(now, "head", "sha") != args.head
-    if moved_on or (args.plan in ("deploy", "ask") and now.get("state") != "open"):
+    if moved_on or (args.plan in ("deploy", "ask", "wait") and now.get("state") != "open"):
         say("The pull request has moved on since this run began, so a later run writes its comment.")
         return
     server = run.split(f"/{repo}/", 1)[0]
@@ -376,7 +471,7 @@ def build_parser() -> argparse.ArgumentParser:
         prog="preview_pr.py", description="Decide what a previews run does, and write its comment."
     )
     commands = parser.add_subparsers(dest="command", required=True)
-    plan_parser = commands.add_parser("plan", help="what the run does: deploy, release, ask or none")
+    plan_parser = commands.add_parser("plan", help="what the run does: deploy, release, ask, wait or none")
     plan_parser.add_argument("--action", required=True, help="the pull request event's action")
     plan_parser.add_argument("--sender", required=True, help="who sent the event")
     plan_parser.add_argument("--actor", required=True, help="who started this run, or re-ran it")

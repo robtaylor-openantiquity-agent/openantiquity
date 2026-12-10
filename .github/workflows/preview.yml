@@ -8,8 +8,9 @@
 # trusted/. Four jobs split the work by what each may hold:
 #
 #   decide   no environment and no secret. Reads from GitHub who is behind
-#            the event and what the pull request changes, and gives a plan:
-#            deploy, release, ask or none
+#            the event, what the pull request changes and which fix runs
+#            haven't finished, and gives a plan: deploy, release, ask, wait
+#            or none
 #   slots    the `preview` environment, and the eleven tokens in the two
 #            steps that release or claim a slot. Never checks out the pull
 #            request
@@ -25,7 +26,11 @@
 # labeled, a deploy needs the person who added the label, and whoever ran
 # the run, to have write access. The label is a maintainer's word that they
 # read the commit the comment names in full: the workflow can't check that
-# they did, and a push between their reading and the label is deployed.
+# they did, and a push between their reading and the label is deployed. So
+# while a fix run that may write a branch under `claude/` hasn't finished,
+# the label on that branch deploys nothing, and is added again afterwards.
+# The list of a workflow's runs is public, so `decide` needs no permission
+# to read it.
 # Closing releases the slot whoever closes it, and so does a run that finds
 # the pull request closed or its base moved off `main`. A pull request that
 # changes only documents gets no preview and gives up the one it had. A run
