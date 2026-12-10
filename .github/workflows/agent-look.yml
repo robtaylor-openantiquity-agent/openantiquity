@@ -55,7 +55,8 @@ jobs:
   look:
     name: Read the issue and the code
     needs: gate
-    if: needs.gate.outputs.allowed == 'yes'
+    # "Re-run failed jobs" doesn't run the gate again, so a re-run stops here.
+    if: needs.gate.outputs.allowed == 'yes' && github.run_attempt == 1
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     environment: agent
@@ -139,7 +140,7 @@ jobs:
   post:
     name: Post the answer
     needs: [gate, look]
-    if: always() && needs.gate.outputs.allowed == 'yes'
+    if: always() && needs.gate.outputs.allowed == 'yes' && github.run_attempt == 1
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions:

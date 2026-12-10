@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import re
 from pathlib import Path
+from typing import Any
 
 import pytest
 import yaml
@@ -290,3 +291,44 @@ def test_production_asks_for_a_build_cache_of_its_own() -> None:
     runs = [str(step.get("run", "")) for job in workflow["jobs"].values() for step in job.get("steps", [])]
     (line,) = [run for run in runs if run.startswith("flyctl deploy")]
     assert {"--depot=true", "--builder-pool=false", "--depot-scope=app"} <= set(line.split())
+
+
+# A job after a gate runs only on a run's first attempt. "Re-run failed jobs" doesn't run the gate
+# again, so a job that needs it would run on the first attempt's answer.
+FIRST_ATTEMPT = "github.run_attempt == 1"
+
+
+def re_run_faults(workflow: dict[Any, Any]) -> list[str]:
+    """Every job that needs `gate` and doesn't refuse a re-run itself."""
+    faults = []
+    for name, job in (workflow.get("jobs") or {}).items():
+        needs = job.get("needs", [])
+        needs = [needs] if isinstance(needs, str) else needs
+        if "gate" in needs and FIRST_ATTEMPT not in job.get("if", ""):
+            faults.append(name)
+    return faults
+
+
+def test_a_job_after_the_gate_without_the_first_attempt_check_is_a_fault() -> None:
+    workflow = {
+        "jobs": {
+            "gate": {},
+            "alone": {"needs": "gate", "if": "needs.gate.outputs.allowed == 'yes'"},
+            "listed": {"needs": ["gate", "alone"]},
+            "guarded": {"needs": "gate", "if": f"always() && {FIRST_ATTEMPT}"},
+            "elsewhere": {"needs": "build"},
+        }
+    }
+    assert re_run_faults(workflow) == ["alone", "listed"]
+
+
+def test_some_workflow_has_a_gate() -> None:
+    gated = {
+        path.name for path in WORKFLOWS if "gate" in (yaml.safe_load(path.read_text()).get("jobs") or {})
+    }
+    assert {"agent-look.yml", "agent-fix.yml"} <= gated
+
+
+@pytest.mark.parametrize("path", WORKFLOWS, ids=lambda path: path.name)
+def test_every_job_after_a_gate_refuses_a_re_run(path: Path) -> None:
+    assert re_run_faults(yaml.safe_load(path.read_text())) == [], path.name

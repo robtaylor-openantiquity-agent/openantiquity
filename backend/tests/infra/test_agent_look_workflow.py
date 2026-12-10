@@ -161,7 +161,8 @@ def test_the_gate_asks_the_script() -> None:
 def test_the_look_runs_only_on_the_gates_yes_in_the_agent_environment() -> None:
     look = jobs()["look"]
     assert look["needs"] == "gate"
-    assert look["if"] == "needs.gate.outputs.allowed == 'yes'"
+    # "Re-run failed jobs" doesn't run the gate again, so the job refuses a re-run itself.
+    assert look["if"] == "needs.gate.outputs.allowed == 'yes' && github.run_attempt == 1"
     assert look["environment"] == "agent"
     assert look["permissions"] == {"contents": "read", "issues": "read"}
 
@@ -201,7 +202,7 @@ def test_the_post_can_write_issues_and_read_the_script() -> None:
     assert post["permissions"] == {"contents": "read", "issues": "write"}
     assert post["needs"] == ["gate", "look"]
     # It runs when the look failed too, to say so and give the label back, but never without the gate's yes.
-    assert post["if"] == "always() && needs.gate.outputs.allowed == 'yes'"
+    assert post["if"] == "always() && needs.gate.outputs.allowed == 'yes' && github.run_attempt == 1"
     [run] = [each for each in post["steps"] if "run" in each]
     assert run["run"].strip() == "python3 infra/agent_issue.py comment"
     assert run["env"] == {
