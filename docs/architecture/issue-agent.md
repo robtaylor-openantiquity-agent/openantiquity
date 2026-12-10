@@ -12,7 +12,7 @@ Rules for this doc:
 
 When a maintainer adds the label `agent:look` to a GitHub issue, an AI agent reads the issue and the code and answers in one comment. The agent is Claude Sonnet 5.5, run by Anthropic's `claude-code-action` in `.github/workflows/agent-look.yml`, and paid for by the owner's Claude login token. `infra/agent_issue.py` gates the run, hands the issue to the agent, checks the answer and posts it. The repository is public, so the issue's text is written by anyone. The design keeps that text away from anything that can act, and keeps the Claude token in one job whose agent has no tool that can reach it. The plan is [Issue agent](../plans/issue-agent.md).
 
-When a maintainer adds the label `agent:fix`, `.github/workflows/agent-fix.yml` has the same agent write a failing test and the change for the issue, and pushes its commits to the branch `claude/issue-N` for a maintainer to read. That agent runs commands, so every command of its runs in a sandbox systemd makes, the API key stays in a proxy on the runner's side, the job that runs it holds nothing that can write, and a second job checks its work as a stranger's before pushing it. `infra/agent_runner.py`, `infra/agent_api.py`, `infra/agent_probe.py` and `infra/agent_fix.py` do that work. [The fix run](#the-fix-run) describes it. Its pieces have run on GitHub's runner in trials. The workflow itself has run on GitHub only for a label that isn't its own, where it skips every job.
+When a maintainer adds the label `agent:fix`, `.github/workflows/agent-fix.yml` has the same agent write a failing test and the change for the issue, and pushes its commits to the branch `claude/issue-N` for a maintainer to read. That agent runs commands, so every command of its runs in a sandbox systemd makes, the API key stays in a proxy on the runner's side, the job that runs it holds nothing that can write, and a second job checks its work as a stranger's before pushing it. `infra/agent_runner.py`, `infra/agent_api.py`, `infra/agent_probe.py` and `infra/agent_fix.py` do that work. [The fix run](#the-fix-run) describes it. Its first runs on GitHub were on 2026-12-10, on two test issues a maintainer wrote.
 
 Some sentences below say what the action does. Those were read from its source at the pinned commit and haven't yet been seen on a run on GitHub. Each says so.
 
@@ -411,7 +411,7 @@ The tests of `agent_runner.py` are four files, `backend/tests/infra/test_agent_r
 
 | Part | Gap | Tracking |
 |---|---|---|
-| The fix run on GitHub | No fix run has run on GitHub. `agent-fix.yml` has run there only for another label, which skips every job, and its pieces ran there in trials. What only a run there can show is listed below | [Plan: issue agent](../plans/issue-agent.md), WS4 |
+| The fix run on GitHub | Three runs on 2026-12-10, on two test issues a maintainer wrote. What they showed, and what no run has shown yet, is listed below | [Plan: issue agent](../plans/issue-agent.md), WS4 |
 | The fix run on a pull request | A maintainer's `@claude` comment on the agent's pull request starts nothing | [Plan: issue agent](../plans/issue-agent.md), WS4 |
 | A database role that isn't a superuser | The agent reaches the database as `fieldclub`, its superuser, so it can run a program in the container | [Plan: issue agent](../plans/issue-agent.md), follow-ups |
 | A network namespace of the sandbox's own | A unit shares the machine's, so each service listening there has to be found and stopped | [Plan: issue agent](../plans/issue-agent.md), follow-ups |
@@ -439,23 +439,33 @@ Unit tests here can't run systemd, so what the sandbox does is known only from G
 
 Those are facts of that image on that day. The `check` step runs the probe on every run before the key is loaded, and is what notices if the image changes under it.
 
-One run of `agent-fix.yml` itself has been seen. On 2026-12-10 the label `question`, added to a closed test issue, started a run for an `issues` event titled `Agent fix for issue 55`, and its four jobs were all skipped.
+A label that isn't the workflow's own starts a run that does nothing. On 2026-12-10 the label `question`, added to a closed test issue, started a run for an `issues` event titled `Agent fix for issue 55`, and its four jobs were all skipped.
+
+Three fix runs on 2026-12-10, each started by a maintainer's label on a test issue the maintainer wrote, showed:
+
+- A run for a real fault, issue 64, took five minutes from the label to its comment. `check` took 75 seconds, the clone one and the installs four, with no cache restored. The session took 70, in nine requests, and the proxy passed each. Two minutes went by between the job's start and the agent's first turn.
+- The agent committed the test alone and then the change. `push` put both on `claude/issue-64`, where the ruleset lets the workflow's token write, and the comment named the commit and carried the link that opens a pull request. Run by hand, the test fails at the first commit and passes at the head. CI passed on the pull request a maintainer opened from the branch.
+- A second run on that issue, after a maintainer's comment asked for one more change, was given both earlier comments, started from the branch's head and added two commits to it.
+- The `preview` label, added to the pull request while that run was going, gave `wait`: nothing was deployed, the comment said a fix run might still be writing the branch, and the label came off. Added again after the run had ended, it deployed the new head.
+- That run's push, to a branch that by then had an open pull request, made a CI run that waited for a maintainer's approval, and started no previews run. A maintainer approves it on the pull request's page or with a `POST` to the run's `approve` route. Once approved, CI passed.
+- A run for a fault the code doesn't have, issue 66, had a session of 18 seconds. Its comment says the agent couldn't make a test fail. Nothing was pushed and no branch was made.
+- `push` found the bundle and the report at the root of the folder it downloaded. The clone and the fetch of the public repository took no token.
+- `setup-node` took `package-manager-cache`. Each run carried one warning, from `setup-uv`, that its folder was empty. No run's log held anything shaped like a key.
+- Two runs were listed within five seconds of their labels and the third 48 seconds after its own. The previews run for the `preview` label started 40 seconds after that label.
 
 What hasn't been seen on a run of the workflow itself:
 
-- What a real model's session sends. A long one may send a beta value the scripted one didn't, which the proxy would drop and its log would name.
+- What a long session sends. The three sessions seen made five to nine requests each. A long one may send a beta value they didn't, which the proxy would drop and its log would name.
 - That `pack` and the upload run after the session's step stops at 55 minutes, that `pack` then ends what the step left running, and that `push` then runs with `fix` failed.
 - Whether a `fix` job that hits its own limit of 136 minutes ends as `cancelled` or as `failure`, which decides whether `push` runs.
 - What a real session's unit can write into its own log, and so whether a forged result can make `reported`.
 - That a zero-width space keeps GitHub from linking `#12`, an address or a mention in a comment, and what `gh` prints when the label is already gone.
-- That a run started by an `issues` event shares the default branch's cache scope, which is from GitHub's documentation, and that `setup-node` at 7.1.0 takes `package-manager-cache`.
-- That `actions/download-artifact` at 8.0.2 fails a download whose hash doesn't match, and that the upload and download keep the folder's files at its root.
-- That `git ls-remote` and `git fetch` of the public repository need no token, and that the push with the token in `GIT_CONFIG_*` lands on `claude/issue-N` under the ruleset that keeps the workflow's token to branches under `claude/`.
+- That a run started by an `issues` event shares the default branch's cache scope, which is from GitHub's documentation.
+- That `actions/download-artifact` at 8.0.2 fails a download whose hash doesn't match.
 - That `github.run_attempt == 1` stops the jobs of a re-run started with "Re-run failed jobs".
 - That a workflow-level concurrency group keeps a second run for one issue waiting, and that a run for another label, which was seen to skip every job, leaves a waiting run in its place.
-- That the `preview` label on the agent's pull request deploys nothing while a fix run for its issue hasn't finished. A trial on 2026-12-10 showed that a workflow's `run-name` becomes its run's title, and the lists the check reads. The run for issue 55 that day had the title the check looks for.
-- That a push with `GITHUB_TOKEN` to a branch with an open pull request leaves its CI waiting for approval and starts nothing else.
-- How long `fix` takes from its start to the agent's first turn, and what a fix run costs.
+- That the ruleset refuses the workflow's token a branch outside `claude/`, and that GitHub refuses it a change to a workflow. `push` refuses both first.
+- What a fix run costs. The Console shows it and the run doesn't.
 
 ## Decisions behind this
 

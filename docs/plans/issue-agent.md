@@ -1,6 +1,6 @@
 # Plan — Issue agent: a maintainer's label sends an issue to an agent, and a preview shows the fix before it lands
 
-**Status:** Active. The settings, the labels, the issue forms and both credentials are in place. The look run and previews run from `main` are live, and their first runs on GitHub passed on the night of 2026-12-06. A self-test of the agent's lockdown passed on GitHub's runner on 2026-12-07. The fix run is on `main` since 2026-12-10. Its sandbox, key proxy and probe ran on GitHub's runner in trials on 2026-12-09 and 2026-12-10, and no fix run has run there.
+**Status:** Active. The settings, the labels, the issue forms and both credentials are in place. The look run and previews run from `main` are live, and their first runs on GitHub passed on the night of 2026-12-06. A self-test of the agent's lockdown passed on GitHub's runner on 2026-12-07. The fix run is on `main` since 2026-12-10. Its sandbox, key proxy and probe ran on GitHub's runner in trials on 2026-12-09 and 2026-12-10, and its first three runs, on two test issues on 2026-12-10, did what the design says.
 
 <!--
 Status lifecycle:
@@ -33,7 +33,7 @@ No decision record covers this yet. WS0 writes one.
 - WS1 Settings, labels and forms: three rulesets, the `agent` environment, the event policy and the three labels are made. The owner's login token and an API key are in the `agent` environment. The issue forms are in `.github/ISSUE_TEMPLATE/`. The `preview` environment takes runs from `main` alone, and a trial branch that named both environments was refused them.
 - WS2 Previews run from `main`: live since the night of 2026-12-06. Every case one account can stage behaved as designed. One exit criterion is open: an event from someone without write access. Decision 0045's condition was met on 2026-12-09.
 - WS3 The look run: live since 2026-12-06. Three test issues were answered as designed and a re-run was refused. The lockdown self-test passed on GitHub's runner on 2026-12-07. The first real issue, 56, was answered on 2026-12-09. Two exit criteria are open, and each needs something the trials didn't have.
-- WS4 The fix run: in flight. The workflow, its scripts and their tests are on `main` since 2026-12-10. After two reviews of the design that ran the agent as a Unix user of its own, every command of the agent's runs in a transient systemd unit and the key stays in a proxy on the runner's side. A third review found a way out of that sandbox through the runner's SSH server, which a trial confirmed and the hardening now closes. The fix job's steps ran end to end on GitHub's runner in a trial on 2026-12-09, with a scripted session and no secret; no fix run has run. Since 2026-12-10 the `preview` label deploys nothing while a fix run that may write the branch hasn't finished. The run on a comment on a pull request isn't built.
+- WS4 The fix run: in flight. The workflow, its scripts and their tests are on `main` since 2026-12-10. After two reviews of the design that ran the agent as a Unix user of its own, every command of the agent's runs in a transient systemd unit and the key stays in a proxy on the runner's side. A third review found a way out of that sandbox through the runner's SSH server, which a trial confirmed and the hardening now closes. The fix job's steps ran end to end on GitHub's runner in a trial on 2026-12-09, with a scripted session and no secret. Seven of its ten exit criteria are met, six of them by its first real runs on 2026-12-10, and three are open. Since 2026-12-10 the `preview` label deploys nothing while a fix run that may write the branch hasn't finished, which a run showed that day. The run on a comment on a pull request isn't built.
 - WS5 Checks and review on the agent's branch: not started.
 
 ## What the review of 2026-12-06 changed
@@ -57,7 +57,7 @@ An independent review read the first draft of this plan against GitHub's, Fly's 
 
 **Only `main`'s workflows read a secret.** The `preview` and `agent` environments are limited to runs from `main`. A run of a pull request's own workflow can't read them, whatever its branch holds and whoever approves it. This is why the previews' workflow has to start from `pull_request_target`, the event that runs `main`'s copy of it. A policy on the repository allows that event for `preview.yml` and for no other workflow.
 
-**The agent's GitHub token is the workflow's own `GITHUB_TOKEN`.** No GitHub App is installed and no personal token is made. In the fix run, the session gets no GitHub token, the job that runs it has one that can only read, and a second job, where the agent never runs, pushes its checked work with a token that can write contents. The token can't push a change to a workflow file. It can't open a pull request, because the repository's setting that lets Actions create pull requests is off, so the agent leaves a link and a maintainer opens the pull request. When it pushes to a branch that already has a pull request, that pull request's workflows wait for a maintainer to approve them. WS4's exit criteria check each of these on a real run. The token could push to any branch but `main`, so a second ruleset keeps it to branches under `claude/`, and a third keeps it from every tag.
+**The agent's GitHub token is the workflow's own `GITHUB_TOKEN`.** The agent uses no GitHub App, and no personal token is made. In the fix run, the session gets no GitHub token, the job that runs it has one that can only read, and a second job, where the agent never runs, pushes its checked work with a token that can write contents. The token can't push a change to a workflow file. It can't open a pull request, because the repository's setting that lets Actions create pull requests is off, so the agent leaves a link and a maintainer opens the pull request. When it pushes to a branch that already has a pull request, that pull request's workflows wait for a maintainer to approve them. WS4's exit criteria check each of these on a real run. The token could push to any branch but `main`, so a second ruleset keeps it to branches under `claude/`, and a third keeps it from every tag.
 
 **A preview needs a maintainer behind it.** The previews' workflow runs `main`'s copies of `infra/preview_pr.py` and `infra/fly_previews.py`, with `main`'s `infra/fly/preview.toml`. It hands Fly the pull request's tree only as a folder to build, with that tree's `infra/Dockerfile`. Nothing from the tree runs on the runner. A push deploys on its own only when the sender, whoever ran the run and the pull request's author all have write access and the branch isn't under `claude/`. So the owner's own pull requests get previews as they did before, and an agent's branch always waits. After the agent pushes, a maintainer puts `preview` on the pull request to deploy the head commit, and the workflow's comment names the commit it deployed. A pull request from a fork gets no preview, as now. A change to `preview.toml` can't be tried on a preview.
 
@@ -95,7 +95,7 @@ The review left three questions. The owner answered yes, yes, and "whichever you
 
 ## Waiting on the owner
 
-Nothing that stops the work. The owner made a workspace and a key in the Claude Console on 2026-12-06, and the session piped the key to the `agent` environment as `ANTHROPIC_API_KEY` without reading it. Whether the workspace carries a monthly spending limit can't be seen from here. The fix run isn't to be used on a stranger's issue until the owner confirms that it does. The key never enters the sandbox, so it can't leak from a session, but a steered session can still spend through the proxy, and that limit is the one bound on how much.
+Nothing that stops the work. The owner made a workspace and a key in the Claude Console on 2026-12-06, and the session piped the key to the `agent` environment as `ANTHROPIC_API_KEY` without reading it. The owner confirmed on 2026-12-10 that the workspace carries a spending limit, which can't be seen from here. The key never enters the sandbox, so it can't leak from a session, but a steered session can still spend through the proxy, and that limit is the one bound on how much.
 
 Three exit criteria need something only the owner has. A label on an issue, and an event on a pull request, from an account without write access each need a second account. A look run with debug logging on needs the repository's debug setting turned on for one run, which makes every workflow's log fuller while it is on.
 
@@ -229,10 +229,18 @@ The branch landed on `main` on 2026-12-10 through pull request 60. CI there foun
 
 `agent_runner.py` was then over the size source files are kept to, so what the agent is told and what its work is held to moved, unchanged, to `infra/agent_rules.py`. A reader checked the move, and the scripts ran again on GitHub's runner that day in the same three jobs, with the same results.
 
+The first real runs were on 2026-12-10, once the owner had confirmed the workspace's spending limit. A maintainer wrote both test issues.
+
+- **Issue 64, a real fault in the XRONOS connector.** The comment came five minutes after the label. The session took 70 seconds and nine requests on Sonnet 5.5. Two commits went to `claude/issue-64`: the test alone, then the change. Run by hand, the test fails at the first commit and passes at the head. Pull request 65 was opened by hand from the branch, and its CI passed. The previews' own run on it deployed nothing and asked for the label.
+- **Issue 64 again, after a maintainer's comment asked for one more change.** The run took up the branch and added two commits to its head. The `preview` label, added to pull request 65 while that run was going, deployed nothing and said why. The run's push left the pull request's CI waiting for a maintainer's approval and started no previews run. Once approved, CI passed. The label, added again after the run had ended, deployed the new head to a preview.
+- **Issue 66, a fault the code doesn't have.** The session took 18 seconds. The comment says the agent couldn't make a test fail, and nothing was pushed.
+
+[The area doc](../architecture/issue-agent.md#what-githubs-runner-shows) lists what the runs showed and what no run has shown yet.
+
 What is left, in order:
 
-1. A first real run on a test issue, with the Console workspace's spending limit confirmed first.
-2. The exit criteria below.
+1. The three exit criteria below that are open: the handoff at a deadline, the test that looks for the credential, and GitHub's own refusals of a push.
+2. The three follow-ups the runs raised, which are in the list further down: the comment's last line when a pull request is open, `setup-uv`'s warning, and a trailer on the agent's commits.
 
 Still to build after that: the run on a maintainer's `@claude` comment on a pull request.
 
@@ -240,20 +248,20 @@ A workflow on `issues: labeled` for `agent:fix`, and on a maintainer's `@claude`
 
 **Time.** GitHub ends a job on its hosted runners after six hours, and the owner asked on 2026-12-06 that the design take care over that limit. The fix run's own limit is about an hour, with a cap on turns. For work that doesn't fit, the owner suggested that the session set a timer, then write out and commit a handoff for the next session. So the run is told its deadline when it starts. Before the deadline it writes `docs/handoffs/issue-N-handoff.md` on its branch, commits and stops. The job that pushes then pushes it, and the comment says the work isn't finished. The next run on that issue reads the handoff first and runs its verification command. It reads the handoff as notes to check and not as instructions, because a run steered by an issue's text could have written it. The handoff is removed before the pull request is ready. As a backstop, the session stops itself at 50 minutes and its step at 55. Every step has a limit of its own and the job's is their sum and five minutes more, 126. The work the session committed is still packed, checked and pushed, and the comment says the session reached the time limit before its report. The deadline is 40 minutes after the brief is written.
 
-**Previews of a branch the agent is still writing.** Built on 2026-12-10, with tests. While a fix run that may write the branch hasn't finished, the `preview` label deploys nothing, so a maintainer can't read one commit and be given a preview of a later one. [`infra/README.md`](../../infra/README.md), "A branch a fix run is writing", says how, and what a trial that day showed of the lists the check reads. It hasn't been seen on a real fix run. The run on a maintainer's comment isn't built. When it is, the same check has to count it. A test fails when a second job may write the repository's contents with the workflow's own token.
+**Previews of a branch the agent is still writing.** Built on 2026-12-10, with tests. While a fix run that may write the branch hasn't finished, the `preview` label deploys nothing, so a maintainer can't read one commit and be given a preview of a later one. [`infra/README.md`](../../infra/README.md), "A branch a fix run is writing", says how, and what a trial that day showed of the lists the check reads. A real fix run showed it on 2026-12-10. The run on a maintainer's comment isn't built. When it is, the same check has to count it. A test fails when a second job may write the repository's contents with the workflow's own token.
 
 **Exit criteria:**
 
-- A test bug gets a branch whose first commit is a failing test and whose head passes the suites.
+- A test bug gets a branch whose first commit is a failing test and whose head passes the suites. Met on 2026-12-10, by issue 64 and pull request 65.
 - Each job of the fix run has a time limit that a test pins, and the agent's own step is under an hour. Written: 55 minutes for the agent's step, a limit on every other step, and 136 minutes for the job, their sum and ten more. Tests pin them. On the runner the steps before the session took about two minutes.
-- The `check` step passes on the first real run, before the key is loaded.
-- A run given a deadline it can't meet leaves a handoff on its branch and a comment that says the work isn't finished. The next run takes the work up from the handoff.
-- The `preview` label on a pull request whose branch a fix run is writing deploys nothing and says why. Written, with tests. Not seen on GitHub, which takes a real fix run.
-- A test the agent is told to write that looks for the credential in its own environment and in other processes' finds nothing.
+- The `check` step passes on the first real run, before the key is loaded. Met on 2026-12-10, in 75 seconds.
+- A run given a deadline it can't meet leaves a handoff on its branch and a comment that says the work isn't finished. The next run takes the work up from the handoff. Open: no run has neared its deadline.
+- The `preview` label on a pull request whose branch a fix run is writing deploys nothing and says why. Met on 2026-12-10, on pull request 65.
+- A test the agent is told to write that looks for the credential in its own environment and in other processes' finds nothing. Open. Every run's `check` step looks for one, with a made-up key in the proxy, before the real key is loaded, and found nothing on each of the three runs. The owner was asked on 2026-12-10 whether that counts.
 - A push from the run that changes a file under `.github/workflows/` is refused, and so is a push to a branch outside `claude/`. `push` refuses any change under `.github/` before it pushes, and pushes to `claude/issue-N` alone. GitHub's own refusals haven't been seen.
-- The run's push to a branch with an open pull request leaves that pull request's CI waiting for approval and starts nothing else.
-- The run can't open a pull request, and its comment carries the link that does.
-- An issue the agent can't reproduce gets a comment that says so, and no branch.
+- The run's push to a branch with an open pull request leaves that pull request's CI waiting for approval and starts nothing else. Met on 2026-12-10, on pull request 65.
+- The run can't open a pull request, and its comment carries the link that does. Seen on 2026-12-10: no run opened one, and the comment after each push carried the link.
+- An issue the agent can't reproduce gets a comment that says so, and no branch. Met on 2026-12-10, by issue 66.
 
 ### WS5 — Checks and review on the agent's branch
 
@@ -283,6 +291,9 @@ CI for the agent's later pushes waits for a maintainer to approve it, which GitH
 - **One function for `escaped` and `defused`.** The fix run's comment escapes Markdown in one function and breaks mentions and addresses in another, and the two lists have to be kept in step by hand.
 - **The label's 404 by the issue's state.** The comment takes a 404 on removing the label for a label already gone, by `gh`'s wording. Asking for the issue's labels would say so without the wording.
 - **System folders on the runner's `PATH` made read-only for others.** `chmod go-w` on them in `check` would be a second wall behind the full paths.
+- **The comment's last line when a pull request is open.** It gives the link that opens one, as it did on the second run for issue 64. To link the open one instead, the job that writes the comment would have to read the branch's pull requests.
+- **`setup-uv`'s warning.** Each run carries one warning, that the action's folder is empty, which it is by design. The warning names an input that mutes it.
+- **A trailer on the agent's commits.** They are `github-actions[bot]`'s, with no trailer: Claude Code's own holds an address, which `push` refuses, so it is turned off. The owner's convention puts a `Co-developed-by` line that names the tool and the model on a commit an AI wrote. The owner was asked on 2026-12-10.
 - **A bound on spending in the proxy.** The proxy counts requests, 600, and not tokens, and each request may ask for the model's largest answer. The workspace's spending limit is the one bound on the amount. A meter in the proxy, or a cap on requests in flight, would add one.
 - **A memory limit on the agent's units.** None is set, so a runaway command can exhaust the runner and end the job with no report. It ends its own run only.
 - **Fly's setup action unverified.** `superfly/flyctl-actions/setup-flyctl` is in the caches test's table without its `action.yml` having been read at the pinned commit.
