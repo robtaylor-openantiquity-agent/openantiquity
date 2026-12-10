@@ -136,7 +136,9 @@ FILE_NAME_MAX = 1_024
 
 # A person's login. A bot's ends in `[bot]`, which no person's can.
 LOGIN = re.compile(r"[A-Za-z0-9](?:[A-Za-z0-9]|-(?=[A-Za-z0-9])){0,38}")
-MAY_LOOK = frozenset({"admin", "write"})
+# A maintainer has the admin role. On a repository a person owns that is the owner alone: a
+# collaborator has `write`, and their label starts what a stranger's would.
+MAINTAINER = "admin"
 REPOSITORY = re.compile(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+")
 TIME = re.compile(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ")
 
@@ -569,7 +571,7 @@ def cut(text: str, limit: int, what: str) -> str:
 
 
 def may_look(label: str = LABEL) -> bool:
-    """Whether GitHub says the person who added `label` may write. Any doubt is a no."""
+    """Whether GitHub says the person who added `label` is a maintainer. Any doubt is a no."""
     asked = LABELS[label]
     login = os.environ.get("SENDER", "")
     if os.environ.get("RUN_ATTEMPT", "") != "1":
@@ -599,8 +601,8 @@ def may_look(label: str = LABEL) -> bool:
     ):
         print(f"GitHub's answer for {login} isn't about that person, so it is a no.", file=sys.stderr)
         return False
-    if level not in MAY_LOOK:
-        print(f"{login} has {level!r} access, not write, so can't start {asked}.", file=sys.stderr)
+    if level != MAINTAINER:
+        print(f"{login} has {level!r} access, not admin, so can't start {asked}.", file=sys.stderr)
         return False
     print(f"{login} has {level} access.", file=sys.stderr)
     return True
@@ -1391,7 +1393,7 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Gate, brief, check and post the issue agent's look.")
     commands = parser.add_subparsers(dest="command", required=True)
     gate_command = commands.add_parser(
-        "gate", help="print allowed=yes when the labeller may write, and allowed=no otherwise"
+        "gate", help="print allowed=yes when the labeller is a maintainer, and allowed=no otherwise"
     )
     gate_command.add_argument("--label", choices=list(LABELS), default=LABEL, help="the label the run serves")
     brief_command = commands.add_parser("brief", help="write the issue's text for the agent to read")

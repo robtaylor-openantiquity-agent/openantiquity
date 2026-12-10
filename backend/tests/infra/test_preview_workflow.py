@@ -99,6 +99,11 @@ CONCURRENCY_GROUP = (
     "${{ github.event.action == 'labeled' && github.event.label.name != 'preview' && '-other-label' || '' }}"
 )
 
+# "Re-run failed jobs" keeps the first attempt's plan and doesn't ask `decide` who is behind it, and
+# anyone with write access can press it. So the jobs after `decide` go on for a later attempt only
+# when the repository's owner started it.
+OWNERS_RE_RUN = "(github.run_attempt == 1 || github.triggering_actor == github.repository_owner)"
+
 EXPECTED_JOBS: dict[str, dict[str, Any]] = {
     "decide": {
         "if": (
@@ -110,7 +115,10 @@ EXPECTED_JOBS: dict[str, dict[str, Any]] = {
     },
     "slots": {
         "needs": "decide",
-        "if": "needs.decide.outputs.plan == 'deploy' || needs.decide.outputs.plan == 'release'",
+        "if": (
+            "(needs.decide.outputs.plan == 'deploy' || needs.decide.outputs.plan == 'release') && "
+            + OWNERS_RE_RUN
+        ),
         "environment": {"name": "preview"},
         "permissions": {"contents": "read"},
         "env": {"PR": PR},
@@ -122,15 +130,16 @@ EXPECTED_JOBS: dict[str, dict[str, Any]] = {
     },
     "deploy": {
         "needs": ["decide", "slots"],
-        "if": "needs.slots.outputs.slot != ''",
+        "if": f"needs.slots.outputs.slot != '' && {OWNERS_RE_RUN}",
         "environment": {"name": "preview", "url": "${{ needs.slots.outputs.url }}"},
         "permissions": {"contents": "read"},
         "env": {"PR": PR, "HEAD_SHA": HEAD_SHA, "SLOT": "${{ needs.slots.outputs.slot }}"},
     },
     "report": {
         "needs": ["decide", "slots", "deploy"],
-        # Not for a run the first job skipped: a fork's pull request, or another label.
-        "if": "${{ !cancelled() && needs.decide.result != 'skipped' }}",
+        # Not for a run the first job skipped: a fork's pull request, or another label. Nor for someone
+        # else's re-run, which would write a comment about jobs that were skipped for it.
+        "if": "${{ !cancelled() && needs.decide.result != 'skipped' && " + OWNERS_RE_RUN + " }}",
         "permissions": {"contents": "read", "pull-requests": "write"},
         "env": {"PR": PR, "HEAD_SHA": HEAD_SHA},
     },
@@ -153,6 +162,9 @@ GITHUB_CONTEXT = frozenset(
         "github.event.pull_request.user.login",
         "github.event.sender.login",
         "github.repository",
+        # GitHub's own: the owner's login and the attempt's number, for who may run a run again.
+        "github.repository_owner",
+        "github.run_attempt",
         "github.sha",
         "github.token",
         "github.triggering_actor",

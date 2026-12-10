@@ -16,7 +16,14 @@ from typing import Any
 import pytest
 import yaml
 
-from tests.infra.support import REPO_ROOT, is_code
+from tests.infra.support import (
+    REPO_ROOT,
+    WORKFLOW_FILES,
+    every_job,
+    is_code,
+    load_workflow,
+    triggers,
+)
 
 GITHUB_DIR = REPO_ROOT / ".github"
 # The workflows, and any action of the repository's own, whose steps are written the same way.
@@ -332,3 +339,53 @@ def test_some_workflow_has_a_gate() -> None:
 @pytest.mark.parametrize("path", WORKFLOWS, ids=lambda path: path.name)
 def test_every_job_after_a_gate_refuses_a_re_run(path: Path) -> None:
     assert re_run_faults(yaml.safe_load(path.read_text())) == [], path.name
+
+
+# Anyone with write access can start a workflow that has `workflow_dispatch`, and can run again any run
+# of any trigger: all of it, or one job alone on the other jobs' old outputs. A collaborator isn't a
+# maintainer. So a job that is given an environment says in its own `if` who may start that attempt,
+# and GitHub reads the `if` before it hands the environment over. `triggering_actor` is whoever
+# started this attempt, where `actor` stays the person who started the first.
+OWNER_STARTED = "github.triggering_actor == github.repository_owner"
+OWNER_ONLY = {
+    ("deploy.yml", "deploy"): f"github.ref == 'refs/heads/main' && {OWNER_STARTED}",
+    ("agent-lockdown-check.yml", "check"): OWNER_STARTED,
+    (
+        "template-check.yml",
+        "check",
+    ): f"{OWNER_STARTED} || (github.event_name == 'schedule' && {FIRST_ATTEMPT})",
+}
+# Every job that is given an environment. A new one fails the test until someone who has read who can
+# start it adds it here. The rule itself is a tripwire and no more: it looks for a guard against a later
+# attempt, and it is the gate's part (`gate`, `decide`) to refuse a first one. Each of these has its
+# exact condition pinned, here or in its own workflow's tests.
+HELD = {
+    ("agent-fix.yml", "fix"),
+    ("agent-look.yml", "look"),
+    ("preview.yml", "slots"),
+    ("preview.yml", "deploy"),
+    *OWNER_ONLY,
+}
+# What starts a run today. Each has been read for who can fire it, and a new kind hasn't.
+KNOWN_TRIGGERS = {"issues", "pull_request", "pull_request_target", "push", "schedule", "workflow_dispatch"}
+
+
+def test_every_job_with_an_environment_says_who_may_start_it() -> None:
+    held = [(file, name, job) for file, name, job, _ in every_job() if "environment" in job]
+    assert {(file, name) for file, name, _ in held} == HELD, "a job has gained or lost an environment"
+    for file, name, job in held:
+        condition = job.get("if", "")
+        if "workflow_dispatch" in triggers(load_workflow(file)):
+            # Started by hand, a first attempt is anyone's with write access.
+            assert OWNER_STARTED in condition, (file, name)
+        else:
+            assert OWNER_STARTED in condition or FIRST_ATTEMPT in condition, (file, name)
+        if (file, name) in OWNER_ONLY:
+            assert condition == OWNER_ONLY[(file, name)], (file, name)
+
+
+def test_no_workflow_starts_on_a_trigger_nobody_has_read() -> None:
+    for path in WORKFLOW_FILES:
+        found = triggers(load_workflow(path.name))
+        names = {found} if isinstance(found, str) else set(found)
+        assert names <= KNOWN_TRIGGERS, path.name

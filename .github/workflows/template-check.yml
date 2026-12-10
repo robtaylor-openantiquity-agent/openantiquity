@@ -34,6 +34,9 @@ concurrency:
 jobs:
   check:
     name: Ask how old the template is
+    # By the clock, or for the owner: the job holds a Fly token. A scheduled run that someone
+    # runs again is still a `schedule` event, so only its first attempt counts as the clock's.
+    if: github.triggering_actor == github.repository_owner || (github.event_name == 'schedule' && github.run_attempt == 1)
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     environment: preview

@@ -21,12 +21,14 @@ Some sentences below say what the action does. Those were read from its source a
 Nothing runs because someone opened an issue or commented. The workflow starts on `issues: labeled`. Its first job, `gate`, goes on only when the label is exactly `agent:look`, the issue isn't a pull request, and the person who added it is a user rather than an app. It then runs `python3 infra/agent_issue.py gate`, which prints `allowed=yes` or `allowed=no` and exits 0 either way. It says no:
 
 - to a login that isn't a person's, before asking GitHub;
-- when GitHub's answer to `GET /repos/{owner}/{repo}/collaborators/{username}/permission` isn't about that login, isn't of type `User`, or gives a permission other than `admin` or `write`. A maintainer role reads as `write` there and triage as `read`;
+- when GitHub's answer to `GET /repos/{owner}/{repo}/collaborators/{username}/permission` isn't about that login, isn't of type `User`, or gives a permission other than `admin`;
 - when the call fails, or its answer can't be read;
 - to a re-run, when `RUN_ATTEMPT` isn't `1`. A re-run would use the old event and the old commit's code. The message tells the maintainer to add the label again;
 - when debug logging is on, `RUNNER_DEBUG` is `1`. The action then prints everything the agent saw into the run's log, which anyone can read.
 
-The other two jobs run only on its yes, and only on the run's first attempt: "Re-run failed jobs" doesn't run the gate again, so `look` and `post` refuse a re-run themselves. By the action's source, it checks the person's write access again before it starts the agent, and stops when it is refused.
+A maintainer is a person with the admin role, which on a repository a person owns is the owner alone. A collaborator has `write` in that answer, and so does GitHub's `maintain` role, so a collaborator's label starts what a stranger's would. A workflow that checks who started a run compares that login with the repository's owner (`github.triggering_actor == github.repository_owner`), since GitHub reads a job's `if` before it hands the job an environment. The two tests agree only while a person owns the repository: both need reading again if it moves to an organisation.
+
+The other two jobs run only on its yes, and only on the run's first attempt: "Re-run failed jobs" doesn't run the gate again, so `look` and `post` refuse a re-run themselves. By the action's source, it checks the person's write access again before it starts the agent, and stops when it is refused. That check would pass a collaborator, so the gate is what keeps one out.
 
 ## The three jobs
 
@@ -187,7 +189,7 @@ The workflow grants nothing at its top, and each job names its own permissions.
 | `push` | `contents: write` | None | Downloads the work, checks it and pushes it to `claude/issue-N` |
 | `report` | `contents: read`, `issues: write` | None | Posts one comment and removes the label `agent:fix` |
 
-`gate` goes on only when the label is exactly `agent:fix`, the issue isn't a pull request, and the sender is a user. The script's gate then answers as it does for a look: write or admin access, no re-run, no debug logging. `--label` takes `agent:look` or `agent:fix`, and changes which label the gate's messages name.
+`gate` goes on only when the label is exactly `agent:fix`, the issue isn't a pull request, and the sender is a user. The script's gate then answers as it does for a look: a maintainer, no re-run, no debug logging. `--label` takes `agent:look` or `agent:fix`, and changes which label the gate's messages name.
 
 `fix`, `push` and `report` run only on a run's first attempt. "Re-run failed jobs" doesn't run `gate` again, so these jobs refuse a re-run themselves. `fix` runs on the gate's yes, in the `agent` environment. Every one of its steps has a limit of its own, and the session's is 55 minutes. The job's limit is their sum and ten minutes more, 136 minutes, so a slow step before the session can't end the job in the middle of it. The ten minutes are for the database's container to start and for the steps GitHub adds. On the runner the steps before the session took about two minutes together. `push` runs when the run wasn't cancelled, the gate said yes, and `fix` ran and wasn't cancelled, so work the agent committed before a limit is still checked. It holds `contents: write` and nothing else, in no environment. `report` runs whenever the gate said yes.
 
@@ -395,7 +397,7 @@ The tests of `agent_runner.py` are four files, `backend/tests/infra/test_agent_r
 |---|---|
 | The look run: gate, look and post | `.github/workflows/agent-look.yml` |
 | The gate, brief, check and comment | `infra/agent_issue.py` |
-| The lockdown self-test, run by hand | `.github/workflows/agent-lockdown-check.yml` |
+| The lockdown self-test, run by hand by the owner | `.github/workflows/agent-lockdown-check.yml` |
 | The fix run: gate, fix, push and report | `.github/workflows/agent-fix.yml` |
 | The fix run's branch, brief, push and comment | `infra/agent_fix.py` |
 | The sandbox, the check, the session and the pack | `infra/agent_runner.py` |

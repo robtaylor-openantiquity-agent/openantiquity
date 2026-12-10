@@ -52,7 +52,7 @@ concurrency:
 
 jobs:
   gate:
-    name: Check the labeller may write
+    name: Check the labeller is a maintainer
     if: github.event.label.name == 'agent:fix' && !github.event.issue.pull_request && github.event.sender.type == 'User'
     runs-on: ubuntu-24.04
     timeout-minutes: 5
@@ -66,7 +66,7 @@ jobs:
         with:
           persist-credentials: false
 
-      # The look run's gate: only admin and write pass, a re-run is refused,
+      # The look run's gate: only a maintainer passes, a re-run is refused,
       # and any doubt is a no.
       - name: Ask GitHub
         id: ask

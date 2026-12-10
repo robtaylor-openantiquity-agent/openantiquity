@@ -191,16 +191,16 @@ def fix_runs(gh: Gh, **listed: list[Any] | str) -> None:
     gh.answer("GET", FIX_RUNS, runs=listed)
 
 
-def ready(gh: Gh, *writers: str, changes: list[dict[str, Any]] = CODE) -> None:
-    """An open pull request at HEAD, changing `changes`, with each of `writers` given write access.
+def ready(gh: Gh, *maintainers: str, changes: list[dict[str, Any]] = CODE) -> None:
+    """An open pull request at HEAD, changing `changes`, with each of `maintainers` given the admin role.
 
     No fix run is unfinished.
     """
     pull(gh)
     changed(gh, changes)
     fix_runs(gh)
-    for login in writers:
-        permission(gh, login, "write")
+    for login in maintainers:
+        permission(gh, login, "admin")
 
 
 def plan(gh: Gh, **given: str) -> subprocess.CompletedProcess[str]:
@@ -292,10 +292,13 @@ def test_a_branch_merely_like_an_agent_s_is_a_maintainer_s(gh: Gh, head_ref: str
 
 
 @pytest.mark.parametrize("who", ["sender", "actor", "author"])
-def test_an_automatic_deploy_needs_write_access_from_everyone_behind_it(gh: Gh, who: str) -> None:
-    """A maintainer who reopens, updates or pushes to someone else's pull request deploys nothing unread."""
+def test_an_automatic_deploy_needs_a_maintainer_in_everyone_behind_it(gh: Gh, who: str) -> None:
+    """A maintainer who reopens, updates or pushes to someone else's pull request deploys nothing unread.
+
+    Bob is a collaborator, as a machine account is: write access isn't a maintainer's.
+    """
     ready(gh, "alice")
-    permission(gh, "bob", "read")
+    permission(gh, "bob", "write")
 
     result = plan(gh, **{who: "bob"})
 
@@ -340,9 +343,11 @@ def test_the_label_on_a_change_to_documents_alone_releases(gh: Gh) -> None:
 
 
 @pytest.mark.parametrize("who", ["sender", "actor"])
-def test_the_label_needs_write_access_from_whoever_added_it_and_ran_it(gh: Gh, who: str) -> None:
+def test_the_label_needs_a_maintainer_to_have_added_it_and_run_it(gh: Gh, who: str) -> None:
+    """A collaborator's label deploys nothing. Nor does a maintainer's, in a run a collaborator ran again
+    in full."""
     ready(gh, "carol")
-    permission(gh, "bob", "triage")
+    permission(gh, "bob", "write")
 
     given = {"sender": "carol", "actor": "carol", "author": "x"} | {who: "bob"}
 
@@ -726,25 +731,30 @@ def test_a_repository_that_isnt_one_is_refused(gh: Gh, repo: str) -> None:
     assert gh.calls() == []
 
 
-# plan: who has write access
+# plan: who is a maintainer
 
 
-@pytest.mark.parametrize("level", ["write", "admin"])
-def test_someone_with_write_access_may_deploy(gh: Gh, level: str) -> None:
+def test_a_maintainer_may_deploy(gh: Gh) -> None:
     ready(gh)
-    permission(gh, "alice", level)
+    permission(gh, "alice", "admin")
 
     assert outputs(plan(gh)) == {"plan": "deploy"}
     assert gh.asked(f"repos/{REPO}/collaborators/alice/permission") == 1
 
 
-@pytest.mark.parametrize("level", ["read", "triage", "none", "maintain", ""])
+@pytest.mark.parametrize("level", ["write", "read", "triage", "none", "maintain", ""])
 def test_anyone_else_may_not(gh: Gh, level: str) -> None:
-    """GitHub gives `maintain` as `write` in this field, so a `maintain` here is something new: no."""
+    """GitHub gives the `maintain` role as `write` in this field, so a `maintain` here is new: no."""
     ready(gh)
     permission(gh, "alice", level)
 
     assert outputs(plan(gh)) == {"plan": "ask"}
+
+
+def test_both_gates_mean_the_same_by_a_maintainer() -> None:
+    """Each script runs alone, so each holds the role's name itself."""
+    look = load_script(REPO_ROOT / "infra" / "agent_issue.py").MAINTAINER
+    assert load_script(SCRIPT).MAINTAINER == look == "admin"
 
 
 def test_a_login_github_doesnt_know_may_not(gh: Gh) -> None:
@@ -753,7 +763,15 @@ def test_a_login_github_doesnt_know_may_not(gh: Gh) -> None:
     assert outputs(plan(gh)) == {"plan": "ask"}
 
 
-@pytest.mark.parametrize("answer", [{"text": "not json"}, {"json": []}, {"json": {"permission": "write"}}])
+@pytest.mark.parametrize(
+    "answer",
+    [
+        {"text": "not json"},
+        {"json": []},
+        {"json": {"permission": "admin"}},
+        {"json": {"permission": ["admin"], "user": {"login": "alice", "type": "User"}}},
+    ],
+)
 def test_an_answer_that_cant_be_read_means_no(gh: Gh, answer: dict[str, Any]) -> None:
     ready(gh)
     gh.answer("GET", f"repos/{REPO}/collaborators/alice/permission", **answer)
@@ -778,21 +796,21 @@ def test_a_bot_may_not_and_github_isnt_asked_about_it(gh: Gh, login: str) -> Non
 
 def test_an_account_github_calls_a_bot_may_not(gh: Gh) -> None:
     ready(gh)
-    permission(gh, "alice", "write", kind="Bot")
+    permission(gh, "alice", "admin", kind="Bot")
 
     assert outputs(plan(gh)) == {"plan": "ask"}
 
 
 def test_an_answer_about_someone_else_means_no(gh: Gh) -> None:
     ready(gh)
-    permission(gh, "alice", "write", named="mallory")
+    permission(gh, "alice", "admin", named="mallory")
 
     assert outputs(plan(gh)) == {"plan": "ask"}
 
 
 def test_the_login_is_matched_without_regard_to_case(gh: Gh) -> None:
     ready(gh)
-    permission(gh, "Alice", "write", named="alice")
+    permission(gh, "Alice", "admin", named="alice")
 
     assert outputs(plan(gh, sender="Alice", actor="Alice", author="Alice")) == {"plan": "deploy"}
 
@@ -1026,6 +1044,8 @@ def test_a_run_that_may_not_deploy_asks_for_a_maintainer_s_reading_and_the_label
     assert "waits for a maintainer" in body
     assert "`preview` label" in body
     assert "agent's run has finished" in body
+    # Write access isn't what it takes: a collaborator has it, and their label deploys nothing.
+    assert "write access" not in body
 
 
 WAIT = {"action": "labeled", "plan": "wait", "slots_result": "skipped", "deploy_result": "skipped", "url": ""}

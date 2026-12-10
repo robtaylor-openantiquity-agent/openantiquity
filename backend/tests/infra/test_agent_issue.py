@@ -770,7 +770,7 @@ def run_gate(
     monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],
     login: str = "the-owner",
-    permission: str = "write",
+    permission: str = "admin",
     answer: dict[str, Any] | None = None,
     **env: str,
 ) -> tuple[str, str]:
@@ -789,12 +789,12 @@ def run_gate(
     return printed.out, printed.err
 
 
-@pytest.mark.parametrize("permission", ["admin", "write"])
-def test_the_gate_lets_someone_who_may_write_start_a_look(
-    gh: Gh, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], permission: str
+def test_the_gate_lets_a_maintainer_start_a_look(
+    gh: Gh, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    printed, _ = run_gate(gh, monkeypatch, capsys, permission=permission)
+    printed, err = run_gate(gh, monkeypatch, capsys, permission="admin")
     assert printed == "allowed=yes\n"
+    assert "the-owner has admin access." in err
     [asked] = gh.calls()
     assert asked["args"] == ["api", "repos/{owner}/{repo}/collaborators/the-owner/permission"]
 
@@ -802,20 +802,27 @@ def test_the_gate_lets_someone_who_may_write_start_a_look(
 @pytest.mark.parametrize(
     ("change", "reason"),
     [
+        pytest.param({"permission": "write"}, "has 'write' access, not admin", id="a collaborator"),
+        pytest.param({"permission": "maintain"}, "has 'maintain' access, not admin", id="maintain"),
         pytest.param({"permission": "read"}, "has 'read' access", id="read"),
         pytest.param({"permission": "triage"}, "has 'triage' access", id="triage"),
         pytest.param({"permission": "none"}, "has 'none' access", id="none"),
         pytest.param(
-            {"answer": {"permission": "write", "user": {"login": "someone-else", "type": "User"}}},
+            {"answer": {"permission": "admin", "user": {"login": "someone-else", "type": "User"}}},
             "isn't about that person",
             id="another person",
         ),
         pytest.param(
-            {"answer": {"permission": "write", "user": {"login": "the-owner", "type": "Bot"}}},
+            {"answer": {"permission": "admin", "user": {"login": "the-owner", "type": "Bot"}}},
             "isn't about that person",
             id="not a person",
         ),
-        pytest.param({"answer": {"permission": "write"}}, "isn't about that person", id="no user"),
+        pytest.param({"answer": {"permission": "admin"}}, "isn't about that person", id="no user"),
+        pytest.param(
+            {"answer": {"permission": ["admin"], "user": {"login": "the-owner", "type": "User"}}},
+            "not admin",
+            id="a level that isn't text",
+        ),
         pytest.param({"FAKE_GH_FAIL": "permission"}, "didn't say", id="gh fails"),
         pytest.param({"RUN_ATTEMPT": "2"}, "add the label again", id="a re-run"),
         pytest.param({"RUNNER_DEBUG": "1"}, "debug logging", id="debug logging"),

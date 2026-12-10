@@ -23,11 +23,11 @@
               only documents    release, whoever is behind the event
               opened, reopened, synchronize
                                 deploy when the sender, whoever ran the run
-                                and the author all have write access and the
+                                and the author are all maintainers and the
                                 head branch isn't under `claude/` in any case;
                                 otherwise ask
               labeled           ask unless the sender and whoever ran the run
-                                have write access. Then wait when the head
+                                are maintainers. Then wait when the head
                                 branch is under `claude/` and a fix run that
                                 may write it hasn't finished; otherwise deploy
     comment   write the one comment that says where the preview stands, or
@@ -38,9 +38,11 @@
     unlabel   take the `preview` label off the pull request. A label that is
               already gone is not an error
 
+A maintainer has the admin role: see `MAINTAINER`.
+
 Only the owner can create or update a branch outside `claude/`, by the
-repository's rulesets. A branch under `claude/` may hold commits nobody with
-write access has read, so it never deploys on its own. The branch's name is
+repository's rulesets. A branch under `claude/` may hold commits no
+maintainer has read, so it never deploys on its own. The branch's name is
 text the pusher chose: it is compared with `claude/` and with the name of an
 issue's branch, and never printed.
 
@@ -88,8 +90,9 @@ RUN_ID = re.compile(r"[0-9]+")
 LOGIN = re.compile(r"[A-Za-z0-9](?:[A-Za-z0-9]|-(?=[A-Za-z0-9])){0,38}")
 COMMIT = re.compile(r"[0-9a-f]{40}")
 PREVIEW_URL = re.compile(r"https://openantiquity-preview-[0-9]{2}\.fly\.dev")
-# The legacy `permission` field gives `maintain` as `write` and `triage` as `read`.
-MAY_DEPLOY = frozenset({"admin", "write"})
+# A maintainer has the admin role, and write access isn't enough: a collaborator has it. The legacy
+# `permission` field gives `maintain` as `write` and `triage` as `read`.
+MAINTAINER = "admin"
 AUTOMATIC = frozenset({"opened", "reopened", "synchronize"})
 # Branches an agent may push to. Everything else only the owner can create or update.
 AGENT_BRANCHES = "claude/"
@@ -201,7 +204,7 @@ def pages(path: str, limit: int, under: str | None = None) -> tuple[list[Any], b
 
 
 def may_deploy(repo: str, login: str) -> bool:
-    """Whether GitHub says `login` is a person with write or admin access. Any doubt is a no."""
+    """Whether GitHub says `login` is a maintainer: a person with the admin role. Any doubt is a no."""
     if not LOGIN.fullmatch(login):
         # A bot's login ends in `[bot]`, which no person's can.
         say(f"{login!r} isn't a person's login, so it can't start a preview.")
@@ -222,8 +225,8 @@ def may_deploy(repo: str, login: str) -> bool:
     ):
         say(f"GitHub's answer for {login} isn't about that person, so it is a no.")
         return False
-    if level not in MAY_DEPLOY:
-        say(f"{login} has {level!r} access, not write, so can't start a preview.")
+    if level != MAINTAINER:
+        say(f"{login} has {level!r} access, not admin, so can't start a preview.")
         return False
     return True
 
@@ -393,16 +396,15 @@ def comment_text(args: argparse.Namespace, now: dict[str, Any], run: str, link: 
         return f"At {link} this pull request changes only documents, so it has no preview.", False
     if args.plan == "ask":
         text = (
-            f"A preview of {link} waits for a maintainer. Someone with write access to the repository "
-            f"adds the `{LABEL}` label once they have read that commit and, for an agent's branch, once "
-            "the agent's run has finished."
+            f"A preview of {link} waits for a maintainer, who adds the `{LABEL}` label once they have "
+            "read that commit and, for an agent's branch, once the agent's run has finished."
         )
         return text, True
     if args.plan == "wait":
         text = (
             f"A fix run may still be writing this pull request's branch, so {link} has no preview. Once "
-            f"that run has finished, someone with write access reads the branch's last commit and adds "
-            f"the `{LABEL}` label again."
+            f"that run has finished, a maintainer reads the branch's last commit and adds the `{LABEL}` "
+            "label again."
         )
         return text, True
     if args.plan == "deploy":

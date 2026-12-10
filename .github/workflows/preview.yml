@@ -19,12 +19,13 @@
 #            folder to Fly's builder, and wakes the preview
 #   report   no secret. Takes the `preview` label off and writes the comment
 #
-# Who gets a preview. On opened, reopened and synchronize, a deploy needs the
-# sender, whoever ran the run and the pull request's author all to have write
-# access, and a head branch outside `claude/`. Only the owner can push
+# Who gets a preview. A maintainer has the admin role, as `infra/preview_pr.py`
+# says: write access isn't enough. On opened, reopened and synchronize, a
+# deploy needs the sender, whoever ran the run and the pull request's author
+# all to be maintainers, and a head branch outside `claude/`. Only the owner can push
 # outside `claude/`, so an agent's branch always waits for the label. On
 # labeled, a deploy needs the person who added the label, and whoever ran
-# the run, to have write access. The label is a maintainer's word that they
+# the run, to be maintainers. The label is a maintainer's word that they
 # read the commit the comment names in full: the workflow can't check that
 # they did, and a push between their reading and the label is deployed. So
 # while a fix run that may write a branch under `claude/` hasn't finished,
@@ -120,7 +121,10 @@ jobs:
     runs-on: ubuntu-24.04
     # The claim waits up to 25 minutes for a nightly copy and 5 for the database.
     timeout-minutes: 45
-    if: needs.decide.outputs.plan == 'deploy' || needs.decide.outputs.plan == 'release'
+    # "Re-run failed jobs" keeps the first attempt's plan and doesn't ask `decide` who is
+    # behind it, and anyone with write access can press it. So this job, and the two after
+    # it, go on for a later attempt only when the repository's owner started it.
+    if: (needs.decide.outputs.plan == 'deploy' || needs.decide.outputs.plan == 'release') && (github.run_attempt == 1 || github.triggering_actor == github.repository_owner)
     environment:
       name: preview
     permissions:
@@ -195,7 +199,7 @@ jobs:
     runs-on: ubuntu-24.04
     # Ten minutes for the deploy's own wait, and twenty for the build and the wake.
     timeout-minutes: 30
-    if: needs.slots.outputs.slot != ''
+    if: needs.slots.outputs.slot != '' && (github.run_attempt == 1 || github.triggering_actor == github.repository_owner)
     environment:
       name: preview
       url: ${{ needs.slots.outputs.url }}
@@ -266,8 +270,9 @@ jobs:
     needs: [decide, slots, deploy]
     runs-on: ubuntu-24.04
     timeout-minutes: 10
-    # Not for a run the first job skipped: a fork's pull request, or another label.
-    if: ${{ !cancelled() && needs.decide.result != 'skipped' }}
+    # Not for a run the first job skipped: a fork's pull request, or another label. Nor for
+    # someone else's re-run, which would write a comment about jobs that were skipped for it.
+    if: ${{ !cancelled() && needs.decide.result != 'skipped' && (github.run_attempt == 1 || github.triggering_actor == github.repository_owner) }}
     permissions:
       contents: read
       pull-requests: write

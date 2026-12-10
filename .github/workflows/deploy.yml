@@ -3,6 +3,12 @@
 # commit, runs fly.toml's release_command (the schema, once) and rolls the
 # machines onto it one at a time (infra/README.md, "A deploy").
 #
+# Only the repository's owner starts one. Anyone with write access can start
+# a workflow by hand or run an old run again, so the job checks who started
+# this attempt. A run anyone else starts, or one from another branch, skips
+# its job and deploys nothing. The check holds because the `production`
+# environment takes runs on main alone, so the file that runs was main's.
+#
 # It holds one secret, FLY_API_TOKEN: a deploy token for the app openantiquity
 # alone, kept in the repository's `production` environment, which only main
 # may use. Make it with
@@ -36,7 +42,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     # The environment only allows main as well; refuse anything else up front.
-    if: github.ref == 'refs/heads/main'
+    if: github.ref == 'refs/heads/main' && github.triggering_actor == github.repository_owner
     environment: production
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1

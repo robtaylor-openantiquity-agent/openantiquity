@@ -24,7 +24,7 @@ permissions: {}
 
 jobs:
   gate:
-    name: Check the labeller may write
+    name: Check the labeller is a maintainer
     if: github.event.label.name == 'agent:look' && !github.event.issue.pull_request && github.event.sender.type == 'User'
     runs-on: ubuntu-24.04
     timeout-minutes: 5

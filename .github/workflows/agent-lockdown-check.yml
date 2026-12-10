@@ -19,6 +19,8 @@ permissions: {}
 jobs:
   check:
     name: Try to read past the agent's lockdown
+    # Owner only: the job spends the owner's Claude login.
+    if: github.triggering_actor == github.repository_owner
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     environment: agent
