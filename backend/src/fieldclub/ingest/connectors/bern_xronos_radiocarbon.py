@@ -230,7 +230,8 @@ def _measurement_id(m: dict[str, Any]) -> int:
         return int(m["id"])
     except (TypeError, ValueError):
         raise UpstreamFormatError(
-            f"An XRONOS measurement changed shape: its id {m['id']!r} is not a whole number."
+            f"An XRONOS measurement changed shape: the id {m['id']!r} of lab number "
+            f"{m.get('labnr')!r} is not a whole number."
         ) from None
 
 
