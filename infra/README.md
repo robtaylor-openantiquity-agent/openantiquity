@@ -23,6 +23,7 @@ Steps 1 to 11 were carried out on 2026-11-12, and step 12 on 2026-11-27. Each of
 | `agent_issue.py` | Gates the issue agent's look, writes the issue's text for it to read, checks its answer and posts it. Run by `agent-look.yml`. Its `plant` and `selftest` are run by `agent-lockdown-check.yml` (see [The issue agent](#the-issue-agent)) |
 | `agent_fix.py` | Chooses the fix run's branch, briefs its agent, checks and pushes its work, and posts what happened. Run by `agent-fix.yml` (see [Starting and stopping a fix](#starting-and-stopping-a-fix)) |
 | `agent_runner.py` | Runs every command of the fix run's agent in a sandbox systemd makes: hardens the runner, checks the sandbox, clones, installs, runs the session and packs the work |
+| `agent_rules.py` | What the fix run's agent is told and what its work is held to: the prompt, the path rule, the commit rule and the report's schema. The two scripts above import it |
 | `agent_api.py` | The proxy that holds the fix run's API key on the runner's side, and the scripted stand-in for the API that the check uses |
 | `agent_probe.py` | The probe the fix run's check runs inside the sandbox. It refuses to run anywhere but as `agent` on the runner: never run it at a desk |
 | `jobs/mirror_shard.py` | Shares of the whole-country elevation copy, run inside the image |
