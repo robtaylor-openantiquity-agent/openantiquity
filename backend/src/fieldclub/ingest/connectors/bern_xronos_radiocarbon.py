@@ -225,9 +225,18 @@ def _first_known(group: list[dict[str, Any]], field: str) -> Any:
     return next((m[field] for m in group if _known(m.get(field)) and str(m[field]).strip()), None)
 
 
+def _measurement_id(m: dict[str, Any]) -> int:
+    try:
+        return int(m["id"])
+    except (TypeError, ValueError):
+        raise UpstreamFormatError(
+            f"An XRONOS measurement changed shape: its id {m['id']!r} is not a whole number."
+        ) from None
+
+
 def merge_copies(key: str, group: list[dict[str, Any]]) -> RecordIn:
     """One record from every copy of a measurement. The copy with the lowest XRONOS id leads."""
-    group = sorted(group, key=lambda m: int(m["id"]))
+    group = sorted(group, key=_measurement_id)
     lead = group[0]
     labnr = lead["labnr"]
     site = next((m["site"].strip() for m in group if isinstance(m["site"], str) and m["site"].strip()), "")
