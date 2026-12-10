@@ -193,6 +193,8 @@ The workflow grants nothing at its top, and each job names its own permissions.
 
 Runs for one issue share a concurrency group, `agent-fix-N`, and never overlap. A label other than `agent:fix` gives its run a group of its own, so it can't take a waiting run's place. Runs for different issues run at once.
 
+The workflow's `run-name` titles each run `Agent fix for issue N`. Without it a run's title is its issue's, which anyone writes. `infra/preview_pr.py` reads the titles of the runs that haven't finished to tell which of the agent's branches each may write. While such a run hasn't finished, the `preview` label on that branch's pull request deploys nothing: the label comes off, and a maintainer adds it again once the run has ended ([`infra/README.md`](../../infra/README.md), "A branch a fix run is writing"). `test_agent_fix_workflow.py` holds the title and the name `claude/issue-N` to the patterns that script matches, and `test_preview_workflow.py` fails when a second job in any workflow may write the repository's contents with the workflow's own token, since the check reads this workflow's runs alone. A job that pushed with a secret of its own would pass that test.
+
 No job restores a cache. `setup-uv` has `enable-cache: false` and `setup-node` has `package-manager-cache: false`. A run started by an `issues` event is in the default branch's cache scope, so a cache it restored could have been saved by any run there. `backend/tests/infra/test_workflow_caches.py` reads every workflow. In each job that names a secret, has an environment, or may write, which a workflow with no `permissions:` at either level counts as, every `uses:` must name an action in its table, compared without case or `@ref`, with the inputs that turn that action's cache off. An action not in the table fails the test until someone reads its documentation and adds it. A local action named by `uses: ./`, any other input whose name holds `cache`, and a build cache of type `gha` are refused. `anthropics/claude-code-action` was read at the commit the workflows pin, `d305b0f28abc435c6c13fb5a49abec683fbfc74f`: its one `uses:` is `oven-sh/setup-bun` with `no-cache: true`, and it sets `BUN_RUNTIME_TRANSPILER_CACHE_PATH` to `"0"`. The table's row holds for that commit alone, and a test fails when any workflow pins the action elsewhere. `superfly/flyctl-actions/setup-flyctl` is in the table unverified, since no copy of it has been read.
 
 ### The steps of `fix`
@@ -399,6 +401,7 @@ The tests of `agent_runner.py` are four files, `backend/tests/infra/test_agent_r
 | The sandbox, the check, the session and the pack | `infra/agent_runner.py` |
 | The key proxy and the scripted stand-in for the API | `infra/agent_api.py` |
 | The probe the check runs in the sandbox | `infra/agent_probe.py` |
+| No preview of a branch while a fix run may write it | `infra/preview_pr.py` |
 | No cache in a job that holds a secret or may write, in every workflow | `backend/tests/infra/test_workflow_caches.py` |
 | The self-test's canaries and judge: `plant` and `selftest` | `infra/agent_issue.py` |
 | The issue forms | `.github/ISSUE_TEMPLATE/` |
@@ -410,7 +413,6 @@ The tests of `agent_runner.py` are four files, `backend/tests/infra/test_agent_r
 |---|---|---|
 | The fix run on GitHub | `agent-fix.yml` hasn't run on GitHub. Its pieces ran there in trials. What only a run there can show is listed below | [Plan: issue agent](../plans/issue-agent.md), WS4 |
 | The fix run on a pull request | A maintainer's `@claude` comment on the agent's pull request starts nothing | [Plan: issue agent](../plans/issue-agent.md), WS4 |
-| Previews during a fix run | The `preview` label isn't refused while a fix run writes the branch | [Plan: issue agent](../plans/issue-agent.md), WS4 |
 | A database role that isn't a superuser | The agent reaches the database as `fieldclub`, its superuser, so it can run a program in the container | [Plan: issue agent](../plans/issue-agent.md), follow-ups |
 | A network namespace of the sandbox's own | A unit shares the machine's, so each service listening there has to be found and stopped | [Plan: issue agent](../plans/issue-agent.md), follow-ups |
 | A bound on spending in the proxy | The proxy counts requests and not tokens, so the workspace's limit is the one bound on the amount | [Plan: issue agent](../plans/issue-agent.md), follow-ups |
@@ -449,6 +451,7 @@ What hasn't been seen on a run of the workflow itself:
 - That `git ls-remote` and `git fetch` of the public repository need no token, and that the push with the token in `GIT_CONFIG_*` lands on `claude/issue-N` under the ruleset that keeps the workflow's token to branches under `claude/`.
 - That `github.run_attempt == 1` stops the jobs of a re-run started with "Re-run failed jobs".
 - That a workflow-level concurrency group keeps a second run for one issue waiting, and that a run for another label, in a group of its own, does nothing.
+- That the `preview` label on the agent's pull request deploys nothing while a fix run for its issue hasn't finished. A trial on 2026-12-10 showed that a workflow's `run-name` becomes its run's title, and the lists the check reads.
 - That a push with `GITHUB_TOKEN` to a branch with an open pull request leaves its CI waiting for approval and starts nothing else.
 - How long `fix` takes from its start to the agent's first turn, and what a fix run costs.
 
