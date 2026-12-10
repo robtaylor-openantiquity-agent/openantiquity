@@ -1,0 +1,487 @@
+"""`infra/agent_runner.py pack` and its reading of the session's log, through the stand-ins
+`test_agent_runner.py` describes.
+"""
+
+from __future__ import annotations
+
+import json
+from collections.abc import Iterator
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+from tests.infra.agent_runner_support import (
+    FIX_TOOLS,
+    PY,
+    SHA,
+    agent_runner,
+    git,
+    home_fixture,
+    lines,
+    machine_fixture,
+    run,
+    step_seconds,
+    units_seconds,
+)
+from tests.infra.support import (
+    LocalMachine,
+    init,
+)
+
+
+@pytest.fixture
+def home(tmp_path: Path) -> Path:
+    return home_fixture(tmp_path)
+
+
+@pytest.fixture
+def machine(home: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[LocalMachine]:
+    yield from machine_fixture(home, tmp_path, monkeypatch)
+
+
+# --- reading the session's log --------------------------------------------------------------------
+
+
+def test_the_log_is_read_in_one_pass_for_its_inits_its_results_and_each_tools_results() -> None:
+    use = {"type": "tool_use", "id": "toolu_1", "name": "Bash", "input": {"command": "x"}}
+    other = {"type": "tool_use", "id": "toolu_2", "name": "Read", "input": {}}
+    log = agent_runner.read_log(
+        lines(
+            init(tools=FIX_TOOLS),
+            b"not json",
+            b"[1, 2]",
+            b"\xff\xfe",
+            {"type": "assistant", "message": {"content": [use, other]}},
+            {
+                "type": "user",
+                "message": {"content": [{"type": "tool_result", "tool_use_id": "toolu_1", "content": "a"}]},
+            },
+            {
+                "type": "user",
+                "message": {
+                    "content": [
+                        {
+                            "type": "tool_result",
+                            "tool_use_id": "toolu_2",
+                            "content": [{"type": "text", "text": "b"}],
+                        }
+                    ]
+                },
+            },
+            {"type": "result", "subtype": "error_max_turns"},
+            {"type": "result", "subtype": "success", "structured_output": {"outcome": "fixed"}},
+        )
+    )
+    assert log.count == 6
+    assert log.inits == [init(tools=FIX_TOOLS)]
+    assert [result["subtype"] for result in log.results] == ["error_max_turns", "success"]
+    assert log.report == {"outcome": "fixed"}
+    assert log.outputs_of("Bash") == ["a"]
+    assert log.outputs_of("Read") == ["b"]
+
+
+def test_an_empty_log_has_no_session() -> None:
+    log = agent_runner.read_log(b"")
+    assert (log.count, log.inits, log.results, log.report) == (0, [], [], None)
+    assert agent_runner.session_of(log) is None
+
+
+def test_a_log_with_neither_an_init_nor_a_result_has_no_session() -> None:
+    # A session that never started is never handed on shaped as a refusal.
+    log = agent_runner.read_log(lines({"type": "assistant", "message": {"content": []}}, {"type": "user"}))
+    assert log.count == 2
+    assert agent_runner.session_of(log) is None
+
+
+def test_the_sessions_set_up_is_read_from_its_one_init() -> None:
+    one = agent_runner.read_log(lines(init(tools=FIX_TOOLS, extra="x")))
+    assert agent_runner.session_of(one) == {
+        "tools": FIX_TOOLS,
+        "mcp_servers": [],
+        "permissionMode": "default",
+    }
+    two = agent_runner.read_log(lines(init(), init()))
+    assert agent_runner.session_of(two) == {"tools": None, "mcp_servers": None, "permissionMode": None}
+    none = agent_runner.read_log(lines({"type": "result"}))
+    assert agent_runner.session_of(none) == {"tools": None, "mcp_servers": None, "permissionMode": None}
+
+
+# --- pack -----------------------------------------------------------------------------------------
+
+
+def make_work(home: Path) -> str:
+    """The agent's clone in its home, at a first commit. Gives that commit."""
+    work = home / "work"
+    git(home, "init", "-q", "-b", "main", str(work))
+    (work / "a.txt").write_text("a\n")
+    git(work, "add", "a.txt")
+    git(work, "commit", "-q", "-m", "Start")
+    return git(work, "rev-parse", "HEAD")
+
+
+def write_log(tmp_path: Path, messages: list[Any] | None, note: str | None = None) -> None:
+    """The session's log, and the note `session` leaves when its unit returns, on the runner's side."""
+    folder = tmp_path / "runner-temp" / "agent-fix-session"
+    folder.mkdir(parents=True, exist_ok=True)
+    if messages is not None:
+        (folder / "session.jsonl").write_text("".join(json.dumps(m) + "\n" for m in messages))
+    if note is not None:
+        (folder / "ended").write_text(note)
+
+
+def out_of(tmp_path: Path) -> Path:
+    return tmp_path / "runner-temp" / "agent-fix-out"
+
+
+def record_of(tmp_path: Path) -> Any:
+    return json.loads((out_of(tmp_path) / "report.json").read_text())
+
+
+def test_pack_bundles_the_agents_commits_and_records_its_report(
+    machine: LocalMachine,
+    home: Path,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    sha = make_work(home)
+    work = home / "work"
+    (work / "b.txt").write_text("b\n")
+    git(work, "add", "b.txt")
+    git(work, "commit", "-q", "-m", "More")
+    report = {"outcome": "fixed", "summary": "Done.", "first_test": ""}
+    write_log(
+        tmp_path,
+        [init(tools=FIX_TOOLS), {"type": "result", "subtype": "success", "structured_output": report}],
+        note="returned",
+    )
+    status, printed = run(monkeypatch, capsys, ["pack"], SHA=sha)
+    assert status == 0, printed
+    out = out_of(tmp_path)
+    assert sorted(path.name for path in out.iterdir()) == ["report.json", "work.bundle"]
+    assert (
+        git(work, "bundle", "list-heads", str(out / "work.bundle"))
+        == f"{git(work, 'rev-parse', 'HEAD')} HEAD"
+    )
+    assert record_of(tmp_path) == {
+        "report": report,
+        "session": {"tools": FIX_TOOLS, "mcp_servers": [], "permissionMode": "default"},
+        "ended": "reported",
+    }
+    hooks = ["-c", "core.hooksPath=/dev/null", "-c", "core.fsmonitor=false"]
+    assert [each.argv[:7] for each in machine.units if each.argv[0] == "/usr/bin/git"] == [
+        ["/usr/bin/git", "-C", str(work), *hooks],
+        ["/usr/bin/git", "-C", str(work), *hooks],
+    ]
+    assert machine.units[-1].argv == [
+        "/usr/bin/head",
+        "-c",
+        str(agent_runner.BUNDLE_MAX_BYTES + 1),
+        f"{home}/work.bundle",
+    ]
+    for each in machine.units:
+        assert set(agent_runner.NETWORK["closed"]) <= set(each.properties)
+    # Writing the bundle and reading it back get the longer limit, and every other unit the short one.
+    limits = {
+        ("bundle" if "bundle" in each.argv else Path(each.argv[0]).name, prop.removeprefix("RuntimeMaxSec="))
+        for each in machine.units
+        for prop in each.properties
+        if prop.startswith("RuntimeMaxSec=")
+    }
+    assert limits == {("test", "30"), ("git", "30"), ("bundle", "120"), ("head", "120")}
+
+
+def test_pack_reads_no_more_of_the_bundle_than_one_byte_past_the_cap(
+    machine: LocalMachine,
+    home: Path,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    monkeypatch.setattr(agent_runner, "BUNDLE_MAX_BYTES", 50)
+    sha = make_work(home)
+    work = home / "work"
+    (work / "b.txt").write_text("b\n" * 1000)
+    git(work, "add", "b.txt")
+    git(work, "commit", "-q", "-m", "More")
+    write_log(tmp_path, [init(tools=FIX_TOOLS)])
+    status, printed = run(monkeypatch, capsys, ["pack"], SHA=sha)
+    assert status == 0, printed
+    assert (out_of(tmp_path) / "work.bundle").stat().st_size == 51
+
+
+@pytest.mark.parametrize(
+    ("messages", "session", "ended"),
+    [
+        pytest.param(None, None, None, id="no log"),
+        pytest.param([], None, None, id="an empty log"),
+        pytest.param(
+            [{"type": "assistant", "message": {"content": []}}], None, None, id="no init, no result"
+        ),
+        pytest.param(
+            [{"type": "result", "structured_output": {}}],
+            {"tools": None, "mcp_servers": None, "permissionMode": None},
+            "limit",
+            id="no init",
+        ),
+    ],
+)
+def test_pack_without_a_session_bundles_nothing(
+    machine: LocalMachine,
+    home: Path,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    messages: Any,
+    session: Any,
+    ended: str | None,
+) -> None:
+    sha = make_work(home)
+    (home / "work" / "b.txt").write_text("b\n")
+    git(home / "work", "add", "b.txt")
+    git(home / "work", "commit", "-q", "-m", "Committed by something other than a session")
+    write_log(tmp_path, messages)
+    status, printed = run(monkeypatch, capsys, ["pack"], SHA=sha)
+    assert status == 0, printed
+    # With no session to read the agent never started, and the record says so in all three.
+    assert record_of(tmp_path) == {"report": None, "session": session, "ended": ended}
+    assert ("the agent never started" in printed) == (session is None)
+    assert not (out_of(tmp_path) / "work.bundle").exists()
+
+
+def test_pack_with_no_commit_to_start_from_records_that_the_agent_never_started(
+    machine: LocalMachine,
+    home: Path,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    make_work(home)
+    write_log(tmp_path, [init(tools=FIX_TOOLS)])
+    monkeypatch.delenv("SHA", raising=False)
+    status, printed = run(monkeypatch, capsys, ["pack"])
+    assert status == 0, printed
+    assert record_of(tmp_path) == {"report": None, "session": None, "ended": None}
+    assert "no commit to start from" in printed
+    assert machine.units == []
+
+
+def test_pack_with_no_user_agent_records_that_the_agent_never_started(
+    machine: LocalMachine,
+    home: Path,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    machine.answers["/usr/bin/id -u agent"] = (1, "")
+    status, printed = run(monkeypatch, capsys, ["pack"], SHA=SHA)
+    assert status == 0, printed
+    assert record_of(tmp_path) == {"report": None, "session": None, "ended": None}
+    assert "There is no user agent" in printed
+    assert machine.units == []
+
+
+def test_pack_with_no_clone_records_that_the_agent_never_started(
+    machine: LocalMachine, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    write_log(tmp_path, [init(tools=FIX_TOOLS)])
+    status, printed = run(monkeypatch, capsys, ["pack"], SHA=SHA)
+    assert status == 0, printed
+    assert record_of(tmp_path) == {"report": None, "session": None, "ended": None}
+    assert "There is no clone" in printed
+    assert len(machine.units) == 1
+
+
+@pytest.mark.parametrize("count", ["", "3x", "-1", "\u0663", "1 2"])
+def test_a_count_of_commits_that_isnt_digits_is_a_plain_error(
+    machine: LocalMachine,
+    home: Path,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    count: str,
+) -> None:
+    (home / "work" / ".git").mkdir(parents=True)
+    write_log(tmp_path, [init(tools=FIX_TOOLS)])
+    script = tmp_path / "count.py"
+    script.write_text(f"import sys\nsys.stdout.write({count!r})\n")
+    machine.programs[agent_runner.GIT] = [PY, str(script)]
+    status, printed = run(monkeypatch, capsys, ["pack"], SHA=SHA)
+    assert status == 1
+    assert "isn't a count" in printed
+    assert not (out_of(tmp_path) / "report.json").exists()
+
+
+REPORT = {"outcome": "fixed", "summary": "Done.", "first_test": ""}
+SUCCESS = {"type": "result", "subtype": "success", "is_error": False, "structured_output": REPORT}
+
+
+@pytest.mark.parametrize(
+    ("messages", "note", "ended"),
+    [
+        pytest.param([init(tools=FIX_TOOLS), SUCCESS], "returned", "reported", id="reported"),
+        pytest.param(
+            [init(tools=FIX_TOOLS), SUCCESS], None, "reported", id="reported, step ended before it said"
+        ),
+        pytest.param(
+            [init(tools=FIX_TOOLS), {**SUCCESS, "subtype": "error_max_turns"}],
+            "returned",
+            "error",
+            id="a result that isn't a success",
+        ),
+        pytest.param(
+            [init(tools=FIX_TOOLS), {**SUCCESS, "is_error": True}],
+            "returned",
+            "error",
+            id="a success that is an error",
+        ),
+        pytest.param(
+            [init(tools=FIX_TOOLS), {**SUCCESS, "structured_output": None}],
+            "returned",
+            "error",
+            id="no report",
+        ),
+        pytest.param(
+            [init(tools=FIX_TOOLS), init(tools=FIX_TOOLS), SUCCESS], "returned", "error", id="two inits"
+        ),
+        pytest.param([init(tools=FIX_TOOLS)], "returned", "error", id="no result"),
+        pytest.param([init(tools=FIX_TOOLS)], "limit", "limit", id="ran out of time"),
+        pytest.param([init(tools=FIX_TOOLS)], "fault", "error", id="a fault and no result"),
+        pytest.param([init(tools=FIX_TOOLS), SUCCESS], "fault", "error", id="a fault outranks a report"),
+        pytest.param([init(tools=FIX_TOOLS)], None, "limit", id="step ended before it could say"),
+        pytest.param(
+            [init(tools=FIX_TOOLS), {**SUCCESS, "subtype": "error_during_execution"}],
+            "limit",
+            "limit",
+            id="ran out of time with a result",
+        ),
+    ],
+)
+def test_pack_records_how_the_session_ended_and_a_report_only_when_it_reported(
+    machine: LocalMachine,
+    home: Path,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    messages: list[Any],
+    note: str | None,
+    ended: str,
+) -> None:
+    sha = make_work(home)
+    write_log(tmp_path, messages, note)
+    status, printed = run(monkeypatch, capsys, ["pack"], SHA=sha)
+    assert status == 0, printed
+    record = record_of(tmp_path)
+    assert set(record) == {"report", "session", "ended"}
+    assert record["ended"] == ended
+    assert record["report"] == (REPORT if ended == "reported" else None)
+    assert record["session"] is not None
+
+
+def test_pack_stops_a_unit_left_running_and_then_packs_the_work(
+    machine: LocalMachine,
+    home: Path,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    sha = make_work(home)
+    (home / "work" / "b.txt").write_text("b\n")
+    git(home / "work", "add", "b.txt")
+    git(home / "work", "commit", "-q", "-m", "More")
+    write_log(tmp_path, [init(tools=FIX_TOOLS)])
+    machine.lingering = ["agent-fix-77-3.service"]
+    machine.left = ["4242"]
+    status, printed = run(monkeypatch, capsys, ["pack"], SHA=sha)
+    assert status == 0, printed
+    assert machine.stopped == ["agent-fix-77-3.service"]
+    listing = [argv for argv in machine.calls if argv[:2] == [agent_runner.SYSTEMCTL, "list-units"]]
+    assert listing == [
+        [agent_runner.SYSTEMCTL, "list-units", "--all", "--plain", "--no-legend", "--full", "agent-fix-*"]
+    ]
+    first_unit = next(at for at, argv in enumerate(machine.calls) if argv[1:2] == [agent_runner.SYSTEMD_RUN])
+    stop = machine.calls.index([agent_runner.SUDO, agent_runner.SYSTEMCTL, "stop", "agent-fix-77-3.service"])
+    assert stop < first_unit
+    assert record_of(tmp_path)["ended"] == "limit"
+    assert (out_of(tmp_path) / "work.bundle").exists()
+    # With a unit to stop, the wait for its processes and every unit of its own, `pack` fits its step.
+    waits = agent_runner.STOP_WAIT_SECONDS + agent_runner.PACK_WAIT_SECONDS
+    assert waits + units_seconds(machine) + 60 <= step_seconds("pack")
+
+
+def test_pack_waits_for_a_process_that_goes_a_moment_after_its_unit_is_stopped(
+    machine: LocalMachine,
+    home: Path,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    sha = make_work(home)
+    write_log(tmp_path, [init(tools=FIX_TOOLS)])
+    machine.lingering = ["agent-fix-77-3.service"]
+    machine.left = ["4242"]
+    machine.goes_after = 1
+    status, printed = run(monkeypatch, capsys, ["pack"], SHA=sha)
+    assert status == 0, printed
+    assert machine.left == []
+    assert record_of(tmp_path)["ended"] == "limit"
+
+
+def test_pack_raises_and_writes_no_record_when_a_process_of_the_agents_wont_go(
+    machine: LocalMachine,
+    home: Path,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    monkeypatch.setattr(agent_runner, "PACK_WAIT_SECONDS", 0.5)
+    make_work(home)
+    write_log(tmp_path, [init(tools=FIX_TOOLS)])
+    machine.lingering = ["agent-fix-77-3.service"]
+    machine.left = ["4242"]
+    machine.goes_after = None
+    status, printed = run(monkeypatch, capsys, ["pack"], SHA=SHA)
+    assert status == 1
+    assert "still alive" in printed
+    assert not (out_of(tmp_path) / "report.json").exists()
+    assert machine.units == []
+
+
+def test_pack_writes_no_record_when_the_agents_commits_cant_be_bundled(
+    machine: LocalMachine,
+    home: Path,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """A record with no bundle beside it would have `push` say the agent committed nothing."""
+    sha = make_work(home)
+    work = home / "work"
+    (work / "b.txt").write_text("b\n")
+    git(work, "add", "b.txt")
+    git(work, "commit", "-q", "-m", "More")
+    write_log(tmp_path, [init(tools=FIX_TOOLS), SUCCESS], note="returned")
+    # The bundle is read back with `head`, which fails here.
+    script = tmp_path / "fails.py"
+    script.write_text("import sys\nsys.exit(3)\n")
+    machine.programs[agent_runner.HEAD] = [PY, str(script)]
+    status, printed = run(monkeypatch, capsys, ["pack"], SHA=sha)
+    assert status == 1
+    assert "head" in printed
+    assert not (out_of(tmp_path) / "report.json").exists()
+
+
+def test_pack_ignores_a_listed_name_that_isnt_one_of_its_units(
+    machine: LocalMachine,
+    home: Path,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    sha = make_work(home)
+    write_log(tmp_path, [init(tools=FIX_TOOLS)])
+    machine.lingering = ["agent-fix-x.service", "##[error]odd"]
+    status, printed = run(monkeypatch, capsys, ["pack"], SHA=sha)
+    assert status == 0, printed
+    assert machine.stopped == []

@@ -128,6 +128,8 @@ known-first-party = ["fieldclub", "tests"]
 
 [tool.pyright]
 include = ["src", "tests"]
+# `infra/agent_fix.py` imports `agent_issue` from beside itself, as the workflows run it.
+extraPaths = ["../infra"]
 venvPath = "."
 venv = ".venv"
 pythonVersion = "3.12"

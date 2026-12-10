@@ -3,6 +3,12 @@
 A stand-in is a small Python program put on `PATH` under the name of the command
 it replaces, such as `fly` or `gh`. It records each call as a line of JSON in a
 log, which `logged_calls` reads back.
+
+`agent_runner.py` names its commands by full path, so a stand-in on `PATH` can't
+take their place. It starts every process through one function, `start`, and
+`LocalMachine` takes that function's place: it runs a unit's command here, as
+this user, and answers `sudo`, `systemctl` and `pgrep` itself. Every test that
+reaches `start` goes through `local_machine`, so no test runs a real `sudo`.
 """
 
 from __future__ import annotations
@@ -13,10 +19,12 @@ import io
 import json
 import os
 import re
+import shutil
 import stat
 import subprocess
 import sys
-from collections.abc import Iterable, Sequence
+from collections.abc import Iterable, Iterator, Mapping, Sequence
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
@@ -55,6 +63,22 @@ def logged_calls(log: Path) -> list[dict[str, Any]]:
     if not log.exists():
         return []
     return [json.loads(line) for line in log.read_text().splitlines()]
+
+
+# Linux gives a process no environment string of 128 KiB or more, its name and `=` counted. The
+# runner can't start a step with one, and a step that holds one can't start a program. macOS has no
+# such limit, so a test that sets a longer value passes there and fails on GitHub's runner.
+ENV_STRING_MAX_BYTES = 128 * 1024
+
+
+def set_step_env(monkeypatch: Any, settings: Mapping[str, str]) -> None:
+    """Set a step's environment, and fail on a value Linux couldn't hold."""
+    for name, value in settings.items():
+        size = len(f"{name}={value}".encode())
+        assert size < ENV_STRING_MAX_BYTES, (
+            f"{name} is {size} bytes, more than Linux lets a step's environment hold"
+        )
+        monkeypatch.setenv(name, value)
 
 
 def script_env(bin_dir: Path, *, drop: Iterable[str] = (), **extra: str) -> dict[str, str]:
@@ -180,3 +204,176 @@ def expressions(value: Any) -> list[str]:
 def secrets_named(value: Any) -> list[str]:
     """Every `${{ }}` expression in a value that mentions secrets, whole, in the order they come."""
     return [inner for inner in expressions(value) if re.search(r"\bsecrets\b", inner)]
+
+
+# --- a machine for agent_runner.py's units --------------------------------------------------------
+
+
+@dataclass
+class Unit:
+    """One unit `agent_runner.boxed` asked systemd for, as `LocalMachine` read it from the command."""
+
+    name: str
+    argv: list[str]
+    cwd: str
+    env: dict[str, str]
+    properties: list[str]
+    # The names in the runner's own environment when the unit was started.
+    runner_names: frozenset[str]
+
+
+@dataclass
+class LocalMachine:
+    """Stands in for the runner's `sudo`, systemd, `systemctl` and `pgrep`, behind `agent_runner.start`.
+
+    A unit's command runs here as this user, in its working folder, with the unit's `--setenv` values
+    and nothing of this process's environment. A command named in `programs` runs the local command
+    given there, with the unit's own arguments after it. Any other command runs as itself when its path
+    is here, and else by its name on `PATH`. Any other `sudo` command, such as `useradd`, and any
+    command named in `answers`, is answered with a status and an output and runs nothing.
+    """
+
+    runner: Any
+    home: Path
+    programs: dict[str, list[str]] = field(default_factory=dict)
+    answers: dict[str, tuple[int, str]] = field(default_factory=dict)
+    # What `pgrep -u agent` lists: the agent's processes left alive.
+    left: list[str] = field(default_factory=list)
+    # What `systemctl list-units` lists: units left running after their step. Stopping the last of them
+    # ends the processes in `left` after `pgrep` has listed them `goes_after` more times, or never when
+    # that is None.
+    lingering: list[str] = field(default_factory=list)
+    goes_after: int | None = 0
+    # Whether `systemctl stop` hangs rather than stopping the unit.
+    stop_hangs: bool = False
+    calls: list[list[str]] = field(default_factory=list)
+    # The working folder each call was given, beside `calls`.
+    cwds: list[str | None] = field(default_factory=list)
+    units: list[Unit] = field(default_factory=list)
+    stopped: list[str] = field(default_factory=list)
+    started: dict[str, subprocess.Popen[bytes]] = field(default_factory=dict)
+    processes: list[subprocess.Popen[bytes]] = field(default_factory=list)
+
+    def start(self, argv: list[str], cwd: str | None = None) -> subprocess.Popen[bytes]:
+        argv = [str(arg) for arg in argv]
+        self.calls.append(argv)
+        self.cwds.append(cwd)
+        runner = self.runner
+        # Every program the runner's side starts, and every one it starts through `sudo`, by its full path.
+        assert argv[0].startswith("/"), f"a program not named by its full path: {argv}"
+        if argv[0] == runner.SUDO:
+            assert len(argv) > 1, argv
+            assert argv[1].startswith("/"), f"a program sudo would look up on its own path: {argv}"
+        if argv[:2] == [runner.SUDO, runner.SYSTEMD_RUN]:
+            return self.unit(argv)
+        if argv[:2] == [runner.SYSTEMCTL, "list-units"]:
+            listed = "".join(f"{name} loaded active running A unit\n" for name in self.lingering)
+            return self.answer(0, listed)
+        if argv[:3] == [runner.SUDO, runner.SYSTEMCTL, "stop"]:
+            self.stopped.append(argv[3])
+            if argv[3] in self.lingering:
+                self.lingering.remove(argv[3])
+                if not self.lingering and self.goes_after == 0:
+                    self.left = []
+            if self.stop_hangs:
+                return self.local([sys.executable, "-c", "import time; time.sleep(30)"])
+            stopping = self.started.get(argv[3])
+            if stopping is not None and stopping.poll() is None:
+                stopping.terminate()
+            return self.answer(0, "")
+        if argv[0] == runner.PGREP:
+            # As procps does: 2 for a user it doesn't know, 1 for no process, 0 with the list.
+            if self.answers.get(f"{runner.ID} -u {runner.AGENT}", (0, ""))[0] != 0:
+                return self.answer(2, "")
+            listed = "".join(f"{pid}\n" for pid in self.left)
+            if self.left and not self.lingering and self.goes_after:
+                self.goes_after -= 1
+                if not self.goes_after:
+                    self.left = []
+            return self.answer(0 if listed else 1, listed)
+        program = argv[1] if argv[0] == runner.SUDO and len(argv) > 1 else argv[0]
+        for name in (" ".join(argv), program):
+            if name in self.answers:
+                return self.answer(*self.answers[name])
+        if argv[0] == runner.SUDO:
+            return self.answer(0, "")
+        raise AssertionError(f"agent_runner started a command the test didn't expect: {argv}")
+
+    def unit(self, argv: list[str]) -> subprocess.Popen[bytes]:
+        command = argv[argv.index("--") + 1 :]
+        options = argv[2 : argv.index("--")]
+        named = {
+            key: value for key, _, value in (o[2:].partition("=") for o in options if o.startswith("--"))
+        }
+        env = dict(o[len("--setenv=") :].split("=", 1) for o in options if o.startswith("--setenv="))
+        properties = [options[at + 1] for at, option in enumerate(options) if option == "-p"]
+        unit = Unit(
+            named["unit"],
+            command,
+            named["working-directory"],
+            env,
+            properties,
+            frozenset(os.environ),
+        )
+        self.units.append(unit)
+        if command[0] in self.programs:
+            local = [*self.programs[command[0]], *command[1:]]
+        elif command[0] == self.runner.PYTHON:
+            # The probe is never run here: a test that runs Python in a unit names a stand-in for it.
+            raise AssertionError(
+                f"a unit would run the machine's Python, which a test must stand in for: {command}"
+            )
+        elif Path(command[0]).exists():
+            local = command
+        else:
+            found = shutil.which(Path(command[0]).name)
+            assert found, f"no local command stands in for {command[0]}"
+            local = [found, *command[1:]]
+        process = self.local(local, cwd=unit.cwd, env={"HOME": str(self.home), "USER": "agent", **env})
+        self.started[unit.name] = process
+        return process
+
+    def local(
+        self, argv: list[str], cwd: str | None = None, env: dict[str, str] | None = None
+    ) -> subprocess.Popen[bytes]:
+        process = subprocess.Popen(
+            argv,
+            cwd=cwd,
+            env=env if env is not None else {"PATH": os.environ["PATH"]},
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+        )
+        self.processes.append(process)
+        return process
+
+    def answer(self, status: int, out: str) -> subprocess.Popen[bytes]:
+        script = "import sys; sys.stdout.write(sys.argv[1]); sys.exit(int(sys.argv[2]))"
+        return self.local([sys.executable, "-c", script, out, str(status)])
+
+    def close(self) -> None:
+        """Ends whatever this machine started that is still running. Only a test does this."""
+        for process in self.processes:
+            if process.poll() is None:
+                process.terminate()
+                process.wait(timeout=10)
+            for stream in (process.stdin, process.stdout, process.stderr):
+                if stream is not None and not stream.closed:
+                    with contextlib.suppress(OSError, ValueError):
+                        stream.close()
+
+
+@contextlib.contextmanager
+def local_machine(monkeypatch: Any, runner: Any, home: Path) -> Iterator[LocalMachine]:
+    """`agent_runner`'s `start` replaced by a `LocalMachine` whose agent's home is `home`, for one test.
+
+    `runner` is the test's copy of `agent_runner.py`. Its `AGENT_HOME` becomes `home`.
+    """
+    machine = LocalMachine(runner, home)
+    machine.answers[f"{runner.ID} -u {runner.AGENT}"] = (0, "1002\n")
+    monkeypatch.setattr(runner, "AGENT_HOME", str(home))
+    monkeypatch.setattr(runner, "start", machine.start)
+    try:
+        yield machine
+    finally:
+        machine.close()

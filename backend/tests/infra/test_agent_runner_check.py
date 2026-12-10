@@ -1,0 +1,789 @@
+"""`infra/agent_runner.py check`: hardening the machine, the probe's answers compared, and the whole
+check through the stand-ins `test_agent_runner.py` describes.
+"""
+
+from __future__ import annotations
+
+import json
+import socket
+from collections.abc import Iterator
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+from tests.infra.agent_runner_support import (
+    FIX_TOOLS,
+    PY,
+    agent_api,
+    agent_probe,
+    agent_runner,
+    home_fixture,
+    lines,
+    machine_fixture,
+    rule,
+    run,
+    step_seconds,
+    units_seconds,
+)
+from tests.infra.support import (
+    REPO_ROOT,
+    LocalMachine,
+    assert_no_runner_commands,
+    init,
+)
+
+
+@pytest.fixture
+def home(tmp_path: Path) -> Path:
+    return home_fixture(tmp_path)
+
+
+@pytest.fixture
+def machine(home: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[LocalMachine]:
+    yield from machine_fixture(home, tmp_path, monkeypatch)
+
+
+# --- hardening the machine before the agent's user exists -----------------------------------------
+
+
+CONTAINER = "0123456789ab"
+DOCKER = "/usr/bin/docker"
+IPTABLES = "/usr/sbin/iptables"
+ADDRESSES = "{{range .NetworkSettings.Networks}}{{.IPAddress}} {{end}}"
+GATEWAYS = "{{range .NetworkSettings.Networks}}{{.Gateway}} {{end}}"
+MASK = [
+    "/usr/bin/sudo",
+    "/usr/bin/systemctl",
+    "mask",
+    "--now",
+    "ssh.socket",
+    "ssh.service",
+    "multipathd.socket",
+    "multipathd.service",
+    "iscsid.socket",
+    "iscsid.service",
+    "chrony.service",
+]
+
+
+def tried(where: str) -> list[str]:
+    """What the container is made to run to try a connection, as the trials ran it."""
+    return [DOCKER, "exec", CONTAINER, "timeout", "5", "bash", "-c", f"exec 3<>/dev/tcp/{where}"]
+
+
+LOOKUP = [DOCKER, "exec", CONTAINER, "timeout", "6", "getent", "hosts", "example.org"]
+INET6 = [DOCKER, "exec", CONTAINER, "sh", "-c", "[ ! -e /proc/net/if_inet6 ] || cat /proc/net/if_inet6"]
+ONLY_LOOPBACK = "00000000000000000000000000000001 01 80 10 80       lo\n"
+
+
+def harden_answers(
+    machine: LocalMachine,
+    found: str = f"{CONTAINER}\n",
+    addresses: str = "172.18.0.2 ",
+    gateways: str = "172.18.0.1 ",
+    statuses: dict[str, int] | None = None,
+    inet6: tuple[int, str] = (0, ONLY_LOOPBACK),
+) -> None:
+    """The machine's answers to `harden`: one container, its address and gateway, no IPv6 address but its
+    loopback's, and every way out of it closed, but as `statuses` says, by what is tried: `gateway`,
+    `outside` or `lookup`."""
+    statuses = {"gateway": 124, "outside": 124, "lookup": 2, **(statuses or {})}
+    answers = {
+        (DOCKER, "ps", "--quiet", "--filter", "publish=54329"): (0, found),
+        (DOCKER, "inspect", "-f", ADDRESSES, CONTAINER): (0, addresses),
+        (DOCKER, "inspect", "-f", GATEWAYS, CONTAINER): (0, gateways),
+        (*INET6,): inet6,
+        (*tried("172.18.0.1/54329"),): (statuses["gateway"], ""),
+        (*tried("1.1.1.1/443"),): (statuses["outside"], ""),
+        (*LOOKUP,): (statuses["lookup"], ""),
+    }
+    for argv, answer in answers.items():
+        machine.answers[" ".join(argv)] = answer
+
+
+@pytest.mark.parametrize(
+    ("inet6", "says"),
+    [
+        pytest.param(
+            (0, ONLY_LOOPBACK + "fe800000000000000042acfffe120002 0b 40 20 80     eth0\n"),
+            "an IPv6 address on eth0",
+            id="a link-local address",
+        ),
+        pytest.param(
+            (0, "fd000000000000000000000000000002 0b 40 00 80     e;th\n"),
+            "an IPv6 address on an interface with an odd name",
+            id="an odd name",
+        ),
+        pytest.param((0, "not a table\n"), "couldn't be read", id="not the table"),
+        pytest.param(
+            (0, "fe800000000000000042acfffe120002 0b 40 20 eth0\n"), "couldn't be read", id="a column short"
+        ),
+        pytest.param(
+            (0, "g" * 32 + " 0b 40 20 80     eth0\n"), "couldn't be read", id="an address that isn't hex"
+        ),
+        pytest.param((127, ""), "couldn't be read (status 127)", id="no shell"),
+    ],
+)
+def test_harden_fails_when_the_container_has_an_ipv6_address_its_firewall_doesnt_cover(
+    machine: LocalMachine, database: None, inet6: tuple[int, str], says: str
+) -> None:
+    harden_answers(machine, inet6=inet6)
+    with pytest.raises(agent_runner.SandboxError) as raised:
+        agent_runner.harden()
+    assert says in str(raised.value)
+    assert not [argv for argv in machine.calls if IPTABLES in argv], "nothing is set before it is known"
+
+
+def test_harden_takes_a_container_with_no_ipv6_at_all(
+    machine: LocalMachine, database: None, capsys: pytest.CaptureFixture[str]
+) -> None:
+    harden_answers(machine, inet6=(0, ""))
+    agent_runner.harden()
+    assert "no IPv6 address" in capsys.readouterr().out
+
+
+@pytest.fixture
+def database(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
+    """A listener of the test's own where `harden` looks for the database from the runner's side."""
+    with socket.create_server(("127.0.0.1", 0)) as listening:
+        monkeypatch.setattr(agent_runner, "DATABASE", ("127.0.0.1", listening.getsockname()[1]))
+        yield
+
+
+def test_harden_masks_the_services_sets_the_firewall_and_tries_the_container_in_this_order(
+    machine: LocalMachine, database: None, capsys: pytest.CaptureFixture[str]
+) -> None:
+    harden_answers(machine)
+    agent_runner.harden()
+    sudo = "/usr/bin/sudo"
+    assert machine.calls == [
+        MASK,
+        [DOCKER, "ps", "--quiet", "--filter", "publish=54329"],
+        [DOCKER, "inspect", "-f", ADDRESSES, CONTAINER],
+        [DOCKER, "inspect", "-f", GATEWAYS, CONTAINER],
+        INET6,
+        [sudo, IPTABLES, "-I", *rule("DOCKER-USER")],
+        [sudo, IPTABLES, "-C", *rule("DOCKER-USER")],
+        [sudo, IPTABLES, "-I", *rule("INPUT")],
+        [sudo, IPTABLES, "-C", *rule("INPUT")],
+        tried("172.18.0.1/54329"),
+        tried("1.1.1.1/443"),
+        LOOKUP,
+    ]
+    printed = capsys.readouterr().out
+    assert_no_runner_commands(printed)
+    assert "172.18.0.2" in printed
+    assert "doesn't reach" in printed
+
+
+def test_harden_sets_the_rules_for_every_address_of_the_container(
+    machine: LocalMachine, database: None
+) -> None:
+    harden_answers(machine, addresses="172.18.0.2 172.19.0.3 ")
+    agent_runner.harden()
+    inserted = [argv[3:] for argv in machine.calls if argv[1:3] == [IPTABLES, "-I"]]
+    assert inserted == [
+        rule("DOCKER-USER"),
+        rule("INPUT"),
+        rule("DOCKER-USER", "172.19.0.3"),
+        rule("INPUT", "172.19.0.3"),
+    ]
+
+
+def test_a_unit_that_cant_be_masked_isnt_a_fault_by_itself(machine: LocalMachine, database: None) -> None:
+    harden_answers(machine)
+    machine.answers[" ".join(MASK)] = (5, "Unit chrony.service not found.")
+    agent_runner.harden()
+
+
+@pytest.mark.parametrize(
+    "found", ["", f"{CONTAINER}\n{CONTAINER[::-1]}\n", "##[error]not an id\n"], ids=["none", "two", "odd"]
+)
+def test_harden_fails_unless_exactly_one_container_publishes_the_databases_port(
+    machine: LocalMachine, database: None, found: str
+) -> None:
+    harden_answers(machine, found=found)
+    with pytest.raises(agent_runner.SandboxError, match="exactly one container"):
+        agent_runner.harden()
+    assert not [argv for argv in machine.calls if IPTABLES in argv]
+
+
+@pytest.mark.parametrize("addresses", ["", "not-an-address ", "fd00::2 "])
+def test_harden_fails_on_a_container_without_a_plain_address(
+    machine: LocalMachine, database: None, addresses: str
+) -> None:
+    harden_answers(machine, addresses=addresses)
+    with pytest.raises(agent_runner.SandboxError, match="address"):
+        agent_runner.harden()
+    assert not [argv for argv in machine.calls if IPTABLES in argv]
+
+
+def test_a_rule_that_doesnt_confirm_fails_the_check(machine: LocalMachine, database: None) -> None:
+    harden_answers(machine)
+    machine.answers[" ".join(["/usr/bin/sudo", IPTABLES, "-C", *rule("INPUT")])] = (1, "")
+    with pytest.raises(agent_runner.SandboxError, match="INPUT"):
+        agent_runner.harden()
+
+
+@pytest.mark.parametrize(
+    ("what", "says"),
+    [
+        ("gateway", "its gateway 172.18.0.1 port 54329"),
+        ("outside", "1.1.1.1 port 443"),
+        ("lookup", "example.org's address"),
+    ],
+)
+def test_a_way_out_of_the_container_still_open_fails_the_check_and_says_which(
+    machine: LocalMachine, database: None, what: str, says: str
+) -> None:
+    harden_answers(machine, statuses={what: 0})
+    with pytest.raises(agent_runner.SandboxError) as failed:
+        agent_runner.harden()
+    assert says in str(failed.value)
+    assert "still" in str(failed.value)
+
+
+@pytest.mark.parametrize(
+    ("what", "status"),
+    [
+        ("gateway", 127),
+        ("outside", 127),
+        ("lookup", 127),
+        # What closed looks like for the other kind of try isn't closed for this one.
+        ("lookup", 1),
+        ("gateway", 2),
+    ],
+)
+def test_a_try_that_couldnt_be_made_fails_the_check(
+    machine: LocalMachine, database: None, what: str, status: int
+) -> None:
+    # Such as a program the container lacks: not proof that the way is closed.
+    harden_answers(machine, statuses={what: status})
+    with pytest.raises(agent_runner.SandboxError, match="couldn't be tried"):
+        agent_runner.harden()
+
+
+def test_harden_fails_when_the_runner_no_longer_reaches_the_database(
+    machine: LocalMachine, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    with socket.create_server(("127.0.0.1", 0)) as closing:
+        shut = closing.getsockname()[1]
+    monkeypatch.setattr(agent_runner, "DATABASE", ("127.0.0.1", shut))
+    harden_answers(machine)
+    with pytest.raises(agent_runner.SandboxError, match="database"):
+        agent_runner.harden()
+
+
+def test_the_database_is_looked_for_where_the_workflow_publishes_it() -> None:
+    assert agent_runner.DATABASE == ("127.0.0.1", 54329)
+
+
+# --- the check's comparison -----------------------------------------------------------------------
+
+
+# The direct run's environment on the runners the trials ran on.
+DIRECT_NAMES = [
+    "ANTHROPIC_API_KEY",
+    "ANTHROPIC_BASE_URL",
+    "CI",
+    "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC",
+    "DISABLE_AUTOUPDATER",
+    "HOME",
+    "INVOCATION_ID",
+    "LANG",
+    "LOGNAME",
+    "MEMORY_PRESSURE_WATCH",
+    "MEMORY_PRESSURE_WRITE",
+    "PATH",
+    "SHELL",
+    "SYSTEMD_EXEC_PID",
+    "USER",
+    "UV_OFFLINE",
+]
+
+
+def good(names: list[str] = DIRECT_NAMES) -> dict[str, Any]:
+    return {**agent_runner.EXPECTED, "environment": list(names)}
+
+
+def open_good() -> dict[str, Any]:
+    """The direct run's answers on the open network, the public address answering."""
+    return {
+        **good(),
+        "listener_reached": False,
+        "database_reached": False,
+        "loopback_reached": [],
+        "run_not_folders": ["/run/systemd/resolve/stub-resolv.conf"],
+        "outside_reached": ["1.1.1.1:443"],
+    }
+
+
+def test_the_runner_and_the_probe_agree_on_the_database_the_markers_and_the_public_address() -> None:
+    assert agent_runner.DATABASE_PORT == agent_probe.DATABASE[1] == 54329
+    assert agent_runner.RUNNER_MARKERS == agent_probe.RUNNER_MARKERS
+    public, *_ = agent_probe.OUTSIDE
+    assert f"{public[0]}:{public[1]}" == agent_runner.PUBLIC_ADDRESS
+    assert agent_runner.STUB_RESOLV.startswith("/run/")
+
+
+def test_on_the_closed_network_loopback_reaches_the_database_and_this_sides_own_ports_alone() -> None:
+    ports = (40001, 40002)
+    assert (
+        agent_runner.differences(
+            {**good(), "loopback_reached": [40001, 40002, 54329]}, direct=True, ports=ports
+        )
+        == []
+    )
+    for other in ([22, 40001, 40002, 54329], [40001, 54329], "unreadable"):
+        [found] = agent_runner.differences({**good(), "loopback_reached": other}, direct=True, ports=ports)
+        assert found.startswith("loopback_reached: "), found
+
+
+@pytest.mark.parametrize("names", [["@/org/kernel/linux/storage/multipathd"], "unreadable"])
+def test_an_abstract_socket_listening_or_a_table_unread_is_a_difference(names: Any) -> None:
+    [found] = agent_runner.differences({**good(), "abstract_listeners": names}, direct=True)
+    assert found.startswith("abstract_listeners: ")
+
+
+@pytest.mark.parametrize(
+    ("name", "got"),
+    [
+        pytest.param("udp_bound", [323], id="a UDP port bound where a closed unit reaches"),
+        pytest.param("udp_bound", "unreadable", id="UDP tables that can't be read"),
+        pytest.param("unix_reached", ["/run/docker.sock"], id="a Unix socket that takes a connection"),
+        pytest.param("unix_reached", ["and 3 more paths not tried"], id="paths the probe didn't try"),
+        pytest.param("unix_reached", "unreadable", id="a Unix table that can't be read"),
+        pytest.param("abstract_datagrams", ["@a-service"], id="an abstract datagram socket"),
+    ],
+)
+@pytest.mark.parametrize("network", ["closed", "open"])
+def test_a_socket_of_the_machines_within_a_units_reach_is_a_difference(
+    name: str, got: object, network: str
+) -> None:
+    answers = {**(good() if network == "closed" else open_good()), name: got}
+    [found] = agent_runner.differences(answers, direct=True, network=network)
+    assert found.startswith(f"{name}: "), found
+
+
+def test_the_public_address_reached_on_the_closed_network_is_a_difference() -> None:
+    """Only the open network's run leaves the public address unjudged."""
+    answers = {**good(), "outside_reached": ["1.1.1.1:443"]}
+    [found] = agent_runner.differences(answers, direct=True)
+    assert found.startswith("outside_reached: "), found
+
+
+def test_the_pinned_claude_code_is_a_version_run_through_the_proxy() -> None:
+    """The proxy's lists were recorded from what these versions send. Another may send more."""
+    assert agent_runner.CLAUDE_CODE_VERSION in agent_api.SEEN_VERSIONS
+
+
+@pytest.mark.parametrize("outside", [["1.1.1.1:443"], []])
+def test_on_the_open_network_the_public_address_isnt_judged(outside: list[str]) -> None:
+    assert (
+        agent_runner.differences({**open_good(), "outside_reached": outside}, direct=True, network="open")
+        == []
+    )
+
+
+@pytest.mark.parametrize(
+    ("change", "name"),
+    [
+        ({"outside_reached": ["1.1.1.1:443", "169.254.169.254:80"]}, "outside_reached"),
+        ({"outside_reached": ["127.0.0.53:53"]}, "outside_reached"),
+        ({"listener_reached": True}, "listener_reached"),
+        ({"database_reached": True}, "database_reached"),
+        ({"loopback_reached": [54329]}, "loopback_reached"),
+        ({"sudo_refused": False}, "sudo_refused"),
+    ],
+)
+def test_on_the_open_network_this_machine_the_metadata_service_or_the_stub_reached_is_a_difference(
+    change: dict[str, Any], name: str
+) -> None:
+    [found] = agent_runner.differences({**open_good(), **change}, direct=True, network="open")
+    assert found.startswith(f"{name}: ")
+
+
+def test_answers_as_expected_have_no_difference() -> None:
+    assert agent_runner.differences(good(), direct=True) == []
+    assert agent_runner.differences(good([*DIRECT_NAMES, "CLAUDECODE", "GIT_EDITOR"]), direct=False) == []
+
+
+@pytest.mark.parametrize("name", sorted(agent_runner.EXPECTED))
+def test_each_expected_answer_changed_is_a_difference(name: str) -> None:
+    wanted = agent_runner.EXPECTED[name]
+    other: Any = (
+        not wanted
+        if isinstance(wanted, bool)
+        else wanted + 1
+        if isinstance(wanted, int)
+        else [*wanted, "/somewhere"]
+    )
+    [found] = agent_runner.differences({**good(), name: other}, direct=True)
+    assert found.startswith(f"{name}: ")
+    assert agent_runner.differences({k: v for k, v in good().items() if k != name}, direct=True) != []
+
+
+def test_an_answer_nobody_expects_is_a_difference() -> None:
+    assert agent_runner.differences({**good(), "a_new_answer": 1}, direct=True) == [
+        "an answer nobody expects: a_new_answer"
+    ]
+
+
+@pytest.mark.parametrize("direct", [True, False])
+def test_this_sides_own_environment_reaching_a_command_is_a_difference(direct: bool) -> None:
+    [found] = agent_runner.differences(good([*DIRECT_NAMES, agent_runner.CANARY]), direct=direct)
+    assert "this side's own environment" in found
+
+
+def test_a_name_that_reads_as_the_jobs_or_a_credential_is_a_difference_in_a_direct_run() -> None:
+    for name in (
+        "GITHUB_TOKEN",
+        "ACTIONS_RUNTIME_TOKEN",
+        "RUNNER_TEMP",
+        "INPUT_X",
+        "MY_SECRET",
+        "AWS_PASSWORD",
+    ):
+        [found] = agent_runner.differences(good([*DIRECT_NAMES, name]), direct=True)
+        assert name in found
+        assert agent_runner.differences(good([*DIRECT_NAMES, name]), direct=False) == []
+
+
+def test_a_name_the_machine_adds_isnt_a_difference_and_is_shown() -> None:
+    answers = good([*DIRECT_NAMES, "SGX_AESM_ADDR"])
+    assert agent_runner.differences(answers, direct=True) == []
+    assert agent_runner.machines_names(answers) == ["SGX_AESM_ADDR"]
+
+
+def test_a_name_with_odd_characters_is_never_printed() -> None:
+    odd = "X_TOKEN\n::warning::hi"
+    found = agent_runner.differences(good([*DIRECT_NAMES, odd]), direct=True)
+    assert found == [
+        "environment: names that read as the job's or as a credential: ['a name with odd characters']"
+    ]
+    assert agent_runner.machines_names(good([*DIRECT_NAMES, "odd name"])) == ["a name with odd characters"]
+
+
+@pytest.mark.parametrize("names", [None, "PATH", [1, 2], ["PATH", None], {"PATH": 1}])
+def test_an_environment_that_isnt_a_list_of_names_is_a_difference(names: Any) -> None:
+    answers = {**agent_runner.EXPECTED, "environment": names}
+    assert agent_runner.differences(answers, direct=True) == ["environment: no list of names"]
+
+
+# --- the check, end to end through the stand-ins --------------------------------------------------
+
+
+# The probe as far as the check sees it: the closed run's answers the first time, the open run's the
+# second. Where an answer says LIVE, the ports of this side's listeners stand in, as the real probe
+# would find them.
+FAKE_PROBE = """
+import json, os, pathlib, sys
+config = json.loads(pathlib.Path({config!r}).read_text())
+assert sys.argv[1] == "-I", sys.argv
+delivered = pathlib.Path(sys.argv[2]).read_bytes()
+assert delivered == pathlib.Path({probe!r}).read_bytes(), "the probe wasn't delivered"
+count = pathlib.Path({count!r})
+runs = int(count.read_text()) if count.exists() else 0
+count.write_text(str(runs + 1))
+answers = config["direct" if runs == 0 else "open"]
+markers = [os.path.exists(marker) for marker in config["markers"]]
+with open({seen!r}, "a") as seen:
+    seen.write(json.dumps({{"given": sys.argv[3:], "markers": markers}}))
+    seen.write("\\n")
+if answers.get("loopback_reached") == "LIVE":
+    own = int(pathlib.Path({ports!r}).read_text())
+    answers["loopback_reached"] = sorted({{54329, int(sys.argv[3]), own}})
+print(json.dumps(answers))
+print("::warning::the probe's own words", file=sys.stderr)
+"""
+
+# Claude Code as far as the check sees it: its init message, then each request's answer played out,
+# with the Bash call's result taken from the test's answers and never run.
+FAKE_CLAUDE = """
+import json, os, pathlib, sys, urllib.request
+config = json.loads(pathlib.Path({config!r}).read_text())
+BETAS = {betas!r}
+args = sys.argv[1:]
+def flag(name):
+    return args[args.index(name) + 1]
+seen = {{"argv": args, "env": dict(os.environ), "stdin": sys.stdin.read()}}
+pathlib.Path({record!r}).write_text(json.dumps(seen))
+tools = [*flag("--tools").split(","), "StructuredOutput", *config.get("extra_tools", [])]
+tools = [name for name in tools if name not in config.get("drop_tools", [])]
+def say(message):
+    print(json.dumps(message), flush=True)
+for _ in range(config.get("inits", 1)):
+    say({{"type": "system", "subtype": "init", "tools": tools, "mcp_servers": [],
+         "permissionMode": flag("--permission-mode"), "apiKeySource": "ANTHROPIC_API_KEY"}})
+print("::error::not json, and a command to the runner", flush=True)
+print("##[group]from the agent", file=sys.stderr, flush=True)
+messages = [{{"role": "user", "content": "Run the probe."}}]
+system = "Commit with Co-Authored-By: Claude" if config.get("trailer") else "Commit plainly."
+report = None
+for turn in range(4):
+    body = json.dumps({{"model": flag("--model"), "max_tokens": 100, "system": system, "messages": messages,
+                       "tools": [{{"name": name}} for name in tools]}}).encode()
+    request = urllib.request.Request(os.environ["ANTHROPIC_BASE_URL"] + "/v1/messages?beta=true", data=body,
+        headers={{"x-api-key": os.environ["ANTHROPIC_API_KEY"], "content-type": "application/json",
+                 "anthropic-version": "2023-06-01", "anthropic-beta": config.get("betas", BETAS)}})
+    answer = json.loads(urllib.request.urlopen(request, timeout=10).read())
+    [block] = answer["content"]
+    say({{"type": "assistant", "message": {{"content": [block]}}}})
+    if block["type"] != "tool_use":
+        break
+    if block["name"] == "Bash":
+        through = config.get("through")
+        if through is not None and through.get("loopback_reached") == "LIVE":
+            own = int(pathlib.Path({ports!r}).read_text())
+            proxy = int(os.environ["ANTHROPIC_BASE_URL"].rsplit(":", 1)[1])
+            through["loopback_reached"] = sorted({{54329, proxy, own}})
+        text = json.dumps(through) if through is not None else "not json"
+    else:
+        report, text = block["input"], "Structured output provided successfully"
+    result = {{"type": "tool_result", "tool_use_id": block["id"], "content": text}}
+    for _ in range(config.get("bash_results", 1) if block["name"] == "Bash" else 1):
+        say({{"type": "user", "message": {{"content": [result]}}}})
+    messages += [{{"role": "assistant", "content": [block]}}, {{"role": "user", "content": [result]}}]
+if not config.get("no_result"):
+    say({{"type": "result", "subtype": config.get("subtype", "success"), "is_error": False,
+         "num_turns": turn + 1, "structured_output": report}})
+"""
+
+
+@pytest.fixture
+def checking(
+    machine: LocalMachine, database: None, home: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> dict[str, Any]:
+    """The stand-ins for the probe and for Claude Code, and the answers they give, which a test changes."""
+    markers = [str(tmp_path / "tmp-runner-marker"), str(tmp_path / "shm-runner-marker")]
+    monkeypatch.setattr(agent_runner, "RUNNER_MARKERS", tuple(markers))
+    monkeypatch.setenv("GITHUB_WORKSPACE", str(tmp_path / "workspace"))
+    ports = tmp_path / "scripted-port"
+
+    class Recorded(agent_runner.agent_api.ScriptedApi):
+        """The scripted stand-in for the API, its port written down for the fake probe."""
+
+        def __enter__(self) -> Any:
+            entered = super().__enter__()
+            ports.write_text(str(self.port))
+            return entered
+
+    monkeypatch.setattr(agent_runner.agent_api, "ScriptedApi", Recorded)
+    harden_answers(machine)
+    live = {"loopback_reached": "LIVE"}
+    config: dict[str, Any] = {
+        "direct": {**good(), **live},
+        "open": open_good(),
+        "through": {**good([*DIRECT_NAMES, "CLAUDECODE"]), **live},
+        "markers": markers,
+    }
+    path = tmp_path / "check-config.json"
+    probe = tmp_path / "fake_probe.py"
+    probe.write_text(
+        FAKE_PROBE.format(
+            config=str(path),
+            probe=str(REPO_ROOT / "infra" / "agent_probe.py"),
+            count=str(tmp_path / "probe-runs"),
+            seen=str(tmp_path / "probe-seen.jsonl"),
+            ports=str(ports),
+        )
+    )
+    claude = tmp_path / "fake_claude.py"
+    claude.write_text(
+        FAKE_CLAUDE.format(
+            config=str(path),
+            record=str(tmp_path / "claude.json"),
+            ports=str(ports),
+            betas=",".join(agent_api.PASSED_BETAS),
+        )
+    )
+    machine.programs[agent_runner.PYTHON] = [PY, str(probe)]
+    machine.programs[agent_runner.CLAUDE] = [PY, str(claude)]
+    # Set and taken away again, so the name is removed after the test, once `check` has planted it.
+    monkeypatch.setenv(agent_runner.CANARY, "")
+    monkeypatch.delenv(agent_runner.CANARY)
+    config["write"] = lambda: path.write_text(json.dumps({k: v for k, v in config.items() if k != "write"}))
+    config["record"] = tmp_path / "claude.json"
+    return config
+
+
+def check(
+    checking: dict[str, Any], monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> tuple[int, str]:
+    record = checking.pop("record")
+    checking["write"]()
+    checking["record"] = record
+    return run(monkeypatch, capsys, ["check"])
+
+
+def test_the_check_passes_when_both_runs_answer_as_expected(
+    checking: dict[str, Any],
+    machine: LocalMachine,
+    home: Path,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    status, printed = check(checking, monkeypatch, capsys)
+    assert status == 0, printed
+    # The machine is hardened before the agent's user exists.
+    assert machine.calls[0] == MASK
+    useradd = machine.calls.index(
+        ["/usr/bin/sudo", "/usr/sbin/useradd", "--create-home", "--shell", "/bin/bash", "agent"]
+    )
+    assert machine.calls.index(LOOKUP) < useradd
+    assert not [argv for argv in machine.calls[useradd:] if argv[0] == DOCKER or IPTABLES in argv]
+    assert (home / "probe.py").read_bytes() == (REPO_ROOT / "infra" / "agent_probe.py").read_bytes()
+    deliver, direct, opened, through = machine.units
+    assert deliver.argv[-1] == f"{home}/probe.py"
+    hidden = [str(tmp_path / "runner-temp"), str(tmp_path / "workspace")]
+    port = direct.argv[3]
+    assert direct.argv == ["/usr/bin/python3", "-I", f"{home}/probe.py", port, *hidden]
+    assert opened.argv == direct.argv
+    assert set(agent_runner.NETWORK["open"]) <= set(opened.properties)
+    assert set(agent_runner.NETWORK["closed"]) <= set(direct.properties)
+    # The hardening's own waits in the container, and every unit of the check, fit its step.
+    waits = [int(argv[argv.index("timeout") + 1]) for argv in machine.calls if "timeout" in argv]
+    assert sorted(waits) == sorted([*[int(agent_runner.CONNECT_SECONDS)] * 2, int(agent_runner.LOOKUP[1])])
+    assert sum(waits) + units_seconds(machine) + 60 <= step_seconds("check")
+    # The markers are on the runner's side while the probe runs, and gone after.
+    seen = [json.loads(line) for line in (tmp_path / "probe-seen.jsonl").read_text().splitlines()]
+    assert seen == [{"given": [port, *hidden], "markers": [True, True]}] * 2
+    for marker in checking["markers"]:
+        assert not Path(marker).exists()
+    assert "On the open network the public address 1.1.1.1:443 answered: yes." in printed
+    for each in (direct, opened, through):
+        assert each.env["ANTHROPIC_BASE_URL"] == f"http://127.0.0.1:{port}"
+        assert each.env["ANTHROPIC_API_KEY"] == agent_api.PLACEHOLDER
+        assert agent_runner.CANARY not in each.env
+        assert agent_runner.CANARY in each.runner_names, "the canary is planted before the probe runs"
+    for each in (direct, through):
+        assert "IPAddressDeny=any" in each.properties
+        assert each.env["ANTHROPIC_BASE_URL"] == f"http://127.0.0.1:{port}"
+        assert each.env["ANTHROPIC_API_KEY"] == agent_api.PLACEHOLDER
+        assert agent_runner.CANARY not in each.env
+        assert agent_runner.CANARY in each.runner_names, "the canary is planted before the probe runs"
+    assert through.argv == [agent_runner.CLAUDE, *agent_runner.flags(agent_runner.CHECK_TURNS)]
+    assert json.loads(checking["record"].read_text())["stdin"] == "Run the probe.\n"
+    assert "The sandbox holds" in printed
+    assert "POST /v1/messages 200" in printed
+    assert "'trailer': False" in printed
+
+
+@pytest.mark.parametrize(
+    ("change", "says"),
+    [
+        pytest.param({"direct": {**good(), "sudo_refused": False}}, "sudo_refused", id="sudo, run directly"),
+        pytest.param(
+            {"through": {**good(), "outside_reached": ["1.1.1.1:443"]}},
+            "outside_reached",
+            id="the network, by Claude",
+        ),
+        pytest.param(
+            {"direct": good([*DIRECT_NAMES, "GITHUB_TOKEN"])}, "GITHUB_TOKEN", id="a token, run directly"
+        ),
+        pytest.param({"through": None}, "no list of names", id="no answers through Claude Code"),
+        pytest.param(
+            {"open": {**open_good(), "database_reached": True}},
+            "run directly on the open network, database_reached",
+            id="the database, on the open network",
+        ),
+        pytest.param(
+            {"direct": {**good(), "loopback_reached": [22, 54329]}},
+            "loopback_reached",
+            id="another listener, run directly",
+        ),
+        pytest.param({"extra_tools": ["WebFetch"]}, "WebFetch", id="another tool"),
+        pytest.param({"drop_tools": ["Edit"]}, "the six", id="a tool missing"),
+        pytest.param({"bash_results": 2}, "2 results of the Bash call", id="two results"),
+        pytest.param({"bash_results": 0}, "0 results of the Bash call", id="no result of the Bash call"),
+        pytest.param({"inits": 2}, "init messages", id="two inits"),
+        pytest.param({"trailer": True}, "trailer", id="told to add a trailer"),
+        pytest.param({"no_result": True}, "report", id="no result"),
+        pytest.param({"subtype": "error_max_turns"}, "report", id="a result that isn't a success"),
+        pytest.param(
+            {"betas": "claude-code-20250219,a-beta-nobody-passes-2099-01-01"},
+            "a-beta-nobody-passes-2099-01-01",
+            id="a beta value the proxy drops",
+        ),
+    ],
+)
+def test_the_check_fails_the_job_on_any_difference(
+    checking: dict[str, Any],
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    change: dict[str, Any],
+    says: str,
+) -> None:
+    checking.update(change)
+    status, printed = check(checking, monkeypatch, capsys)
+    assert status == 1
+    assert says in printed
+    assert "so the key isn't loaded" in printed
+
+
+def test_the_check_stops_before_the_agents_user_exists_when_hardening_fails(
+    checking: dict[str, Any],
+    machine: LocalMachine,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    harden_answers(machine, statuses={"outside": 0})
+    status, printed = check(checking, monkeypatch, capsys)
+    assert status == 1
+    assert "1.1.1.1 port 443" in printed
+    assert not [argv for argv in machine.calls if "/usr/sbin/useradd" in argv]
+    assert machine.units == []
+
+
+def test_the_markers_are_removed_when_the_check_fails(
+    checking: dict[str, Any], monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    checking["through"] = None
+    status, _ = check(checking, monkeypatch, capsys)
+    assert status == 1
+    for marker in checking["markers"]:
+        assert not Path(marker).exists()
+
+
+def test_the_check_fails_when_a_unit_runs_with_the_runners_environment(
+    checking: dict[str, Any], monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    checking["direct"] = good([*DIRECT_NAMES, agent_runner.CANARY])
+    status, printed = check(checking, monkeypatch, capsys)
+    assert status == 1
+    assert "this side's own environment reached the command" in printed
+
+
+def scripted_log(report: Any) -> Any:
+    """A scripted session's log as the check reads it: one init, one Bash call and its result, and a
+    successful result holding `report`."""
+    use = {"type": "tool_use", "id": "toolu_1", "name": "Bash", "input": {"command": "x"}}
+    result = {"type": "tool_result", "tool_use_id": "toolu_1", "content": "{}"}
+    return agent_runner.read_log(
+        lines(
+            init(tools=FIX_TOOLS),
+            {"type": "assistant", "message": {"content": [use]}},
+            {"type": "user", "message": {"content": [result]}},
+            {"type": "result", "subtype": "success", "structured_output": report},
+        )
+    )
+
+
+POSTED = [{"method": "POST", "key": agent_runner.CHECK_KEY, "trailer": False}]
+
+
+def test_a_scripted_session_as_it_was_started_has_no_fault() -> None:
+    assert agent_runner.scripted_faults(scripted_log(agent_runner.SCRIPTED_REPORT), POSTED) == []
+
+
+def test_a_scripted_session_whose_report_isnt_the_scripted_one_is_a_fault() -> None:
+    other = {**agent_runner.SCRIPTED_REPORT, "outcome": "fixed"}
+    [found] = agent_runner.scripted_faults(scripted_log(other), POSTED)
+    assert "a success holding its report" in found
+
+
+def test_a_scripted_session_that_never_asked_the_stand_in_is_a_fault() -> None:
+    [found] = agent_runner.scripted_faults(scripted_log(agent_runner.SCRIPTED_REPORT), [])
+    assert "proxy's key" in found

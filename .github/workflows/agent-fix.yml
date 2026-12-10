@@ -1,0 +1,344 @@
+# When a maintainer adds the label `agent:fix` to an issue, an AI agent
+# (Claude) writes a failing test and the change for it, and the work is
+# pushed to the branch claude/issue-N for a maintainer to read.
+# docs/architecture/issue-agent.md says how it works, and
+# backend/tests/infra/test_agent_fix_workflow.py pins this file.
+#
+# The issue's text is written by anyone, and the agent reads it and then
+# runs commands. So main's infra/agent_runner.py runs every command of the
+# agent's, Claude Code's among them, as the user `agent` in a transient
+# systemd unit: the machine read-only but the agent's home, the runner's
+# home and /run not there, and no privilege to gain. The clone and the
+# installs have the internet; the session has this machine alone. The API
+# key stays in a proxy in the runner's own process, which the session is
+# told is the API, so no process of the agent's holds it. `check` runs a
+# probe in that sandbox, directly and through Claude Code against a
+# scripted stand-in for the API, and fails the job before the key is
+# loaded unless both answer as expected.
+#
+# Four jobs. `fix` holds the API key, in one step, and nothing that can
+# write. What it hands on is a bundle and a report that `push`, on a fresh
+# runner running main's script, checks as a stranger's data. Only `push`
+# can write contents, and it holds no Anthropic secret. `report`, which may
+# write issues, posts one comment and takes the label off. No job restores a
+# cache, because a run on an `issues` event shares main's cache scope.
+#
+# Every job after the gate runs only on a run's first attempt: "Re-run
+# failed jobs" doesn't run the gate again. Runs for one issue never
+# overlap, and a label other than agent:fix has a group of its own, so it
+# can't take a waiting run's place.
+#
+# Event values reach a script only through `env:`: an expression in a shell
+# line is pasted in before the shell reads it.
+name: Agent fix
+
+on:
+  issues:
+    types: [labeled]
+
+permissions: {}
+
+concurrency:
+  group: >-
+    agent-fix-${{ github.event.issue.number }}${{ github.event.label.name != 'agent:fix'
+    && '-other-label' || '' }}
+  cancel-in-progress: false
+
+jobs:
+  gate:
+    name: Check the labeller may write
+    if: github.event.label.name == 'agent:fix' && !github.event.issue.pull_request && github.event.sender.type == 'User'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      # To check out the script.
+      contents: read
+    outputs:
+      allowed: ${{ steps.ask.outputs.allowed }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # The look run's gate: only admin and write pass, a re-run is refused,
+      # and any doubt is a no.
+      - name: Ask GitHub
+        id: ask
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          SENDER: ${{ github.event.sender.login }}
+          RUN_ATTEMPT: ${{ github.run_attempt }}
+          RUNNER_DEBUG: ${{ runner.debug }}
+        run: python3 infra/agent_issue.py gate --label agent:fix >> "$GITHUB_OUTPUT"
+
+  fix:
+    name: Write the test and the change
+    needs: gate
+    if: needs.gate.outputs.allowed == 'yes' && github.run_attempt == 1
+    runs-on: ubuntu-24.04
+    # Every step's limit and ten minutes more, for starting the database's
+    # container and the steps GitHub adds, so a slow step before the session
+    # can't end the job in the middle of it.
+    timeout-minutes: 136
+    environment: agent
+    # Folders on the runner's PATH can be written by anyone, so the shell and
+    # the program each step starts are named by their full paths. Of the
+    # scripts, agent_runner.py starts every program by its full path too. It
+    # finds uv, node and npm on PATH for that, before the agent's user
+    # exists. agent_fix.py calls gh and git by name, before the agent's user
+    # exists and while everything of the agent's has run in a read-only unit.
+    defaults:
+      run:
+        shell: /usr/bin/bash --noprofile --norc -eo pipefail {0}
+    permissions:
+      contents: read
+      # To read the issue's comments, GitHub's record of the label and
+      # whether the handoff is there. The repository is public.
+      issues: read
+    services:
+      # CI's database for the backend's tests, as ci.yml's backend job has it,
+      # but for its resolver and one capability. The agent can run programs in
+      # this container as the database's superuser, and `check` drops every
+      # connection it starts, but Docker's own resolver looks names up on its
+      # behalf from outside it. 192.0.2.1 is an address kept for documents,
+      # which leads nowhere, so no name is looked up for it. Without NET_RAW no
+      # program in the container opens a raw socket, so none forges a packet
+      # on the bridge the container shares with the runner.
+      db:
+        image: imresamu/postgis:17-3.5@sha256:35fe7dceda62bfe7d2965b0ba78d915ff9f901b5e0466d633ecc58421b5b5210
+        env:
+          POSTGRES_USER: fieldclub
+          POSTGRES_PASSWORD: fieldclub
+          POSTGRES_DB: fieldclub
+        ports:
+          - 54329:5432
+        options: >-
+          --health-cmd "pg_isready -U fieldclub -d fieldclub"
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 20
+          --dns 192.0.2.1
+          --cap-drop NET_RAW
+    steps:
+      # Every script is main's, from this copy, moved out of the workspace and
+      # out of the agent's reach.
+      - name: Check out main's scripts
+        id: trusted
+        timeout-minutes: 3
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          path: trusted
+          sparse-checkout: infra
+          fetch-depth: 1
+          persist-credentials: false
+
+      - name: Move main's scripts out of the workspace
+        id: move
+        timeout-minutes: 1
+        run: |
+          /usr/bin/mv trusted "$RUNNER_TEMP/trusted"
+
+      # claude/issue-N when GitHub has it, and main otherwise, with its
+      # commit, written to the step's outputs by the script.
+      - name: Choose the branch to work on
+        id: branch
+        timeout-minutes: 3
+        env:
+          GH_REPO: ${{ github.repository }}
+        run: /usr/bin/python3 "$RUNNER_TEMP/trusted/infra/agent_fix.py" branch
+
+      # The tools come before any code of the branch runs. No cache is
+      # restored: a run on an `issues` event is in main's cache scope.
+      - name: Set up uv
+        id: uv
+        timeout-minutes: 3
+        uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
+        with:
+          version: "0.13.7"
+          enable-cache: false
+
+      - name: Set up node
+        id: node
+        timeout-minutes: 3
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: "24"
+          package-manager-cache: false
+
+      # uv, node, pnpm and Claude Code in /opt/agent-tools, owned by root,
+      # and the versions of pnpm and Claude Code checked.
+      - name: Install the agent's tools
+        id: tools
+        timeout-minutes: 5
+        run: /usr/bin/python3 "$RUNNER_TEMP/trusted/infra/agent_runner.py" tools
+
+      # Masks SSH and the other services a unit could reach on this
+      # machine, and drops every connection the database's container
+      # starts. Then makes the user `agent` and runs main's probe in the
+      # sandbox, directly on each network and through Claude Code with a
+      # scripted stand-in for the API. Any answer but the expected one fails
+      # the job, before any step that names a secret.
+      - name: Make the agent's user and check the sandbox
+        id: check
+        timeout-minutes: 10
+        run: /usr/bin/python3 "$RUNNER_TEMP/trusted/infra/agent_runner.py" check
+
+      # As `agent`, in units on the open network, with no token, into its
+      # own home: `main` and the run's own commit, and no other branch. The
+      # runner's workspace never holds the branch. The clone is left at the
+      # commit of `main` the run's work grew from.
+      - name: Clone the repository as the agent
+        id: clone
+        timeout-minutes: 10
+        env:
+          GH_REPO: ${{ github.repository }}
+          SHA: ${{ steps.branch.outputs.sha }}
+        run: /usr/bin/python3 "$RUNNER_TEMP/trusted/infra/agent_runner.py" clone
+
+      # As `agent`, in units on the open network, in `main`'s tree as the
+      # clone left it, so an install runs no code an earlier run committed.
+      # The clone is put on the run's own commit only afterwards.
+      - name: Install the suites' packages as the agent
+        id: install
+        timeout-minutes: 15
+        env:
+          SHA: ${{ steps.branch.outputs.sha }}
+        run: /usr/bin/python3 "$RUNNER_TEMP/trusted/infra/agent_runner.py" install
+
+      # The issue as it stood when the label was added, the deadline, and
+      # whether GitHub has the handoff at the commit, put in the agent's clone
+      # through a unit's standard input. It prints one line for the log.
+      - name: Write the issue's text for the agent
+        id: brief
+        timeout-minutes: 3
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          REF: ${{ steps.branch.outputs.ref }}
+          SHA: ${{ steps.branch.outputs.sha }}
+        run: /usr/bin/python3 "$RUNNER_TEMP/trusted/infra/agent_fix.py" brief --deliver
+
+      # Claude Code in a unit with this machine alone for a network, told the
+      # API is at a proxy in this step's own process, which holds the key and
+      # passes on requests for a message alone. No GitHub token. The unit
+      # stops at 50 minutes.
+      - name: Run the agent
+        id: session
+        timeout-minutes: 55
+        env:
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+        run: /usr/bin/python3 "$RUNNER_TEMP/trusted/infra/agent_runner.py" session
+
+      # Records the report, with no report and no session when the agent
+      # never started, and has the agent's git bundle the commits since the
+      # branch's commit, read out on a unit's standard output. Nothing
+      # trusts it.
+      - name: Pack the work
+        id: pack
+        timeout-minutes: 10
+        if: ${{ !cancelled() }}
+        env:
+          SHA: ${{ steps.branch.outputs.sha }}
+        run: /usr/bin/python3 "$RUNNER_TEMP/trusted/infra/agent_runner.py" pack
+
+      - name: Hand the work on
+        id: upload
+        timeout-minutes: 5
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: agent-fix
+          path: ${{ runner.temp }}/agent-fix-out
+          retention-days: 1
+          if-no-files-found: error
+
+  push:
+    name: Check the work and push it
+    needs: [gate, fix]
+    # Also when `fix` failed or timed out, so work the agent committed before
+    # its limit is still checked and pushed.
+    if: ${{ !cancelled() && needs.gate.outputs.allowed == 'yes' && github.run_attempt == 1 && needs.fix.result != 'cancelled' && needs.fix.result != 'skipped' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    outputs:
+      pushed: ${{ steps.push.outputs.pushed }}
+      started: ${{ steps.push.outputs.started }}
+      branch: ${{ steps.push.outputs.branch }}
+      commit: ${{ steps.push.outputs.commit }}
+      commits: ${{ steps.push.outputs.commits }}
+      files: ${{ steps.push.outputs.files }}
+      handoff: ${{ steps.push.outputs.handoff }}
+      report: ${{ steps.push.outputs.report }}
+      ended: ${{ steps.push.outputs.ended }}
+      refused: ${{ steps.push.outputs.refused }}
+      withheld: ${{ steps.push.outputs.withheld }}
+    steps:
+      - name: Check out main
+        id: checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      # Outside the checkout. Version 8 fails a download whose hash doesn't
+      # match.
+      - name: Fetch the work
+        id: download
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: agent-fix
+          path: ${{ runner.temp }}/agent-fix-in
+
+      # Reads the branch's head from GitHub itself, checks every commit of the
+      # bundle and the report as a stranger's, and pushes to claude/issue-N
+      # alone, without force. The token reaches git through the environment
+      # of that one command.
+      - name: Check the work and push it
+        id: push
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: python3 infra/agent_fix.py push
+
+  report:
+    name: Say what happened
+    needs: [gate, fix, push]
+    if: always() && needs.gate.outputs.allowed == 'yes' && github.run_attempt == 1
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      # To check out the script. The repository is public.
+      contents: read
+      issues: write
+    steps:
+      - name: Check out main
+        id: checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # The outputs are empty when a job failed, timed out or was cancelled:
+      # the script then says so.
+      - name: Post what happened and remove the label
+        id: comment
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          FIX_RESULT: ${{ needs.fix.result }}
+          PUSH_RESULT: ${{ needs.push.result }}
+          PUSHED: ${{ needs.push.outputs.pushed }}
+          STARTED: ${{ needs.push.outputs.started }}
+          BRANCH: ${{ needs.push.outputs.branch }}
+          COMMIT: ${{ needs.push.outputs.commit }}
+          COMMITS: ${{ needs.push.outputs.commits }}
+          FILES: ${{ needs.push.outputs.files }}
+          HANDOFF: ${{ needs.push.outputs.handoff }}
+          REPORT: ${{ needs.push.outputs.report }}
+          ENDED: ${{ needs.push.outputs.ended }}
+          REFUSED: ${{ needs.push.outputs.refused }}
+          WITHHELD: ${{ needs.push.outputs.withheld }}
+        run: python3 infra/agent_fix.py comment
