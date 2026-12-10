@@ -346,5 +346,5 @@ def test_the_floor_is_below_what_xronos_held_and_above_what_losing_a_quarter_lea
 
 def test_a_measurement_id_that_is_not_a_whole_number_is_an_upstream_format_error() -> None:
     item = {"measurement": {"id": "12a", "labnr": "X-1", "site": "Somewhere", "lat": "51.0", "lng": "-1.0"}}
-    with pytest.raises(UpstreamFormatError, match="id"):
+    with pytest.raises(UpstreamFormatError, match=r"id.*X-1"):
         merge_copies("k", [measurement_in_islands(item)])  # type: ignore[list-item]
