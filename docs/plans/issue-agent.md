@@ -1,6 +1,6 @@
 # Plan — Issue agent: a maintainer's label sends an issue to an agent, and a preview shows the fix before it lands
 
-**Status:** Active. The settings, the labels, the issue forms and both credentials are in place. The look run and previews run from `main` are live, and their first runs on GitHub passed on the night of 2026-12-06. A self-test of the agent's lockdown passed on GitHub's runner on 2026-12-07. The fix run is written on the branch `agent-fix`. Its sandbox, key proxy and probe ran on GitHub's runner in trials on 2026-12-09, and the workflow itself hasn't run there.
+**Status:** Active. The settings, the labels, the issue forms and both credentials are in place. The look run and previews run from `main` are live, and their first runs on GitHub passed on the night of 2026-12-06. A self-test of the agent's lockdown passed on GitHub's runner on 2026-12-07. The fix run is on `main` since 2026-12-10. Its sandbox, key proxy and probe ran on GitHub's runner in trials on 2026-12-09 and 2026-12-10, and the workflow itself hasn't run there.
 
 <!--
 Status lifecycle:
@@ -33,7 +33,7 @@ No decision record covers this yet. WS0 writes one.
 - WS1 Settings, labels and forms: three rulesets, the `agent` environment, the event policy and the three labels are made. The owner's login token and an API key are in the `agent` environment. The issue forms are in `.github/ISSUE_TEMPLATE/`. The `preview` environment takes runs from `main` alone, and a trial branch that named both environments was refused them.
 - WS2 Previews run from `main`: live since the night of 2026-12-06. Every case one account can stage behaved as designed. One exit criterion is open: an event from someone without write access. Decision 0045's condition was met on 2026-12-09.
 - WS3 The look run: live since 2026-12-06. Three test issues were answered as designed and a re-run was refused. The lockdown self-test passed on GitHub's runner on 2026-12-07. The first real issue, 56, was answered on 2026-12-09. Two exit criteria are open, and each needs something the trials didn't have.
-- WS4 The fix run: in flight. The workflow, its scripts and their tests are written on the branch `agent-fix`. After two reviews of the design that ran the agent as a Unix user of its own, every command of the agent's runs in a transient systemd unit and the key stays in a proxy on the runner's side. A third review found a way out of that sandbox through the runner's SSH server, which a trial confirmed and the hardening now closes. The fix job's steps ran end to end on GitHub's runner in a trial on 2026-12-09, with a scripted session and no secret; the workflow itself hasn't run. The comment on a pull request and the refusal of `preview` during a fix run aren't built.
+- WS4 The fix run: in flight. The workflow, its scripts and their tests are on `main` since 2026-12-10. After two reviews of the design that ran the agent as a Unix user of its own, every command of the agent's runs in a transient systemd unit and the key stays in a proxy on the runner's side. A third review found a way out of that sandbox through the runner's SSH server, which a trial confirmed and the hardening now closes. The fix job's steps ran end to end on GitHub's runner in a trial on 2026-12-09, with a scripted session and no secret; the workflow itself hasn't run. The comment on a pull request and the refusal of `preview` during a fix run aren't built.
 - WS5 Checks and review on the agent's branch: not started.
 
 ## What the review of 2026-12-06 changed
@@ -196,7 +196,7 @@ The first real issue came on 2026-12-09. The refresh check had raised issue 56 o
 
 ### WS4 — The fix run
 
-**Status:** In flight. Written on the branch `agent-fix`, with tests: `.github/workflows/agent-fix.yml`, `infra/agent_fix.py`, `infra/agent_runner.py`, `infra/agent_api.py`, `infra/agent_probe.py`, and their tests in `backend/tests/infra/`. The [area doc](../architecture/issue-agent.md#the-fix-run) describes them. Two reviews of the build that ran the agent as a Unix user of its own found that it couldn't hold: GitHub's image leaves system folders writable by every user, a command the agent started could read the key from Claude Code's environment, files were written into the agent's home as root, and the runner's side couldn't signal a `sudo` it had started. So every command of the agent's now runs in a transient systemd unit, the key stays in a proxy in the runner's own process, and the `check` step runs a probe in the sandbox, directly and through Claude Code against a scripted stand-in for the API, before the key is loaded. The pieces ran on GitHub's `ubuntu-24.04` runner in trials on 2026-12-09, with no secret. The hand-run lockdown check of the earlier build is gone.
+**Status:** In flight. On `main` since 2026-12-10, with tests: `.github/workflows/agent-fix.yml`, `infra/agent_fix.py`, `infra/agent_runner.py`, `infra/agent_rules.py`, `infra/agent_api.py`, `infra/agent_probe.py`, and their tests in `backend/tests/infra/`. The [area doc](../architecture/issue-agent.md#the-fix-run) describes them. Two reviews of the build that ran the agent as a Unix user of its own found that it couldn't hold: GitHub's image leaves system folders writable by every user, a command the agent started could read the key from Claude Code's environment, files were written into the agent's home as root, and the runner's side couldn't signal a `sudo` it had started. So every command of the agent's now runs in a transient systemd unit, the key stays in a proxy in the runner's own process, and the `check` step runs a probe in the sandbox, directly and through Claude Code against a scripted stand-in for the API, before the key is loaded. The pieces ran on GitHub's `ubuntu-24.04` runner in trials on 2026-12-09, with no secret. The hand-run lockdown check of the earlier build is gone.
 
 A third pair of reviews, of security and of correctness, then read the systemd build. The security review found that a unit shares the machine's network namespace, and that GitHub's image runs an SSH server on it: a command in the closed sandbox could add its own key to the agent's `authorized_keys`, log in to `127.0.0.1`, and run outside every unit. A trial on a throwaway runner confirmed it. The same review found that the database's container had the network and the cloud's metadata service, that the proxy passed on any body and any beta value, and that a commit message or a comment could still notify people or link elsewhere. The correctness review found, among others, that `pack` could record a session that never started as one that did, that no step had a limit of its own, and that an API error after a commit showed green. The fix pass closed these:
 
@@ -225,11 +225,14 @@ A sixth pair read those fixes. The quality review found eight things to tidy, of
 
 Those scripts ran on GitHub's runner on 2026-12-10 in three jobs: from `main`'s head, from the head of a branch under `claude/`, and from a branch that changed `package.json`. Every step passed on the first two. On the third, `install` refused to start, as it should, and installed nothing.
 
+The branch landed on `main` on 2026-12-10 through pull request 60. CI there found one test that passed on macOS alone: it gave a step an environment value longer than Linux allows, which the workflow itself never does. The tests' helpers now refuse such a value anywhere.
+
+`agent_runner.py` was then over the size source files are kept to, so what the agent is told and what its work is held to moved, unchanged, to `infra/agent_rules.py`. A reader checked the move, and the scripts ran again on GitHub's runner that day in the same three jobs, with the same results.
+
 What is left, in order:
 
-1. Land the branch on `main` through a pull request.
-2. A first real run on a test issue, with the Console workspace's spending limit confirmed first.
-3. The exit criteria below.
+1. A first real run on a test issue, with the Console workspace's spending limit confirmed first.
+2. The exit criteria below.
 
 Still to build after that: the run on a maintainer's `@claude` comment on a pull request, and the refusal of `preview` while a fix run writes the branch.
 
