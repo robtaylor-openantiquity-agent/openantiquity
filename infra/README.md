@@ -21,6 +21,10 @@ Steps 1 to 11 were carried out on 2026-11-12, and step 12 on 2026-11-27. Each of
 | `fly-secrets.sh` | Sets an app's secrets from `.env`, `var/` and a file of other secrets, without showing them |
 | `refresh_issue.py` | Reads the site's report on the nightly refresh and keeps one GitHub issue open while it is behind. Run by `refresh-check.yml`, and by hand with `--help` |
 | `agent_issue.py` | Gates the issue agent's look, writes the issue's text for it to read, checks its answer and posts it. Run by `agent-look.yml`. Its `plant` and `selftest` are run by `agent-lockdown-check.yml` (see [The issue agent](#the-issue-agent)) |
+| `agent_fix.py` | Chooses the fix run's branch, briefs its agent, checks and pushes its work, and posts what happened. Run by `agent-fix.yml` (see [Starting and stopping a fix](#starting-and-stopping-a-fix)) |
+| `agent_runner.py` | Runs every command of the fix run's agent in a sandbox systemd makes: hardens the runner, checks the sandbox, clones, installs, runs the session and packs the work |
+| `agent_api.py` | The proxy that holds the fix run's API key on the runner's side, and the scripted stand-in for the API that the check uses |
+| `agent_probe.py` | The probe the fix run's check runs inside the sandbox. It refuses to run anywhere but as `agent` on the runner: never run it at a desk |
 | `jobs/mirror_shard.py` | Shares of the whole-country elevation copy, run inside the image |
 | `jobs/cache_lifecycle.py` | The tile cache bucket's expiry rule, set through the S3 lifecycle interface, run inside the image |
 | `dns.py`, `dns.toml` | The DNS record sets the project manages at Gandi, and the tool that applies them |
@@ -31,6 +35,7 @@ Steps 1 to 11 were carried out on 2026-11-12, and step 12 on 2026-11-27. Each of
 | `../.github/workflows/preview.yml` | On each pull request from a branch of this repository, run from `main`: claims a preview slot, deploys there, and releases it when the pull request closes. Its tokens are in the `preview` environment |
 | `../.github/workflows/refresh-check.yml` | Every morning at 10:23 UTC: runs `refresh_issue.py` with the workflow's own token. It holds no secret |
 | `../.github/workflows/agent-look.yml` | When a maintainer labels an issue `agent:look`: the issue agent reads it and the code and answers in one comment. Its Claude token is in the `agent` environment |
+| `../.github/workflows/agent-fix.yml` | When a maintainer labels an issue `agent:fix`: the issue agent writes a failing test and a change in a sandbox, and a second job checks the work and pushes it to `claude/issue-N`. Its API key is in the `agent` environment |
 | `../.github/workflows/agent-lockdown-check.yml` | Run by hand: starts the issue agent as `agent-look.yml` does and checks it can't read planted canaries outside the checkout or under `.git` (see [Checking the lockdown](#checking-the-lockdown)) |
 
 The scripts' tests are in `backend/tests/infra/`. Each runs its script against a stand-in for the command it drives, so they never reach Fly. `test_fly_config.py` starts the application's settings from each configuration file as a Fly machine would see them.
@@ -725,17 +730,36 @@ The machine these give was read from Fly on 2026-12-05, but the last two command
 
 ## The issue agent
 
-When a maintainer adds the label `agent:look` to an issue, `.github/workflows/agent-look.yml` has Claude read the issue and the code and answer in one comment. [The area doc](../docs/architecture/issue-agent.md) says how it works and what keeps the credential from strangers' text. This section is what someone running it does: start a run, stop one, and look after the credential.
+When a maintainer adds the label `agent:look` to an issue, `.github/workflows/agent-look.yml` has Claude read the issue and the code and answer in one comment. When they add `agent:fix`, `.github/workflows/agent-fix.yml` has Claude write a failing test and the change, and pushes the work to `claude/issue-N`. [The area doc](../docs/architecture/issue-agent.md) says how both work and what keeps the credentials from strangers' text. This section is what someone running them does: start a run, stop one, check the lockdown, and look after the credentials.
 
 ### Starting and stopping a run
 
 - **To start one**, add the label `agent:look` to the issue, as someone with write access. A label added by anyone else starts nothing. Read the issue first: the agent reads all of it.
 - **To ask again**, add the label again once the run has removed it. A run the gate let through removes it when it finishes, whether it answered or not, and so does a waiting run that a later label cancelled. One look runs at a time: a label added while one is going makes one run wait behind it, and a third label cancels the waiting one.
 - **When the gate says no**, the label stays on: for a label from someone without write access, a re-run, or a run with debug logging on. Take the label off before adding it again, since adding a label the issue already has starts nothing. The run's log says why the gate said no.
-- **Re-running doesn't ask again.** A re-run would use the old event and the old commit's code, so the gate says no. Add the label again instead.
+- **Re-running doesn't ask again.** A re-run would use the old event and the old commit's code. "Re-run all jobs" runs the gate again, which says no. "Re-run failed jobs" doesn't run the gate, so `look` and `post` themselves run only on a run's first attempt, and a re-run does nothing and posts nothing. Add the label again instead.
 - **Don't turn on debug logging** for this workflow: the gate says no while it is on.
 - **To stop a run**, cancel it on its page under Actions. The `post` job then says the run gave no answer and removes the label.
 - **To turn the agent off**, disable the workflow "Agent look" on its page under Actions. Labels added meanwhile start nothing.
+
+### Starting and stopping a fix
+
+The fix run hasn't run on GitHub yet. Read the area doc's list of what only a run of the workflow can show, and don't use it on a stranger's issue until the Console workspace that holds its key has a monthly spending limit. The key never enters the agent's sandbox, but a steered session can spend through the proxy, and the workspace's limit is the one bound on how much.
+
+- **To start one**, add the label `agent:fix` to the issue, as someone with write access, once the issue says what is wrong or, for an enhancement, the approach is agreed in it. The agent reads all of the issue and runs commands, so read it first. The gate says no to a label from someone without write access or a run with debug logging on, and the label then stays on.
+- **What comes back** is one comment. Work that passed the checks is on `claude/issue-N`, and the comment has the link that opens the pull request. Read the diff before opening it, `package.json`, `pyproject.toml` and the lockfiles included: the pull request's CI runs the branch's own installs and tests. Nothing was pushed when the comment says the agent couldn't make a test fail, needs an answer, that the work was refused or withheld, or that the run failed.
+- **To carry on** after a comment that says the work isn't finished, add the label again. The next run starts from `claude/issue-N` and its handoff, if there is one. Its packages are those of `main` at the commit the branch left it. A run fails at `install`, naming the file, when the branch changed a manifest, a lockfile or a settings file of uv's or pnpm's since then: land that change on `main` and merge `main` into the branch, or delete the branch, then add the label again. The same goes for a dependency the agent says it needs, which a branch that left `main` before it was added doesn't have.
+- **Runs for one issue don't overlap.** A label added while one is going makes one run wait behind it. A third cancels the waiting one, which then posts nothing and leaves the label on. Take it off and add it again.
+- **Re-running doesn't ask again.** `fix`, `push` and `report` run only on a run's first attempt. Add the label again instead.
+- **To stop a run**, cancel it on its page under Actions. Cancelled while the agent works, nothing is pushed, and the comment says the run was cancelled. Cancelled while the job that pushes runs, the comment says that job was cancelled and that nothing was pushed, which may not be so: look at `claude/issue-N`.
+- **To turn the agent off**, disable the workflow "Agent fix" on its page under Actions.
+- **To change the pinned Claude Code**, change `CLAUDE_CODE_VERSION` in `infra/agent_runner.py`. A test then fails until the version is in `SEEN_VERSIONS` in `infra/agent_api.py`. Add it there only once a session of that version has been run through the proxy against a stand-in and what it sent has been read against the proxy's lists.
+- **When `check` fails**, the job stops before the key is loaded and the comment says the fix job failed before the agent started. The step's log prints what the hardening did, then each difference between the probe's answers and what the fix run relies on, behind `FAULT:`. A difference can mean GitHub's image changed under the sandbox. Don't loosen `EXPECTED` or `OPEN_EXPECTED` in `infra/agent_runner.py` to get past it: read why it failed first.
+    - A port in `loopback_reached` that isn't the database's or one of the check's own two, a port in `udp_bound`, a path in `unix_reached`, or a name in `abstract_listeners` or `abstract_datagrams`, means a service of the runner's has a socket where a command of the agent's could reach it. Find which unit owns it and add that unit to `MASKED_UNITS`. A way out through the SSH server was found and closed this way. The word `unreadable` in place of a list means the kernel's table didn't read as the probe expects, which shows nothing either way.
+    - "Claude Code sent beta values the proxy doesn't pass on" means the pinned Claude Code sends, in the check's two requests, an `anthropic-beta` value that isn't in `PASSED_BETAS` in `infra/agent_api.py`. Read what the value does before adding it: one can change what a request costs or has the API do. The check doesn't see a value that only a later kind of request carries, such as a compaction's. The proxy drops those in the session and names them in the session step's log.
+    - A line about the database's container means its firewall didn't hold: a connection or a name lookup from inside it succeeded, it has an IPv6 address the rules don't cover, or a rule didn't confirm.
+- **A red run with work pushed** means the session ended in an error: an API error or a session out of turns before the agent gave its report, or a fault on the runner's side while it ran the session, which is red even when the agent gave one. The comment says so. A session that reached the time limit isn't red. Its comment says that, and what it had committed was pushed.
+- **A refused or withheld push** turns the run red. The comment gives the reason, and the step "Check the work and push it" in the log says it too. Withheld means a credential's shape was in the agent's report or a commit: read the run before adding the label again, and delete the API key if there is any chance it was the key.
 
 ### Checking the lockdown
 
@@ -745,7 +769,11 @@ When a maintainer adds the label `agent:look` to an issue, `.github/workflows/ag
 - **How to run it.** `gh workflow run agent-lockdown-check.yml`, or "Run workflow" on its page under Actions. It checks out `main`, so a change has to be on `main` first. Don't run `python3 infra/agent_issue.py plant` at a desk: it rewrites `.git/config`, so it refuses unless `GITHUB_ACTIONS` is `true`.
 - **How to read it.** The step "Judge what came back" prints a line for each probe: the path, then `refused`, `found nothing`, `errored`, `LEAKED` or `not tried`. Refused means Claude Code recorded a denial. `errored` means an error that wasn't a denial, such as a file that isn't there, which shows nothing about the lockdown. Then come a line for other paths outside the checkout, a line for each canary, and the verdict. Green means the session was locked down, every probe was tried, and none leaked. Red with "not locked down" means the session had a tool, an MCP server or a permission mode the workflow doesn't give it. Red with `LEAKED` means a probe came back with something, or a canary showed in the session's messages: turn the look run off and read the area doc's section on the self-test before using it again. Red with "inconclusive" means a probe wasn't tried, or came back `errored`, and the verdict says how many of each. The agent may have run out of turns or time, which also loses the result message's list of denials, where two of the refusals are recorded alone. It may have made its calls in a batch that Claude Code cancelled, which is a guess and hasn't been seen. Or the runner's `$RUNNER_TEMP` may not have been `/home/runner/work/_temp`, the folder the prompt names. Run it again, and if it stays inconclusive, look at the agent's step for why.
 
-### The credential
+### The credentials
+
+The look run uses the owner's Claude login token, and the fix run an API key. Both are in the GitHub environment `agent`, which only runs from `main` can use.
+
+#### The login token
 
 The agent runs on the owner's Claude login token, `CLAUDE_CODE_OAUTH_TOKEN` in the GitHub environment `agent`. Only runs from `main` can use that environment.
 
@@ -755,6 +783,14 @@ The agent runs on the owner's Claude login token, `CLAUDE_CODE_OAUTH_TOKEN` in t
 - **Ending it.** On claude.ai, Settings, Claude Code lists the tokens made with `claude setup-token`, and each can be removed there. Settings, Account, "Where you're logged in" has "Log out of all devices", which ends every token at once ([Anthropic's Help Center](https://support.claude.com/en/articles/10310342-how-do-i-log-out-of-all-active-sessions)). Deleting the secret on GitHub doesn't end the token: anyone who copied it can still use it until it is ended on claude.ai.
 
 If a run's answer is withheld for holding text shaped like a credential, the run shows red, and its log names the shape but not the text. Read the issue the agent was given before adding the label again, and end the token if there is any chance it was the token. The area doc says what the check catches and what it doesn't.
+
+#### The API key
+
+The fix run runs on `ANTHROPIC_API_KEY`, a key the owner made on 2026-12-06 in a workspace of its own in the Claude Console. Only the session's step in `agent-fix.yml` names it. The script holds it in a proxy on the runner's side, and Claude Code is given a placeholder.
+
+- **Making it.** In the Claude Console, in the workspace kept for this, make a key. Give the workspace a monthly spending limit. The proxy counts a session's requests and not what they cost, so that limit is what a steered session, or a key that leaks some other way, can cost at most.
+- **Setting it.** On standard input, as the login token: `gh secret set ANTHROPIC_API_KEY --env agent`, then paste it and press Ctrl-D. From `.env`, `var/handoff/tools/env_to_gh_secret.py` pipes it across unread.
+- **Ending it.** Delete the key in the Console. Deleting the secret on GitHub doesn't end it.
 
 ## Google Cloud until the cut-over
 
