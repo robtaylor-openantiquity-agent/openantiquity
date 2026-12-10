@@ -1,5 +1,5 @@
-"""`infra/agent_runner.py clone`, `install` and `session`, the prompt, and the paths a commit may not
-touch, through the stand-ins `test_agent_runner.py` describes.
+"""`infra/agent_runner.py clone`, `install` and `session`, through the stand-ins `test_agent_runner.py`
+describes.
 """
 
 from __future__ import annotations
@@ -19,8 +19,8 @@ from tests.infra.agent_runner_support import (
     SHA,
     SLEEPER,
     agent_api,
-    agent_fix,
     agent_issue,
+    agent_rules,
     agent_runner,
     git,
     home_fixture,
@@ -389,19 +389,6 @@ def test_a_later_run_whose_branch_changed_what_the_installs_read_installs_nothin
     assert git(home / "work", "rev-parse", "HEAD") == base
 
 
-@pytest.mark.parametrize(
-    ("names", "words"),
-    [
-        (["a"], "a"),
-        (["a", "b"], "a and b"),
-        (["a", "b", "c"], "a, b and c"),
-    ],
-)
-def test_names_are_listed_as_words(names: list[str], words: str) -> None:
-    assert agent_runner.listed(names) == words
-    assert agent_runner.listed(names, "or") == words.replace("and", "or")
-
-
 def test_a_manifest_main_changed_after_the_branch_left_it_doesnt_stop_a_later_run(
     machine: LocalMachine,
     home: Path,
@@ -423,16 +410,6 @@ def test_a_manifest_main_changed_after_the_branch_left_it_doesnt_stop_a_later_ru
     assert status == 0, printed
     assert log.read_text() == "main's\n" * 3
     assert git(home / "work", "rev-parse", "HEAD") == sha
-
-
-def test_the_agent_is_kept_from_every_file_the_installs_read() -> None:
-    """The prompt names those the path rule lets a commit touch, and the path rule refuses the rest."""
-    sentence = agent_runner.PROMPT.split("Don't add, change or remove a file named")[1].split(":")[0]
-    named = sentence.replace(",", " ").split()
-    for name in agent_runner.INSTALL_INPUTS:
-        refused = agent_runner.forbidden_path(f"backend/{name}", OWN_HANDOFF) is not None
-        assert refused == name.startswith("."), name
-        assert (name in named) != refused, name
 
 
 def test_an_install_that_fails_fails_the_job(
@@ -535,7 +512,7 @@ def test_the_key_stays_with_the_runner_and_the_session_reaches_the_api_through_t
     assert f"RuntimeMaxSec={agent_runner.SESSION_LIMIT_SECONDS}" in only.properties
     assert set(agent_runner.NETWORK["closed"]) <= set(only.properties)
     seen = json.loads(record.read_text())
-    assert seen["prompt"] == agent_runner.PROMPT
+    assert seen["prompt"] == agent_rules.PROMPT
     assert KEY not in json.dumps(seen)
     assert seen["env"]["ANTHROPIC_API_KEY"] == agent_api.PLACEHOLDER
     assert set(only.env) == {
@@ -692,7 +669,7 @@ def test_claude_codes_flags_are_these() -> None:
         "--disallowedTools",
         "NotebookEdit,WebFetch,WebSearch",
         "--json-schema",
-        json.dumps(agent_runner.REPORT_SCHEMA, separators=(",", ":")),
+        json.dumps(agent_rules.REPORT_SCHEMA, separators=(",", ":")),
     ]
     assert agent_runner.flags() == agent_runner.flags(150)
     assert agent_runner.flags(6)[7] == "6"
@@ -702,195 +679,3 @@ def test_the_tools_are_named_once() -> None:
     assert agent_runner.TOOLS == ("Read", "Grep", "Glob", "Edit", "Write", "Bash")
     assert {*agent_runner.TOOLS, "StructuredOutput"} == agent_runner.SESSION_TOOLS
     assert sorted(agent_runner.SESSION_TOOLS) == FIX_TOOLS
-
-
-# --- the prompt -----------------------------------------------------------------------------------
-
-
-def test_the_prompt_says_what_the_work_must_not_touch_and_how_commits_are_written() -> None:
-    prompt = " ".join(agent_runner.PROMPT.split())
-    for words in (
-        "var/agent-fix/issue.md",
-        "CLAUDE.md",
-        "docs/handoffs/_template.md",
-        "date -u",
-        "on its own",
-        "no trailer",
-        "under 600 words",
-        ".github/",
-        "Don't change the name or address the commits carry",
-    ):
-        assert words in prompt, words
-    for outcome in agent_runner.OUTCOMES:
-        assert outcome in prompt, outcome
-    assert "${{" not in prompt
-
-
-def test_the_prompt_says_the_network_is_closed_and_the_end_to_end_suite_cant_run() -> None:
-    prompt = " ".join(agent_runner.PROMPT.split())
-    assert "The network is closed" in prompt
-    assert "waits until its own timeout" in prompt
-    assert "new dependency" in prompt
-    assert "needs_answer" in prompt
-    assert "pnpm e2e" in prompt
-    assert "no browsers" in prompt
-
-
-def test_the_prompt_names_each_kind_of_message_push_refuses_and_how_to_write_around_it() -> None:
-    rule = " ".join(agent_runner.COMMIT_RULE.split())
-    assert rule in " ".join(agent_runner.PROMPT.split())
-    for shape, reason in agent_fix.NOTIFYING:
-        assert shape.search(rule), reason
-    for around in ("the pytest.mark.parametrize decorator", "types/node", "issue 12", "the colour 343942"):
-        assert around in rule
-        assert agent_fix.notifying(around) is None, around
-
-
-def test_the_prompt_has_the_agent_read_its_messages_again_before_it_reports() -> None:
-    """One message that breaks the rule refuses the whole run's work, so the agent is told to look."""
-    prompt = " ".join(agent_runner.PROMPT.split())
-    assert (
-        "Before you give your report, read the messages of the commits you made in this run again" in prompt
-    )
-    assert prompt.index(" ".join(agent_runner.COMMIT_RULE.split())) < prompt.index(
-        "Before you give your report"
-    )
-
-
-def test_the_path_rule_in_the_prompt_names_the_names_with_a_part_between() -> None:
-    assert "CLAUDE.local.md" in agent_runner.PATH_RULE
-    assert " ".join(agent_runner.PATH_RULE.split()) in " ".join(agent_runner.PROMPT.split())
-
-
-def test_the_commit_rule_names_any_at_web_addresses_and_how_to_write_around_them() -> None:
-    rule = " ".join(agent_runner.COMMIT_RULE.split())
-    for words in (
-        "an @ anywhere",
-        "name@example.org",
-        "https://example.org",
-        "www.example.org",
-        "#12",
-        "the colour #343942",
-        "GH-12",
-        "github.com/someone",
-        "no address at all",
-        "a path in the repository",
-        "the pytest.mark.parametrize decorator",
-        '"issue 12"',
-    ):
-        assert words in rule, words
-
-
-def test_the_prompt_says_the_rules_are_mains_and_the_branchs_copies_are_the_last_runs_work() -> None:
-    prompt = " ".join(agent_runner.PROMPT.split())
-    for words in (
-        "The rules are the ones on main",
-        "git show origin/main:CLAUDE.md",
-        "git show origin/main:<path>",
-        "as the last run's work",
-        "check like the handoff",
-    ):
-        assert words in prompt, words
-    assert "the area docs it points to for the code you will touch, and follow their rules" not in prompt
-
-
-def test_the_prompt_names_every_path_rule_push_enforces() -> None:
-    prompt = " ".join(agent_runner.PROMPT.split())
-    for name in (*agent_runner.ALLOWED_DOT_NAMES, *agent_runner.STEERING_NAMES, agent_runner.HANDOFFS_DIR):
-        assert name in prompt, name
-    assert "printable ASCII" in prompt
-
-
-# --- the paths a commit may not touch -------------------------------------------------------------
-
-
-OWN_HANDOFF = "docs/handoffs/issue-7-handoff.md"
-
-
-@pytest.mark.parametrize(
-    "path",
-    [
-        # The names the old list held.
-        ".github/workflows/ci.yml",
-        ".claude/settings.json",
-        ".mcp.json",
-        ".vscode/settings.json",
-        ".devcontainer/devcontainer.json",
-        ".cursor/rules.md",
-        ".cursorrules",
-        ".envrc",
-        ".lfsconfig",
-        ".gitmodules",
-        ".husky/pre-commit",
-        ".pre-commit-config.yaml",
-        "CLAUDE.md",
-        "frontend/CLAUDE.md",
-        "backend/agents.md",
-        "frontend/.gitattributes",
-        # Names the old list missed.
-        ".npmrc",
-        "frontend/.npmrc",
-        ".pnpmfile.cjs",
-        ".env",
-        "backend/.env",
-        ".python-version",
-        "GEMINI.md",
-        "docs/gemini.md",
-        # The same names with a part between, which Claude Code loads as memory too.
-        "CLAUDE.local.md",
-        "backend/CLAUDE.local.md",
-        "claude.local.md",
-        "docs/AGENTS.override.md",
-        "frontend/Gemini.a.b.md",
-        ".idea/workspace.xml",
-        ".zed/settings.json",
-        ".mailmap",
-        ".dockerignore",
-        # Spellings a case-folding disk reads as the real names.
-        "agent\u017f.md",
-        ".gitattribute\u017f",
-        "docs/handoff\u017f/x.md",
-        ".GitHub/workflows/x.yml",
-        "Frontend/.VSCode/settings.json",
-        "Docs/Handoffs/_Template.md",
-        # Other handoffs.
-        "docs/handoffs/other-handoff.md",
-        "docs/handoffs/issue-70-handoff.md",
-        "docs/handoffs/_template.md",
-    ],
-)
-def test_a_path_that_steers_a_maintainers_tools_or_hides_the_diff_is_refused(path: str) -> None:
-    # The script's own sentence, whatever path the agent chose.
-    assert agent_runner.forbidden_path(path, OWN_HANDOFF) in (agent_runner.STEERING, agent_runner.NOT_ASCII)
-
-
-@pytest.mark.parametrize(
-    "path",
-    [
-        ".gitignore",
-        "frontend/.gitignore",
-        "var/.gitkeep",
-        "backend/.env.example",
-        "frontend/.GitIgnore",
-        "frontend/src/claude.ts",
-        "frontend/src/claude.local.ts",
-        "docs/architecture/agents-and-claude.md",
-        "docs/claude-code.md",
-        "docs/claudes.md",
-        "docs/CLAUDE.md.txt",
-        "docs/claude-local.md",
-        "docs/agents.mdx",
-        "backend/src/fieldclub/main.py",
-        OWN_HANDOFF,
-        "Docs/Handoffs/Issue-7-Handoff.md",
-    ],
-)
-def test_an_ordinary_path_the_three_allowed_dot_names_and_the_issues_handoff_may_change(path: str) -> None:
-    assert agent_runner.forbidden_path(path, OWN_HANDOFF) is None
-
-
-@pytest.mark.parametrize("path", ["agent\u017f.md", "caf\u00e9.txt", "a\tb.txt", "a\x7fb.txt"])
-def test_a_path_outside_printable_ascii_is_refused_in_plain_words(path: str) -> None:
-    reason = agent_runner.forbidden_path(path, OWN_HANDOFF)
-    assert reason is not None
-    assert "printable ASCII" in reason

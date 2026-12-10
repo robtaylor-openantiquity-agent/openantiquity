@@ -1,0 +1,292 @@
+"""`infra/agent_rules.py`: what the fix run's agent is told and what its work is held to.
+
+The first tests hold the module to being the one place that states the rules. Then the prompt, the
+paths a commit may not touch, and the installs' inputs. `test_agent_fix.py` shows `push` refusing
+what the rules refuse.
+"""
+
+from __future__ import annotations
+
+import ast
+from pathlib import Path
+
+import pytest
+
+from tests.infra.agent_runner_support import agent_fix, agent_rules, agent_runner
+from tests.infra.support import REPO_ROOT
+
+RULES = REPO_ROOT / "infra" / "agent_rules.py"
+# What the module may import. It starts no process and opens no file, so `push` and a reader can take
+# the rules without the machinery that runs the agent.
+ALLOWED_IMPORTS = {"__future__", "collections.abc", "re", "typing"}
+
+
+def defined(path: Path) -> set[str]:
+    """The names a script defines as a module's own, under an `if` or a `try` at its top level too."""
+    names: set[str] = set()
+    waiting: list[ast.AST] = list(ast.parse(path.read_text()).body)
+    while waiting:
+        node = waiting.pop()
+        if isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef | ast.ClassDef):
+            names.add(node.name)
+        elif isinstance(node, ast.Assign | ast.AnnAssign | ast.AugAssign):
+            targets = node.targets if isinstance(node, ast.Assign) else [node.target]
+            names |= {
+                found.id for target in targets for found in ast.walk(target) if isinstance(found, ast.Name)
+            }
+        else:
+            # A compound statement's own statements, and not a function's or a class's.
+            inner = ast.stmt | ast.ExceptHandler | ast.match_case
+            waiting.extend(child for child in ast.iter_child_nodes(node) if isinstance(child, inner))
+    return names
+
+
+def test_a_name_defined_under_an_if_or_a_try_counts_as_the_scripts_own(tmp_path: Path) -> None:
+    script = tmp_path / "script.py"
+    script.write_text(
+        "A = 1\nif A:\n    B = 2\nelse:\n    C: int = 3\n"
+        "try:\n    D, E = 4, 5\nexcept ValueError:\n    F = 6\n"
+        "def g():\n    H = 7\nclass I:\n    J = 8\nfor K in ():\n    L = 9\n"
+    )
+    assert defined(script) == {"A", "B", "C", "D", "E", "F", "g", "I", "L"}
+
+
+def test_the_rules_import_nothing_that_runs_or_reads_anything() -> None:
+    imported: set[str] = set()
+    for node in ast.walk(ast.parse(RULES.read_text())):
+        if isinstance(node, ast.Import):
+            imported |= {alias.name for alias in node.names}
+        elif isinstance(node, ast.ImportFrom):
+            imported.add(node.module or "")
+    assert imported <= ALLOWED_IMPORTS, imported - ALLOWED_IMPORTS
+
+
+@pytest.mark.parametrize("script", ["agent_runner.py", "agent_fix.py", "agent_api.py", "agent_issue.py"])
+def test_no_other_script_states_a_rule_of_its_own(script: str) -> None:
+    """A copy in another script could say something else than the prompt does."""
+    twice = defined(RULES) & defined(REPO_ROOT / "infra" / script)
+    assert not twice, twice
+
+
+def test_the_scripts_take_the_rules_from_the_one_module() -> None:
+    assert agent_runner.PROMPT is agent_rules.PROMPT
+    assert agent_runner.REPORT_SCHEMA is agent_rules.REPORT_SCHEMA
+    assert agent_fix.agent_rules is agent_rules
+
+
+# --- the prompt -----------------------------------------------------------------------------------
+
+
+def test_the_prompt_says_what_the_work_must_not_touch_and_how_commits_are_written() -> None:
+    prompt = " ".join(agent_rules.PROMPT.split())
+    for words in (
+        "var/agent-fix/issue.md",
+        "CLAUDE.md",
+        "docs/handoffs/_template.md",
+        "date -u",
+        "on its own",
+        "no trailer",
+        "under 600 words",
+        ".github/",
+        "Don't change the name or address the commits carry",
+    ):
+        assert words in prompt, words
+    for outcome in agent_rules.OUTCOMES:
+        assert outcome in prompt, outcome
+    assert "${{" not in prompt
+
+
+def test_the_prompt_says_the_network_is_closed_and_the_end_to_end_suite_cant_run() -> None:
+    prompt = " ".join(agent_rules.PROMPT.split())
+    assert "The network is closed" in prompt
+    assert "waits until its own timeout" in prompt
+    assert "new dependency" in prompt
+    assert "needs_answer" in prompt
+    assert "pnpm e2e" in prompt
+    assert "no browsers" in prompt
+
+
+def test_the_prompt_names_each_kind_of_message_push_refuses_and_how_to_write_around_it() -> None:
+    rule = " ".join(agent_rules.COMMIT_RULE.split())
+    assert rule in " ".join(agent_rules.PROMPT.split())
+    for shape, reason in agent_fix.NOTIFYING:
+        assert shape.search(rule), reason
+    for around in ("the pytest.mark.parametrize decorator", "types/node", "issue 12", "the colour 343942"):
+        assert around in rule
+        assert agent_fix.notifying(around) is None, around
+
+
+def test_the_prompt_has_the_agent_read_its_messages_again_before_it_reports() -> None:
+    """One message that breaks the rule refuses the whole run's work, so the agent is told to look."""
+    prompt = " ".join(agent_rules.PROMPT.split())
+    assert (
+        "Before you give your report, read the messages of the commits you made in this run again" in prompt
+    )
+    assert prompt.index(" ".join(agent_rules.COMMIT_RULE.split())) < prompt.index(
+        "Before you give your report"
+    )
+
+
+def test_the_path_rule_in_the_prompt_names_the_names_with_a_part_between() -> None:
+    assert "CLAUDE.local.md" in agent_rules.PATH_RULE
+    assert " ".join(agent_rules.PATH_RULE.split()) in " ".join(agent_rules.PROMPT.split())
+
+
+def test_the_commit_rule_names_any_at_web_addresses_and_how_to_write_around_them() -> None:
+    rule = " ".join(agent_rules.COMMIT_RULE.split())
+    for words in (
+        "an @ anywhere",
+        "name@example.org",
+        "https://example.org",
+        "www.example.org",
+        "#12",
+        "the colour #343942",
+        "GH-12",
+        "github.com/someone",
+        "no address at all",
+        "a path in the repository",
+        "the pytest.mark.parametrize decorator",
+        '"issue 12"',
+    ):
+        assert words in rule, words
+
+
+def test_the_prompt_says_the_rules_are_mains_and_the_branchs_copies_are_the_last_runs_work() -> None:
+    prompt = " ".join(agent_rules.PROMPT.split())
+    for words in (
+        "The rules are the ones on main",
+        "git show origin/main:CLAUDE.md",
+        "git show origin/main:<path>",
+        "as the last run's work",
+        "check like the handoff",
+    ):
+        assert words in prompt, words
+    assert "the area docs it points to for the code you will touch, and follow their rules" not in prompt
+
+
+def test_the_prompt_names_every_path_rule_push_enforces() -> None:
+    prompt = " ".join(agent_rules.PROMPT.split())
+    for name in (*agent_rules.ALLOWED_DOT_NAMES, *agent_rules.STEERING_NAMES, agent_rules.HANDOFFS_DIR):
+        assert name in prompt, name
+    assert "printable ASCII" in prompt
+
+
+# --- the paths a commit may not touch -------------------------------------------------------------
+
+
+OWN_HANDOFF = "docs/handoffs/issue-7-handoff.md"
+
+
+@pytest.mark.parametrize(
+    "path",
+    [
+        # The names the old list held.
+        ".github/workflows/ci.yml",
+        ".claude/settings.json",
+        ".mcp.json",
+        ".vscode/settings.json",
+        ".devcontainer/devcontainer.json",
+        ".cursor/rules.md",
+        ".cursorrules",
+        ".envrc",
+        ".lfsconfig",
+        ".gitmodules",
+        ".husky/pre-commit",
+        ".pre-commit-config.yaml",
+        "CLAUDE.md",
+        "frontend/CLAUDE.md",
+        "backend/agents.md",
+        "frontend/.gitattributes",
+        # Names the old list missed.
+        ".npmrc",
+        "frontend/.npmrc",
+        ".pnpmfile.cjs",
+        ".env",
+        "backend/.env",
+        ".python-version",
+        "GEMINI.md",
+        "docs/gemini.md",
+        # The same names with a part between, which Claude Code loads as memory too.
+        "CLAUDE.local.md",
+        "backend/CLAUDE.local.md",
+        "claude.local.md",
+        "docs/AGENTS.override.md",
+        "frontend/Gemini.a.b.md",
+        ".idea/workspace.xml",
+        ".zed/settings.json",
+        ".mailmap",
+        ".dockerignore",
+        # Spellings a case-folding disk reads as the real names.
+        "agent\u017f.md",
+        ".gitattribute\u017f",
+        "docs/handoff\u017f/x.md",
+        ".GitHub/workflows/x.yml",
+        "Frontend/.VSCode/settings.json",
+        "Docs/Handoffs/_Template.md",
+        # Other handoffs.
+        "docs/handoffs/other-handoff.md",
+        "docs/handoffs/issue-70-handoff.md",
+        "docs/handoffs/_template.md",
+    ],
+)
+def test_a_path_that_steers_a_maintainers_tools_or_hides_the_diff_is_refused(path: str) -> None:
+    # The script's own sentence, whatever path the agent chose.
+    assert agent_rules.forbidden_path(path, OWN_HANDOFF) in (agent_rules.STEERING, agent_rules.NOT_ASCII)
+
+
+@pytest.mark.parametrize(
+    "path",
+    [
+        ".gitignore",
+        "frontend/.gitignore",
+        "var/.gitkeep",
+        "backend/.env.example",
+        "frontend/.GitIgnore",
+        "frontend/src/claude.ts",
+        "frontend/src/claude.local.ts",
+        "docs/architecture/agents-and-claude.md",
+        "docs/claude-code.md",
+        "docs/claudes.md",
+        "docs/CLAUDE.md.txt",
+        "docs/claude-local.md",
+        "docs/agents.mdx",
+        "backend/src/fieldclub/main.py",
+        OWN_HANDOFF,
+        "Docs/Handoffs/Issue-7-Handoff.md",
+    ],
+)
+def test_an_ordinary_path_the_three_allowed_dot_names_and_the_issues_handoff_may_change(path: str) -> None:
+    assert agent_rules.forbidden_path(path, OWN_HANDOFF) is None
+
+
+@pytest.mark.parametrize("path", ["agent\u017f.md", "caf\u00e9.txt", "a\tb.txt", "a\x7fb.txt"])
+def test_a_path_outside_printable_ascii_is_refused_in_plain_words(path: str) -> None:
+    reason = agent_rules.forbidden_path(path, OWN_HANDOFF)
+    assert reason is not None
+    assert "printable ASCII" in reason
+
+
+# --- the installs' inputs and how names are written ------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("names", "words"),
+    [
+        (["a"], "a"),
+        (["a", "b"], "a and b"),
+        (["a", "b", "c"], "a, b and c"),
+    ],
+)
+def test_names_are_listed_as_words(names: list[str], words: str) -> None:
+    assert agent_rules.listed(names) == words
+    assert agent_rules.listed(names, "or") == words.replace("and", "or")
+
+
+def test_the_agent_is_kept_from_every_file_the_installs_read() -> None:
+    """The prompt names those the path rule lets a commit touch, and the path rule refuses the rest."""
+    sentence = agent_rules.PROMPT.split("Don't add, change or remove a file named")[1].split(":")[0]
+    named = sentence.replace(",", " ").split()
+    for name in agent_rules.INSTALL_INPUTS:
+        refused = agent_rules.forbidden_path(f"backend/{name}", OWN_HANDOFF) is not None
+        assert refused == name.startswith("."), name
+        assert (name in named) != refused, name

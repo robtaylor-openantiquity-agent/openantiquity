@@ -42,7 +42,7 @@ from tests.infra.agent_fix_support import (
     session,
     work_and_push,
 )
-from tests.infra.agent_runner_support import SHA, agent_issue
+from tests.infra.agent_runner_support import SHA, agent_issue, agent_rules
 from tests.infra.test_agent_issue import Gh, labelled, result
 
 
@@ -469,7 +469,7 @@ def test_a_commit_forged_onto_another_issues_branch_the_agent_never_had_is_refus
     assert missing.returncode != 0, "the agent's clone mustn't hold the other branch"
     (work / "frontend/src/mine.ts").write_text("export const mine = 1;\n")
     git(work, "add", "frontend/src/mine.ts")
-    who = f"{agent_runner.BOT_NAME} <{agent_runner.BOT_EMAIL}> 1700000000 +0000"
+    who = f"{agent_rules.BOT_NAME} <{agent_rules.BOT_EMAIL}> 1700000000 +0000"
     body = f"tree {git(work, 'write-tree')}\nparent {others}\nauthor {who}\ncommitter {who}\n\nMine\n"
     made = subprocess.run(
         ["git", "hash-object", "-t", "commit", "-w", "--stdin"],
@@ -521,7 +521,7 @@ def test_work_from_main_when_the_issue_has_a_branch_is_refused(
 def test_a_path_the_agent_may_not_touch_stops_the_push(
     desk: Desk, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], path: str
 ) -> None:
-    """`agent_runner.forbidden_path` is tried path by path in `test_agent_runner.py`. This shows a
+    """`agent_rules.forbidden_path` is tried path by path in `test_agent_rules.py`. This shows a
     refused path stops the push."""
 
     def change(work: Path) -> None:
@@ -529,7 +529,7 @@ def test_a_path_the_agent_may_not_touch_stops_the_push(
         commit(work, {path: "on: push\n"})
 
     reason = refused(desk, monkeypatch, capsys, change)
-    assert reason == agent_runner.STEERING
+    assert reason == agent_rules.STEERING
 
 
 def test_a_change_under_dot_github_undone_later_is_refused(
@@ -1014,7 +1014,7 @@ def test_a_commit_under_another_name_is_refused(
         one_fix(work)
         monkeypatch.setenv(f"GIT_{who}_NAME", "Someone Else")
         commit(work, {"a.txt": "a\n"})
-        monkeypatch.setenv(f"GIT_{who}_NAME", agent_runner.BOT_NAME)
+        monkeypatch.setenv(f"GIT_{who}_NAME", agent_rules.BOT_NAME)
 
     assert "name and address" in refused(desk, monkeypatch, capsys, change)
 
@@ -1069,13 +1069,13 @@ def test_unfinished_work_says_whether_its_handoff_is_there(
     assert outputs["handoff"] == said
 
 
-@pytest.mark.parametrize("outcome", list(agent_runner.OUTCOMES))
+@pytest.mark.parametrize("outcome", list(agent_rules.OUTCOMES))
 def test_an_outcome_that_pushes_never_says_nothing_was_pushed(
     desk: Desk, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], outcome: str
 ) -> None:
     status, outputs, printed = work_and_push(desk, monkeypatch, capsys, one_fix, report(outcome))
     assert status == 0, printed
-    assert outputs["pushed"] == ("yes" if agent_runner.OUTCOMES[outcome] else "no")
+    assert outputs["pushed"] == ("yes" if agent_rules.OUTCOMES[outcome] else "no")
 
 
 def test_a_branch_that_moved_after_it_was_read_refuses_the_push(

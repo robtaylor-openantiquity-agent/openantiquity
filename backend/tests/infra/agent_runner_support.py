@@ -26,6 +26,8 @@ from tests.infra.support import (
     steps,
 )
 
+# The rules first: the scripts after them import the module by name, and must find this one.
+agent_rules = load_script(REPO_ROOT / "infra" / "agent_rules.py")
 agent_issue = load_script(REPO_ROOT / "infra" / "agent_issue.py")
 agent_api = load_script(REPO_ROOT / "infra" / "agent_api.py")
 agent_runner = load_script(REPO_ROOT / "infra" / "agent_runner.py")
@@ -57,8 +59,8 @@ def machine_fixture(home: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch)
     monkeypatch.setenv("GIT_CONFIG_GLOBAL", str(tmp_path / "gitconfig"))
     monkeypatch.setenv("GIT_CONFIG_NOSYSTEM", "1")
     for who in ("AUTHOR", "COMMITTER"):
-        monkeypatch.setenv(f"GIT_{who}_NAME", agent_runner.BOT_NAME)
-        monkeypatch.setenv(f"GIT_{who}_EMAIL", agent_runner.BOT_EMAIL)
+        monkeypatch.setenv(f"GIT_{who}_NAME", agent_rules.BOT_NAME)
+        monkeypatch.setenv(f"GIT_{who}_EMAIL", agent_rules.BOT_EMAIL)
     with local_machine(monkeypatch, agent_runner, home) as found:
         yield found
 

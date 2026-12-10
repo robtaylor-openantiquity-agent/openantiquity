@@ -17,7 +17,6 @@ from tests.infra.agent_fix_support import (
     NUMBER,
     Desk,
     agent_fix,
-    agent_runner,
     assert_nothing_pushed,
     commit,
     desk_fixture,
@@ -30,7 +29,7 @@ from tests.infra.agent_fix_support import (
     session,
     work_and_push,
 )
-from tests.infra.agent_runner_support import SHA, agent_issue
+from tests.infra.agent_runner_support import SHA, agent_issue, agent_rules
 from tests.infra.support import set_step_env
 from tests.infra.test_agent_issue import Gh, method_of
 
@@ -312,14 +311,14 @@ def test_a_gh_that_fails_fails_the_run_and_the_label_is_still_asked_to_go(
 
 
 def test_the_schema_is_the_reports() -> None:
-    assert agent_runner.REPORT_SCHEMA["required"] == ["outcome", "summary", "first_test"]
-    assert agent_runner.REPORT_SCHEMA["properties"]["outcome"]["enum"] == [
+    assert agent_rules.REPORT_SCHEMA["required"] == ["outcome", "summary", "first_test"]
+    assert agent_rules.REPORT_SCHEMA["properties"]["outcome"]["enum"] == [
         "fixed",
         "unfinished",
         "cannot_reproduce",
         "needs_answer",
     ]
-    assert agent_runner.REPORT_SCHEMA["additionalProperties"] is False
+    assert agent_rules.REPORT_SCHEMA["additionalProperties"] is False
 
 
 def test_there_is_no_schema_command(capsys: pytest.CaptureFixture[str]) -> None:

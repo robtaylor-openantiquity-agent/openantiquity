@@ -17,7 +17,7 @@ from typing import Any
 
 import pytest
 
-from tests.infra.agent_runner_support import FIX_TOOLS, agent_fix, agent_runner, git
+from tests.infra.agent_runner_support import FIX_TOOLS, agent_fix, agent_rules, agent_runner, git
 from tests.infra.support import assert_no_runner_commands, init, local_machine, set_step_env
 from tests.infra.test_agent_issue import Gh, result
 
@@ -103,8 +103,8 @@ def as_the_bot(monkeypatch: pytest.MonkeyPatch, root: Path) -> None:
     monkeypatch.setenv("GIT_CONFIG_GLOBAL", str(root / "gitconfig"))
     monkeypatch.setenv("GIT_CONFIG_NOSYSTEM", "1")
     for who in ("AUTHOR", "COMMITTER"):
-        monkeypatch.setenv(f"GIT_{who}_NAME", agent_runner.BOT_NAME)
-        monkeypatch.setenv(f"GIT_{who}_EMAIL", agent_runner.BOT_EMAIL)
+        monkeypatch.setenv(f"GIT_{who}_NAME", agent_rules.BOT_NAME)
+        monkeypatch.setenv(f"GIT_{who}_EMAIL", agent_rules.BOT_EMAIL)
 
 
 def desk_template_fixture(tmp_path_factory: pytest.TempPathFactory) -> Path:

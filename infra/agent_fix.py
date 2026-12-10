@@ -28,8 +28,10 @@ sandbox systemd makes. Its gate is `python3 infra/agent_issue.py gate --label ag
   the session ended, or `started=no` when the record says the agent never started.
 - `comment` posts one comment on the issue and removes the label, in every case.
 
-`main`'s copies of `agent_issue.py` and `agent_runner.py`, beside this file, give the
-gate, the brief, the credential check, the cleaning and the agent's schema.
+`main`'s copies of three scripts beside this file give the rest: `agent_issue.py` the gate,
+the brief, the credential check and the cleaning, `agent_rules.py` the agent's schema, the
+path rule and the name its commits carry, and `agent_runner.py` the record `pack` writes
+and the way a file reaches the agent's home.
 Standard library only, so the workflows run it with the runner's own `python3`.
 """
 
@@ -50,20 +52,18 @@ from typing import Any
 if str(Path(__file__).resolve().parent) not in sys.path:
     sys.path.insert(0, str(Path(__file__).resolve().parent))
 import agent_issue
+import agent_rules
 import agent_runner
 from agent_issue import AgentIssueError
+from agent_rules import BOT_EMAIL, BOT_NAME, OUTCOMES, REPORT_SCHEMA
 from agent_runner import (
-    BOT_EMAIL,
-    BOT_NAME,
     BUNDLE_MAX_BYTES,
     BUNDLE_NAME,
     ENDINGS,
     ERROR,
     LIMIT,
-    OUTCOMES,
     RECORD_FIELDS,
     REPORT_NAME,
-    REPORT_SCHEMA,
     REPORTED,
     SESSION_FIELDS,
     SESSION_TOOLS,
@@ -385,7 +385,7 @@ def checked_commit(sha: str, parent: str, number: int) -> set[str]:
     for at in range(0, len(raw) - 1, 2):
         fields, path = raw[at].split(), raw[at + 1]
         new_mode = fields[1] if len(fields) == 5 else ""
-        if reason := agent_runner.forbidden_path(path, handoff_of(number)):
+        if reason := agent_rules.forbidden_path(path, handoff_of(number)):
             raise RefusedError(reason)
         if new_mode == SYMLINK_MODE:
             raise RefusedError("A commit adds a symbolic link, which the agent may not.")
